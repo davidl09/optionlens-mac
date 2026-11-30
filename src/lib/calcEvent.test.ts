@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CalcEvent, CalcLeg } from "../api/types";
-import { earningsNote, ivAfterEarnings, legIvNotes } from "./calcEvent";
+import { EV_HV_EARNINGS, earningsNote, evHvLabel, ivAfterEarnings, legIvNotes } from "./calcEvent";
 
 const EVENT: CalcEvent = {
   earnings_date: "2026-12-02", reaction_date: "2026-12-03", implied_move_pct: 0.1278, base_iv: 0.4231, method: "post_event_pair",
@@ -36,5 +36,15 @@ describe("IVs used per leg", () => {
     expect(legIvNotes({ ...BACK, iv_eval: 0.418 }, 0, "2026-12-04", "2026-12-04")).toEqual(["at 2026-12-04: 41.8%"]);   // one date, once
     expect(legIvNotes({ ...BACK, base_floored: true }, 0, "2026-11-25", "2026-12-04")).toEqual(["at 2026-12-04: 41.8%", "ex-earnings IV floored"]);
     expect(legIvNotes(leg({ kind: "stock", iv: null }), 0, "x", null)).toEqual([]);
+  });
+});
+
+describe("EV(HV) label", () => {
+  it("says HV + earnings when the engine added the implied earnings move", () => {
+    expect(evHvLabel("hv30+earnings", "EV (HV30)")).toBe("EV (HV + earnings)");
+    expect(EV_HV_EARNINGS).toBe("EV (HV + earnings)");
+    expect(evHvLabel("hv30", "EV (HV30)")).toBe("EV (HV30)");
+    expect(evHvLabel(null, "EV (HV)")).toBe("EV (HV)");
+    expect(evHvLabel(undefined, "EV (HV)")).toBe("EV (HV)");
   });
 });

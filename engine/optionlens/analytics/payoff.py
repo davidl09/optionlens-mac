@@ -1,18 +1,19 @@
 """Strategy calculator engine behind POST /api/calc/strategy (CalcResult, SPEC §8 calculator).
 
 The caller resolves each Leg's price (default mid) and IV (default contract IV). Curves are P/L in
-dollars (value − entry cost). The expiry curve is taken at the nearest option expiry: legs expiring
-then are worth intrinsic; later legs are valued with BSM at 16:00 ET that day using their own IV
-(+ iv_shift). PoP / EV integrate that same curve over the lognormal grid (2001 points, ±6σ):
-IV measure = ``dist_iv`` (default: mean IV of the legs expiring at expiry_used, + iv_shift) with
-drift r − q; HV measure = hv30 with drift 0.
+dollars (value − entry cost). The expiry curve is taken at the nearest option expiry (expiry_used): legs expiring
+then are worth intrinsic; later legs are valued with BSM at 16:00 ET that day at their vol model (+ iv_shift).
+Max profit / loss, PoP and EV are pricing.expiry_stats of that curve — the same model as the strategy screeners and
+trade ideas: IV measure σ = ``atm_iv`` (the ATM IV of expiry_used; None: the mean IV of the legs expiring then)
++ iv_shift, drift r − q; HV measure (drift 0) pricing.hv_distribution: hv30, plus the market-implied earnings
+variance J of ``event`` when the earnings reaction falls in (now, expiry_used] (ev_hv_basis "hv30+earnings").
 
 ``vol`` (pricing.LegVol) is the IV model: default each leg's own IV at every date; event_vol.CrushVol models the
-earnings IV crush. ``reaction``: the next earnings reaction session — when it falls in (now, expiry_used], EV(HV30)
-is not computed (HV30 holds no earnings move) and ev_hv_reason says so.
-Per leg: iv_eval / iv_expiry = the volatility the leg is valued with at the evaluation date / at expiry_used (incl.
-iv_shift; None when expired then or stock) and the leg's position greeks. vega_by_expiry: Σ leg vega per expiry
-(sums to greeks.vega).
+earnings IV crush. ``reaction``: the next earnings reaction session; ``event``: its estimate (event_vol.EventVol).
+When the reaction falls in (now, expiry_used] and there is no estimate, EV(HV) is not computed and ev_hv_reason says
+so. Per leg: iv_eval / iv_expiry = the volatility the leg is valued with at the evaluation date / at expiry_used
+(incl. iv_shift; None when expired then or stock) and the leg's position greeks. vega_by_expiry: Σ leg vega per
+expiry (sums to greeks.vega).
 """
 from __future__ import annotations
 
@@ -22,13 +23,11 @@ from typing import Sequence
 
 import numpy as np
 
-from . import probability as prob
-from .calendar import NY, year_fraction_to_expiry
-from .calendar import close_dt
-from .event_vol import event_ahead
-from .pricing import GREEKS, Leg, LegVol, leg_greeks, leg_sigma, net_cost, upside_shares, value_at
+from .calendar import NY, close_dt, year_fraction_to_expiry
+from .event_vol import EventVol, event_ahead
+from .pricing import (GREEKS, OPTION_MULT, Book, Leg, LegVol, distribution_iv, expiry_stats, hv_distribution, leg_greeks,
+                      leg_sigma, net_cost, upside_shares, value_at)
 
-SLOPE_EPS = 1e-6       # net shares on the upside below this: the far-right curve is flat
 TABLE_ROWS = 15
 
 
@@ -54,8 +53,8 @@ def _breakevens(x: np.ndarray, y: np.ndarray) -> list[float]:
 def calculate(legs: Sequence[Leg], spot: float, now: datetime, r: float, q: float, *,
               hv30: float | None = None, iv_shift: float = 0.0, eval_date: date | None = None,
               price_range: tuple[float, float] | None = None, points: int = 121,
-              dist_iv: float | None = None, asof: datetime | None = None, vol: LegVol | None = None,
-              reaction: date | None = None) -> dict:
+              atm_iv: float | None = None, asof: datetime | None = None, vol: LegVol | None = None,
+              reaction: date | None = None, event: EventVol | None = None) -> dict:
     """CalcResult (types.ts). ``legs`` must carry price; option legs need iv unless expired."""
     legs = list(legs)
     cost = net_cost(legs)
@@ -77,41 +76,32 @@ def calculate(legs: Sequence[Leg], spot: float, now: datetime, r: float, q: floa
     eval_at = now if eval_date is None or eval_date <= now.astimezone(NY).date() else close_dt(eval_date)
     pnl_today = _pnl_fn(legs, now, r, q, iv_shift, cost, vol)
     pnl_eval = _pnl_fn(legs, eval_at, r, q, iv_shift, cost, vol)
-    pnl_exp = _pnl_fn(legs, exp_at, r, q, iv_shift, cost, vol) if exp_at else pnl_today
+    book = Book.of_legs(legs, exp_at, r, q, iv_shift, vol) if exp_at else None
+    pnl_exp = (lambda S: book.pnl(np.asarray(S, dtype=float)[None, :])[0] * OPTION_MULT) if book else pnl_today
 
-    # extrema & breakevens on a dense evaluation set incl. all strikes and the far ends
     strikes = np.array(sorted({l.strike for l in opts}), dtype=float)
     dense = np.unique(np.concatenate([np.linspace(lo, hi, 2001), strikes[(strikes >= lo) & (strikes <= hi)]]))
-    y_dense = pnl_exp(dense)
-    far = max(hi, spot, strikes.max() if len(strikes) else 0.0) * 5.0
-    ext = np.unique(np.concatenate([[0.0], dense, strikes, [far]]))
-    y_ext = pnl_exp(ext)
-    # Unlimited on the upside exactly when the legs are net long or short shares there: calls and stock (puts are
-    # worthless far up). Counted in shares, not read off the curve's far slope: a later-expiry call is valued at
-    # S·e^(−qT), so e.g. a synthetic long against a short call sloped −(1 − e^(−qT)) and read as an unlimited loss.
-    net = upside_shares(legs)
-    max_profit = None if net > SLOPE_EPS else float(y_ext.max())
-    max_loss = None if net < -SLOPE_EPS else float(-y_ext.min())
-
-    pop = ev_iv = ev_hv = ev_hv_reason = None
-    if exp_at is not None:
+    max_profit = max_loss = pop = ev_iv = ev_hv = ev_hv_basis = ev_hv_reason = None
+    if book is not None:
         T = year_fraction_to_expiry(first_exp, now)
-        if dist_iv is None:
-            front_iv = [l.iv for l in opts if l.expiry == first_exp and l.iv is not None]
-            dist_iv = float(np.mean(front_iv)) if front_iv else None
-        if dist_iv is not None:
-            sig = max(dist_iv + iv_shift, 1e-4)
-            z, P = prob.grid(spot, T, sig, r - q)
-            pop_a, ev_a = prob.pop_ev_on_grid(z, pnl_exp(P))
-            pop, ev_iv = float(pop_a), float(ev_a)
-        if event_ahead(reaction, now, first_exp):
-            ev_hv_reason = (f"Earnings react {reaction.isoformat()}, before {first_exp.isoformat()}: "
+        front = [[l.iv for l in opts if l.expiry == first_exp and l.iv is not None] or [np.nan]]
+        sig = max(float(distribution_iv(np.nan if atm_iv is None else atm_iv, front)[0]) + iv_shift, 1e-4)
+        ahead = event_ahead(reaction, now, first_exp)
+        hv_sig, basis = hv_distribution(hv30, np.array([T]), ahead, event.variance if event else None)
+        st = expiry_stats(book, spot, np.array([T]), np.array([sig]), r - q, hv_sig)
+        fin = lambda x: None if not np.isfinite(x) else float(x) * OPTION_MULT  # noqa: E731
+        max_profit, max_loss = fin(st["max_profit"][0]), fin(st["max_loss"][0])
+        pop, ev_iv, ev_hv = float(st["pop"][0]), fin(st["ev_iv"][0]), fin(st["ev_hv"][0])
+        ev_hv_basis = basis[0]
+        if ev_hv is None:
+            ev_hv_reason = ("No HV30: needs 30 days of price history" if hv30 is None else
+                            f"Earnings react {reaction.isoformat()}, before {first_exp.isoformat()}: "
                             "HV30 holds no earnings move")
-        elif hv30 is None:
-            ev_hv_reason = "No HV30: needs 30 days of price history"
-        else:
-            z, P = prob.grid(spot, T, hv30, 0.0)
-            ev_hv = float(prob.pop_ev_on_grid(z, pnl_exp(P))[1])
+    else:   # stock only: the P/L is linear in the price, unlimited both ways
+        net = upside_shares(legs)
+        y = np.array([pnl_today(np.array([0.0]))[0]])
+        max_profit = None if net > 1e-6 else float(y[0])
+        max_loss = None if net < -1e-6 else float(-y[0])
 
     y_exp, y_eval, y_today = pnl_exp(prices), pnl_eval(prices), pnl_today(prices)
     tprices = np.linspace(lo, hi, TABLE_ROWS)
@@ -131,9 +121,10 @@ def calculate(legs: Sequence[Leg], spot: float, now: datetime, r: float, q: floa
     return {
         "spot": float(spot), "asof": asof, "legs": out_legs, "cost": cost,
         "prices": prices.tolist(), "pnl_expiry": y_exp.tolist(), "pnl_eval": y_eval.tolist(),
-        "pnl_today": y_today.tolist(), "breakevens": _breakevens(dense, y_dense),
+        "pnl_today": y_today.tolist(), "breakevens": _breakevens(dense, pnl_exp(dense)),
         "max_profit": max_profit, "max_loss": max_loss, "pop": pop, "ev_iv": ev_iv, "ev_hv": ev_hv,
-        "ev_hv_reason": ev_hv_reason, "greeks": {k: float(sum(g[k] for g in greeks)) for k in GREEKS},
+        "ev_hv_basis": ev_hv_basis, "ev_hv_reason": ev_hv_reason,
+        "greeks": {k: float(sum(g[k] for g in greeks)) for k in GREEKS},
         "vega_by_expiry": [{"expiry": e, "vega": v} for e, v in sorted(by_exp.items())], "table": table,
         "expiry_used": first_exp,
     }

@@ -89,9 +89,14 @@ def pop_ev_on_grid(z: np.ndarray, payoff: np.ndarray) -> tuple[np.ndarray, np.nd
                     np.where(pos_a & ~pos_b, Fzc - Fz0,
                              np.where(~pos_a & pos_b, Fz1 - Fzc, 0.0)))
     pop = mass.sum(axis=-1) + np.where(p[..., 0] > 0, ndtr(z[0]), 0.0) + np.where(p[..., -1] > 0, 1 - ndtr(z[-1]), 0.0)
+    return pop, ev_on_grid(z, p)
+
+
+def ev_on_grid(z: np.ndarray, values: np.ndarray) -> np.ndarray:
+    """E[values] for values sampled on ``z`` (last axis): the trapezoid integral against the normal density,
+    renormalized over the grid."""
     w = np.exp(-0.5 * z * z)
     w[0] *= 0.5
     w[-1] *= 0.5
     w /= w.sum()
-    ev = (p * w).sum(axis=-1)
-    return pop, ev
+    return (np.asarray(values, dtype=float) * w).sum(axis=-1)

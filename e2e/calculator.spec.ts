@@ -7,7 +7,7 @@ import { setup } from "./mocks/stream";
 
 const OSI = "AAPL261120C00230000";
 
-const stat = (page: Page, label: string) => page.locator(".stat", { has: page.locator("dt", { hasText: new RegExp(`^${label.replace(/[()]/g, "\\$&")}$`) }) }).locator("dd");
+const stat = (page: Page, label: string) => page.locator(".stat", { has: page.locator("dt", { hasText: new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`) }) }).locator("dd");
 const priceInput = (page: Page, i: number) => page.getByLabel("Entry price").nth(i);
 const priceOrigin = (page: Page, i: number) => page.locator(".legs-table tbody tr").nth(i).locator(".leg-origin").first();
 
@@ -103,7 +103,7 @@ test("live re-pricing is throttled to ≤ 2 requests per second", async ({ page 
   expect(burst.length).toBeLessThanOrEqual(4);
 });
 
-test("earnings inside the position: the IV-crush note and toggle, the IVs used, per-expiry vega, EV(HV30) withheld", async ({ page }) => {
+test("earnings inside the position: the IV-crush note and toggle, the IVs used, per-expiry vega, EV (HV + earnings)", async ({ page }) => {
   const live = await setup(page);
   live.serve(sse("status", STATUS.closed));
   const sent = calcRequests(page);
@@ -123,9 +123,10 @@ test("earnings inside the position: the IV-crush note and toggle, the IVs used, 
   await expect(note).toContainText("IV crush off");
   await expect.poll(() => sent.at(-1)?.earnings_crush).toBe(false);
   await expect(page.locator(".leg-iv-used")).toHaveCount(0);
-  // only the Feb leg: the report falls before its expiry, so HV30 (no earnings move in it) gives no EV
+  // only the Feb leg: the report falls before its expiry, so EV(HV) is HV30 plus the implied earnings move
   await page.getByRole("button", { name: "Remove leg" }).nth(0).click();
-  await expect(stat(page, "EV (HV30)")).toContainText("Earnings react 2027-01-29, before 2027-02-19: HV30 holds no earnings move");
+  await expect(stat(page, "EV (HV + earnings)")).toHaveText(/\$/);
+  await expect(stat(page, "EV (HV30)")).toHaveCount(0);
   expect(live.errors).toEqual([]);
 });
 

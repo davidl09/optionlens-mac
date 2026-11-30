@@ -5,9 +5,10 @@ import type { ColumnDef, ReportRow, SymbolSummary } from "../../api/types";
 import { useApi } from "../../api/useApi";
 import { LineChart, LineSeries } from "../../components/charts/Charts";
 import { usePalette } from "../../components/charts/EChart";
-import { DataTable } from "../../components/DataTable";
+import { Cell, DataTable } from "../../components/DataTable";
 import { StatGrid, StatValue } from "../../components/StatGrid";
 import { Async, Card, SourceBadge } from "../../components/ui";
+import { EV_HV_EARNINGS, EV_HV_EARNINGS_HINT } from "../../lib/calcEvent";
 import { nextEarningsSub, noNextEarningsText } from "../../lib/earnings";
 import { fmt, plural } from "../../lib/format";
 import { atPrice } from "../../lib/keyStats";
@@ -27,6 +28,9 @@ export function unlimitedCell(col: ColumnDef, row: ReportRow) {
   if ((col.key === "max_profit" || col.key === "max_loss") && row[col.key] === null) {
     // null = not applicable for seasonal (stock) ideas, unlimited for option strategies
     return <span className="muted">{row.family === "seasonality" ? "—" : "Unlimited"}</span>;
+  }
+  if (col.key === "ev_hv" && row.ev_hv != null && row.ev_hv_basis === "hv30+earnings") {
+    return <span title={`${EV_HV_EARNINGS}: ${EV_HV_EARNINGS_HINT}`}><Cell col={col} row={row} /></span>;
   }
   return undefined;
 }

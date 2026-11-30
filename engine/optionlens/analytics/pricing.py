@@ -137,15 +137,34 @@ def upside_shares(legs: Sequence[Leg]) -> float:
 
 
 # ============================================================================ linear payoff kernel
+def linear_ev(K, is_call, qty, stock, debit, S: float, T, sigma, mu: float) -> np.ndarray:
+    """E[Σ_j qty_j·intrinsic_j(S_T) + stock·S_T − debit] in closed form (lognormal, vol sigma (n,), drift mu);
+    shapes as linear_profile."""
+    T, sig = np.asarray(T, float), np.asarray(sigma, float)
+    fwd = prob.expected_spot(S, T, mu)
+    ec = prob.expected_call(S, K, T[:, None], sig[:, None], mu)
+    ep = ec - (fwd[:, None] - K)                     # put-call parity of expectations
+    return (qty * np.where(is_call, ec, ep)).sum(axis=1) + stock * fwd - debit
+
+
+def _ev_hv(sigma_hv, n: int, ev: Callable[[np.ndarray], np.ndarray]) -> np.ndarray:
+    """ev(σ_HV) per row; NaN where σ_HV is unknown (None / NaN: EV(HV) withheld)."""
+    if sigma_hv is None:
+        return np.full(n, np.nan)
+    sig = np.broadcast_to(np.asarray(sigma_hv, float), (n,))
+    ok = np.isfinite(sig)
+    return np.where(ok, ev(np.where(ok, sig, 1.0)), np.nan)
+
+
 def linear_profile(K: np.ndarray, is_call: np.ndarray, qty: np.ndarray, stock: float | np.ndarray,
                    debit: np.ndarray, S: float, T: np.ndarray, sigma: np.ndarray, mu: float,
-                   sigma_hv: float | None = None) -> dict:
+                   sigma_hv: float | np.ndarray | None = None) -> dict:
     """Exact expiry profile of single-expiry positions, vectorized over n candidates (per share).
 
     payoff(x) = Σ_j qty_j·intrinsic_j(x) + stock·x − debit. K (n, L); is_call, qty (L,) or (n, L).
     Returns arrays: max_profit (inf = unlimited), max_loss (inf = unlimited; positive = loss),
     breakevens (n, L+1, NaN-padded, ascending), pop, prob_max_profit (NaN if unlimited), ev_iv,
-    ev_hv (NaN if sigma_hv is None).
+    ev_hv (NaN where sigma_hv is None / NaN; sigma_hv scalar or (n,)).
     """
     K = np.atleast_2d(np.asarray(K, dtype=float))
     n, L = K.shape
@@ -204,13 +223,148 @@ def linear_profile(K: np.ndarray, is_call: np.ndarray, qty: np.ndarray, stock: f
     pmax += np.where((np.abs(v_end - mp[:, 0]) <= tol) & (np.abs(slope) <= eps), P_end, 0.0)
     pmax = np.where(finite_mp, pmax, np.nan)
 
-    def ev(sig, m):
-        fwd = prob.expected_spot(S, T, m)
-        ec = prob.expected_call(S, K, T[:, None], sig, m)
-        ep = ec - (fwd[:, None] - K)                     # put-call parity of expectations
-        return (qty * np.where(is_call, ec, ep)).sum(axis=1) + stock * fwd - debit
-
-    ev_iv = ev(sigma[:, None], mu)
-    ev_hv = ev(sigma_hv, 0.0) if sigma_hv is not None else np.full(n, np.nan)
+    ev_iv = linear_ev(K, is_call, qty, stock, debit, S, T, sigma, mu)
+    ev_hv = _ev_hv(sigma_hv, n, lambda sig: linear_ev(K, is_call, qty, stock, debit, S, T, sig, 0.0))
     return {"max_profit": max_profit, "max_loss": max_loss, "breakevens": bes, "pop": pop,
             "prob_max_profit": pmax, "ev_iv": ev_iv, "ev_hv": ev_hv}
+
+
+# ============================================================================ the expiry model (calculator + screeners)
+GRID_POINTS = 201   # lognormal grid of a position with legs beyond expiry_used (±6σ; calculator and screeners alike)
+FAR_MULT = 5.0      # the far-right price at which a curve with later legs is evaluated: FAR_MULT × max(spot, strikes)
+_EPS = 1e-9
+
+
+@dataclass(frozen=True)
+class Book:
+    """n positions valued at ``expiry_used`` (their first option expiry), per share (× OPTION_MULT = $ per contract).
+
+    K, is_call, qty: (n, L) option legs (qty in contracts, +long / −short). tau: (n, L) years from expiry_used's
+    16:00 ET to the leg's (0: the leg expires then and is worth intrinsic). sigma: (n, L) the vol a later leg is valued
+    with at expiry_used — its LegVol (the earnings crush) + iv_shift; unused where tau == 0. stock: (n,) shares / 100.
+    debit: (n,) entry net debit (+) / credit (−) per share.
+    """
+    K: np.ndarray
+    is_call: np.ndarray
+    qty: np.ndarray
+    tau: np.ndarray
+    sigma: np.ndarray
+    stock: np.ndarray
+    debit: np.ndarray
+    r: float
+    q: float
+
+    @classmethod
+    def of_legs(cls, legs: Sequence[Leg], at: datetime, r: float, q: float, iv_shift: float = 0.0,
+                vol: LegVol | None = None) -> "Book":
+        """One position (n = 1) valued at ``at`` (expiry_used's close)."""
+        opts = [l for l in legs if l.kind == "option"]
+        later = [close_dt(l.expiry) > at for l in opts]
+        row = lambda xs: np.array([xs], dtype=float).reshape(1, len(opts))  # noqa: E731
+        return cls(K=row([l.strike for l in opts]), is_call=row([l.right == "C" for l in opts]).astype(bool),
+                   qty=row([l.qty for l in opts]),
+                   tau=row([year_fraction_to_expiry(l.expiry, at) if x else 0.0 for l, x in zip(opts, later)]),
+                   sigma=row([leg_sigma(l, at, iv_shift, vol) if x else np.nan for l, x in zip(opts, later)]),
+                   stock=np.array([sum(l.qty for l in legs if l.kind == "stock") / OPTION_MULT]),
+                   debit=np.array([net_cost(legs) / OPTION_MULT]), r=r, q=q)
+
+    @property
+    def linear(self) -> bool:
+        """Every leg expires at expiry_used: the payoff is piecewise linear (exact statistics)."""
+        return not (self.tau > 0).any()
+
+    @property
+    def upside(self) -> np.ndarray:
+        """Net shares / 100 as the underlying rises without bound (upside_shares)."""
+        return (self.qty * self.is_call).sum(axis=1) + self.stock
+
+    def _parts(self, S: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """(legs expiring at expiry_used + stock − debit, later legs) at prices S (n, m)."""
+        lin = self.stock[:, None] * S - self.debit[:, None]
+        later = np.zeros_like(S)
+        for j in range(self.K.shape[1]):
+            k, c, qn = self.K[:, j:j + 1], self.is_call[:, j:j + 1], self.qty[:, j:j + 1]
+            t = self.tau[:, j:j + 1]
+            intr = np.where(c, np.maximum(S - k, 0.0), np.maximum(k - S, 0.0))
+            if not (t > 0).any():
+                lin = lin + qn * intr
+                continue
+            v = bs.price(S, k, t, self.r, self.q, np.where(t > 0, self.sigma[:, j:j + 1], 1.0), c)
+            lin = lin + np.where(t > 0, 0.0, qn * intr)
+            later = later + np.where(t > 0, qn * v, 0.0)
+        return lin, later
+
+    def pnl(self, S) -> np.ndarray:
+        """P/L per share at expiry_used for prices S (n, m)."""
+        lin, later = self._parts(np.asarray(S, dtype=float))
+        return lin + later
+
+
+def distribution_iv(atm_iv, front_iv) -> np.ndarray:
+    """The IV of the PoP / EV(IV) distribution to expiry_used: that expiry's ATM IV (one distribution for every
+    position on the expiry), else the mean IV of the legs expiring then. atm_iv (n,), front_iv (n, L) NaN-padded."""
+    front = np.atleast_2d(np.asarray(front_iv, dtype=float))
+    ok = np.isfinite(front)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        mean = np.where(ok.any(axis=1), np.where(ok, front, 0.0).sum(axis=1) / ok.sum(axis=1), np.nan)
+    atm = np.broadcast_to(np.asarray(atm_iv, dtype=float), mean.shape)
+    return np.where(np.isfinite(atm), atm, mean)
+
+
+HV_BASIS = "hv30"
+HV_EARNINGS_BASIS = "hv30+earnings"
+
+
+def hv_distribution(hv30: float | None, T, event_ahead, event_variance: float | None) -> tuple[np.ndarray, np.ndarray]:
+    """(σ, basis) of the EV(HV) distribution to expiry_used, per row (drift 0): total variance hv30²·T, plus the
+    event's J (event_vol.EventVol.variance: the market-implied earnings move²) when the earnings reaction falls in
+    (now, expiry_used] (``event_ahead``). σ NaN / basis None = withheld: no HV30, or the event is ahead and no J."""
+    T = np.asarray(T, dtype=float)
+    ahead = np.broadcast_to(np.asarray(event_ahead, dtype=bool), T.shape)
+    if hv30 is None:
+        return np.full(T.shape, np.nan), np.full(T.shape, None, dtype=object)
+    J = np.nan if event_variance is None else float(event_variance)
+    sig = np.where(ahead, np.sqrt(hv30 * hv30 + J / T), hv30)
+    basis = np.where(ahead, HV_EARNINGS_BASIS if event_variance is not None else None, HV_BASIS).astype(object)
+    return sig, basis
+
+
+def expiry_stats(book: Book, spot: float, T, sigma_iv, mu: float, sigma_hv=None, n_grid: int = GRID_POINTS) -> dict:
+    """Expiry statistics of each position at expiry_used (per share): max_profit / max_loss (inf = unlimited; loss
+    positive), breakevens (n, L+1 NaN-padded), pop, prob_max_profit, ev_iv (lognormal σ sigma_iv, drift mu), ev_hv
+    (σ sigma_hv, drift 0; NaN where unknown). The one implementation behind the calculator and the screeners.
+
+    Unlimited profit / loss: exactly when the position is net long / short shares on the upside (Book.upside).
+    A book whose legs all expire at expiry_used is piecewise linear: exact (linear_profile). Otherwise later legs are
+    valued by BSM at their sigma: PoP from the sign of the P/L on the lognormal grid (n_grid points, ±6σ); EV = the
+    closed form of the expiring legs + stock − debit plus the grid integral of the later legs (smooth); max profit /
+    loss = the extremes of the P/L at 0, every strike, the grid and FAR_MULT × max(spot, strikes).
+    """
+    n, L = book.K.shape
+    T = np.broadcast_to(np.asarray(T, dtype=float), (n,))
+    sigma_iv = np.broadcast_to(np.asarray(sigma_iv, dtype=float), (n,))
+    if book.linear:
+        return linear_profile(book.K, book.is_call, book.qty, book.stock, book.debit, spot, T, sigma_iv, mu, sigma_hv)
+    expiring = np.where(book.tau > 0, 0.0, book.qty)
+
+    def ev(sig, m):
+        z, P = prob.grid(spot, T, sig, m, n=n_grid)
+        lin_ev = linear_ev(book.K, book.is_call, expiring, book.stock, book.debit, spot, T, sig, m)
+        return z, P, lin_ev + prob.ev_on_grid(z, book._parts(P)[1])
+
+    z, P, ev_iv = ev(sigma_iv, mu)
+    vals = book.pnl(P)
+    pop = prob.pop_ev_on_grid(z, vals)[0]
+    ev_hv = _ev_hv(sigma_hv, n, lambda sig: ev(sig, 0.0)[2])
+    far = FAR_MULT * np.maximum(spot, book.K.max(axis=1, initial=0.0))
+    ends = book.pnl(np.concatenate([np.zeros((n, 1)), book.K, far[:, None]], axis=1))
+    y_max = np.maximum(vals.max(axis=1), ends.max(axis=1))
+    y_min = np.minimum(vals.min(axis=1), ends.min(axis=1))
+    up = book.upside
+    pos = vals > 0
+    a, b = vals[:, :-1], vals[:, 1:]
+    with np.errstate(divide="ignore", invalid="ignore"):
+        xc = np.where(pos[:, :-1] != pos[:, 1:], P[:, :-1] + (P[:, 1:] - P[:, :-1]) * a / (a - b), np.nan)
+    return {"max_profit": np.where(up > _EPS, np.inf, y_max), "max_loss": np.where(up < -_EPS, np.inf, -y_min),
+            "breakevens": np.sort(xc, axis=1)[:, :L + 1], "pop": pop, "prob_max_profit": np.full(n, np.nan),
+            "ev_iv": ev_iv, "ev_hv": ev_hv}

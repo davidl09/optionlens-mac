@@ -107,8 +107,8 @@ const EARNINGS = { date: "2027-01-28", reaction: "2027-01-29", move: 0.051, base
 
 /** Like the engine: the legs' given prices / IVs (else mid 5.20, IV 27%), the given spot (else SPOT) and price range;
  * PoP / EV weigh the expiry P/L by a normal around the spot, so prices and spot move them. A leg expiring on or after
- * the earnings reaction is "crushed" to 80% of its IV after it (unless earnings_crush is false); EV(HV30) is withheld
- * when the reaction falls before the first expiry. */
+ * the earnings reaction is "crushed" to 80% of its IV after it (unless earnings_crush is false); when the reaction
+ * falls before the first expiry EV(HV) adds the implied earnings move (ev_hv_basis "hv30+earnings"). */
 export function calc(req: CalcRequest): CalcResult {
   const n = 61;
   const spot = req.spot ?? SPOT;
@@ -153,8 +153,8 @@ export function calc(req: CalcRequest): CalcResult {
     spot, asof: NOW, legs, cost: round(legs.reduce((a, l) => a + l.qty * l.price * (l.kind === "stock" ? 1 : 100), 0)), prices, pnl_expiry, pnl_eval, pnl_today, breakevens: be,
     max_profit: legs.some((l) => l.kind === "option" && l.right === "C" && l.qty > 0 && !legs.some((m) => m.right === "C" && m.qty < 0)) ? null : Math.max(...pnl_expiry),
     max_loss: Math.min(...pnl_expiry), pop: round(pop, 4), ev_iv: round(ev),
-    ev_hv: firstExp && firstExp >= EARNINGS.reaction ? null : round(ev + 31.3),
-    ev_hv_reason: firstExp && firstExp >= EARNINGS.reaction ? `Earnings react ${EARNINGS.reaction}, before ${firstExp}: HV30 holds no earnings move` : null,
+    ev_hv: firstExp && firstExp >= EARNINGS.reaction ? round(ev + 43.6) : round(ev + 31.3),
+    ev_hv_basis: firstExp && firstExp >= EARNINGS.reaction ? "hv30+earnings" : "hv30", ev_hv_reason: null,
     greeks: { delta: 41.2, gamma: 2.1, theta: -9.8, vega: round(legs.reduce((a, l) => a + l.greeks.vega, 0), 4) },
     vega_by_expiry: [...new Set(legs.filter((l) => l.kind === "option" && l.expiry).map((l) => l.expiry as string))].sort()
       .map((e) => ({ expiry: e, vega: round(legs.filter((l) => l.expiry === e).reduce((a, l) => a + l.greeks.vega, 0), 4) })),

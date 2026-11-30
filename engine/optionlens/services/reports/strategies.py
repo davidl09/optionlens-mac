@@ -37,7 +37,10 @@ BASE_COLS = (
         Col("pop", "PoP", "pct", description="Probability of profit at expiry (lognormal, ATM IV, drift r − q)"),
         Col("prob_max_profit", "Prob max profit", "pct", default_hidden=True),
         Col("ev_iv", "EV (IV)", "money", description="Expected P/L at expiry under the IV distribution"),
-        Col("ev_hv", "EV (HV)", "money", description="Expected P/L at expiry under HV30, zero drift"),
+        Col("ev_hv", "EV (HV)", "money", description="Expected P/L at expiry under HV30, zero drift; when earnings "
+            "react before expiry, HV30 plus the market-implied earnings move (EV (HV + earnings))"),
+        Col("ev_hv_basis", "EV (HV) basis", "badge", default_hidden=True,
+            description="hv30, or hv30+earnings: HV30 plus the market-implied earnings move"),
     )),
     *group(G_GREEKS, (
         Col("delta", "Net delta", "num2", description="Share-equivalents"),
@@ -81,7 +84,8 @@ EXTRA_COLS = {
         Col("iv_ratio", "IV ratio front/back", "ratio"), Col("forward_vol", "Forward vol", "vol"),
         Col("theta_ratio", "Theta ratio", "ratio"),
         Col("est_max_profit", "Est. max profit", "money",
-            description="BS value of the back leg at front expiry (back IV, spot = strike) − debit"))),
+            description="BS value of the back leg at front expiry (back IV, after the earnings IV crush when the "
+                        "earnings fall inside its life; spot = strike) − debit"))),
     "synthetic-long": group("Synthetic", (
         Col("synthetic_price_natural", "Synthetic price (natural)", "money"),
         Col("synthetic_price_mid", "Synthetic price (mid)", "money"),
@@ -177,7 +181,10 @@ NOTES = ("Probability of profit (PoP) and expected value (EV) come from a standa
          C.NOTE_IV_RANK,
          C.NOTE_CHAIN_UNIVERSE)
 METHOD = ("PoP and EV use a lognormal model with the expiry's ATM IV and drift r − q; EV (HV) uses HV30 and zero "
-          "drift. EV is the undiscounted expected P/L at expiry.",
+          "drift, plus the market-implied earnings move when the earnings react before expiry. EV is the "
+          "undiscounted expected P/L at expiry.",
+          "Legs are valued as in the strategy calculator: a calendar's back leg at the front expiry after the "
+          "earnings IV crush when the earnings fall inside its life.",
           "Mid pricing: (bid + ask) / 2 per leg.")
 
 

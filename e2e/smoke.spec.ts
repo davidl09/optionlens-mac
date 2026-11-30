@@ -329,6 +329,16 @@ test("screenshots: dashboard, summary (dark + light), smallest window", async ({
   clean(p);
 });
 
+test("trade ideas: an EV(HV) that includes the implied earnings move says so on hover", async ({ page }) => {
+  const p = await setup(page);
+  await page.goto("/s/AAPL/ideas");
+  const edge = page.locator(".card", { hasText: "Ranked by edge" });
+  const row = edge.locator("tr", { hasText: "+1 C 230 / +1 P 230 2027-02-19" });
+  await expect(row.locator('[title^="EV (HV + earnings): HV30 plus the market-implied earnings move"]')).toHaveText("$64.50");
+  await expect(edge.locator("tr", { hasText: "2026-12-18" }).first().locator('[title^="EV (HV + earnings)"]')).toHaveCount(0);
+  clean(p);
+});
+
 test("a symbol without a stored chain (no bridge): options tabs show a neutral notice, not an error", async ({ page }) => {
   const p = await setup(page, [/404/]);
   for (const tab of ["chain", "calculator", "skew", "ideas"]) {

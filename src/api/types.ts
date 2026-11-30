@@ -411,10 +411,14 @@ export interface StraddleInfo {
 }
 
 // ---------------- trade ideas ----------------
+/** EV(HV) distribution: HV30 (zero drift), or HV30 plus the market-implied earnings variance when the earnings reaction
+ *  falls before the expiry the P/L is taken at ("EV (HV + earnings)"). */
+export type EvHvBasis = "hv30" | "hv30+earnings";
 export interface TradeIdea {
   strategy: string; label: string; family: "vertical" | "condor_fly" | "single" | "straddle" | "calendar" | "seasonality";
   legs: string; expiry: ISODate | null; cost: number | null; max_profit: number | null; max_loss: number | null;
   pop: number | null; ev_hv: number | null; edge: number | null; // ev_hv / max_loss
+  ev_hv_basis: EvHvBasis | null;   // the EV(HV) distribution; null when ev_hv is null
   note: string | null;
 }
 export interface TradeIdeas { symbol: string; by_edge: TradeIdea[]; by_win_rate: TradeIdea[] }
@@ -480,7 +484,8 @@ export interface CalcResult {
   breakevens: number[];            // at expiry curve
   max_profit: number | null; max_loss: number | null;  // null = unlimited
   pop: number | null; ev_iv: number | null; ev_hv: number | null;
-  ev_hv_reason: string | null;     // why ev_hv is null (earnings before expiry_used: HV30 has no earnings move; no HV30)
+  ev_hv_basis: EvHvBasis | null;   // the EV(HV) distribution; null when ev_hv is null
+  ev_hv_reason: string | null;     // why ev_hv is null (earnings before expiry_used and no implied move estimated; no HV30)
   greeks: CalcGreeks;              // position totals
   vega_by_expiry: { expiry: ISODate; vega: number }[];   // Σ leg vega per option expiry (sums to greeks.vega)
   event: CalcEvent | null;

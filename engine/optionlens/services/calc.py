@@ -2,15 +2,17 @@
 
 Earnings: when the chain's next earnings reaction session (ChainArrays.next_reaction, else the event date) falls
 inside the position's life, the event variance is estimated from the chain's ATM term structure
-(analytics.event_vol) and, unless the request sets earnings_crush=false, legs are valued through the IV crush
-(event_vol.CrushVol). CalcResult.event reports the estimate and whether it was applied."""
+(event_vol.chain_event) and, unless the request sets earnings_crush=false, legs are valued through the IV crush
+(event_vol.CrushVol). CalcResult.event reports the estimate and whether it was applied. The estimate also widens the
+EV(HV) distribution when the reaction falls before expiry_used (pricing.hv_distribution), crush on or off."""
 from __future__ import annotations
 
 import math
 from dataclasses import replace
 from datetime import date, datetime
 
-from ..analytics import bs, chainmetrics as cm, event_vol, payoff, strategies
+from ..analytics import bs, event_vol, payoff, strategies
+from ..analytics.vol import atm_iv_layered
 from ..analytics.pricing import Leg
 from ..analytics.calendar import now_ny
 from ..analytics.chain import ChainArrays
@@ -74,12 +76,20 @@ def _earnings(ca: ChainArrays, legs: list[Leg], now: datetime
               ) -> tuple[date | None, event_vol.EventVol | None, str | None]:
     """(reaction session, estimate, why no estimate) of the next earnings when it falls inside the life of an option
     leg (now < reaction open <= the last option expiry), else (None, None, None)."""
-    reaction = ca.next_reaction or ca.next_earnings
     last = max((l.expiry for l in legs if l.kind == "option"), default=None)
+    reaction, est, why = event_vol.chain_event(ca, now)
     if last is None or not event_vol.event_ahead(reaction, now, last):
         return None, None, None
-    est, why = event_vol.estimate(ctx.derived(ca, "term_rows", cm.expiry_term_rows), reaction)
     return reaction, est, why
+
+
+def _atm_iv(ca: ChainArrays, legs: list[Leg]) -> float | None:
+    """The chain's ATM IV of the legs' first option expiry (the PoP / EV(IV) distribution), None when unknown."""
+    first = min((l.expiry for l in legs if l.kind == "option"), default=None)
+    if first not in ca.expiries:
+        return None
+    atm = atm_iv_layered(ca)[0][ca.expiries.index(first)]
+    return float(atm) if math.isfinite(atm) else None
 
 
 def _event_block(ca: ChainArrays, reaction: date, est: event_vol.EventVol | None, reason: str | None) -> dict:
@@ -114,7 +124,8 @@ def calculate(req: dict) -> dict:
     vol = event_vol.CrushVol(legs, est, now) if est is not None and crush else None
     out = payoff.calculate(legs, ca.spot, now, ca.r, ca.q, hv30=ca.hv30, iv_shift=shift,
                            eval_date=req.get("eval_date"), price_range=tuple(rng) if rng else None,
-                           points=points, asof=ca.asof, vol=vol, reaction=reaction)
+                           points=points, atm_iv=_atm_iv(ca, legs), asof=ca.asof, vol=vol, reaction=reaction,
+                           event=est)
     if reaction is not None:
         off = None if crush else "switched off (earnings_crush=false)"
         out["event"] = _event_block(ca, reaction, est, why if est is None else off)

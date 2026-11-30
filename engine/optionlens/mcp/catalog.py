@@ -179,8 +179,10 @@ CURATED: dict[str, Curated] = {
     "GET /api/symbol/{sym}/straddle": Curated("symbol_straddle", "ATM straddle per expiry (price, % of spot, break-"
                                               f"evens) and a rolling 30-DTE straddle backtest. {U_PRICE} {U_FRAC}"),
     "GET /api/symbol/{sym}/ideas": Curated("symbol_ideas", "Screened trade ideas (verticals, condors, straddles, "
-                                           "calendars...) ranked by edge and by win rate: cost / max profit / max loss "
-                                           "in $ per position, probability of profit (fraction)."),
+                                           "calendars...) ranked by edge (ev_hv / max loss) and by win rate: cost / "
+                                           "max profit / max loss / ev_hv in $ per position, probability of profit "
+                                           "(fraction). Priced exactly as calc_strategy (earnings IV crush included); "
+                                           "ev_hv_basis hv30, or hv30+earnings when the earnings react before expiry."),
     "GET /api/symbol/{sym}/fundamentals": Curated("symbol_fundamentals", "Key stats and income / balance / cash-flow / "
                                                   "ratio tables (annual or quarterly), values as reported (text). US "
                                                   "listings only: for Canadian ones `unavailable` says so."),
@@ -202,8 +204,9 @@ CURATED: dict[str, Curated] = {
                                        "options in contracts of 100, stock in shares; price/iv optional overrides). "
                                        "Returns cost ($, + debit / - credit), P&L curves at expiry / eval date / today "
                                        "($ per position), breakevens, max profit / loss (null = unlimited), pop, "
-                                       "ev_iv / ev_hv ($; ev_hv null with ev_hv_reason when earnings fall before the "
-                                       "first expiry), position greeks ($ per 1 move/day/vol point), vega_by_expiry and "
+                                       "ev_iv / ev_hv ($; when earnings react before the first expiry ev_hv uses HV30 "
+                                       "plus the market-implied earnings move, ev_hv_basis hv30+earnings, else hv30; "
+                                       "null with ev_hv_reason when no move can be estimated), position greeks ($ per 1 move/day/vol point), vega_by_expiry and "
                                        "per-leg greeks. Earnings inside the position: the event variance is estimated "
                                        "from the ATM term structure and legs are valued through the IV crush (each "
                                        "leg's IV drops to its ex-earnings base after the reaction session); event = "

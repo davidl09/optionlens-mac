@@ -1,6 +1,13 @@
 // The calculator's earnings wording (pure): the note above the payoff chart and the IVs a leg is valued with when
 // they differ from its entered IV (the engine's earnings IV crush, CalcResult.event / CalcLeg.iv_eval / iv_expiry).
-import type { CalcEvent, CalcLeg } from "../api/types";
+import type { CalcEvent, CalcLeg, EvHvBasis } from "../api/types";
+
+/** The EV(HV) label: "EV (HV + earnings)" when the engine added the implied earnings move to HV30 (ev_hv_basis),
+ *  else the screen's usual label. Shared by the calculator and the trade-idea tables. */
+export const EV_HV_EARNINGS = "EV (HV + earnings)";
+export const EV_HV_EARNINGS_HINT = "HV30 plus the market-implied earnings move: the earnings react before expiry";
+export const evHvLabel = (basis: EvHvBasis | null | undefined, plain: string): string =>
+  basis === "hv30+earnings" ? EV_HV_EARNINGS : plain;
 
 const pct1 = (x: number) => `${(x * 100).toFixed(1)}%`;
 const vol0 = (x: number) => `${Math.round(x * 100)}%`;

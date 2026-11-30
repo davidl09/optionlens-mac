@@ -139,9 +139,20 @@ Unchanged from the API contract in optionlens-mac `src/api/types.ts` (same paths
   switched off or not estimable (no post-event expiry, J ≤ 0, negative forward variance). Per leg: `iv_eval` /
   `iv_expiry` (the vol used at the eval date / at `expiry_used`, incl. the shift; null when expired then or stock),
   `iv_base` / `base_floored` (the leg's ex-event IV; calculator only) and `greeks` (the leg's position greeks);
-  `vega_by_expiry` `[{expiry, vega}]` sums to `greeks.vega`. `ev_hv` is null with `ev_hv_reason` when the reaction
-  falls in (now, `expiry_used`] (HV30 holds no earnings move) or there is no HV30. The PoP / EV(IV) distribution
-  stays the mean IV of the legs at `expiry_used` (+ shift), which includes the event. Theta is plain BSM at today's IV.
+  `vega_by_expiry` `[{expiry, vega}]` sums to `greeks.vega`. When the reaction falls in (now, `expiry_used`], EV(HV)
+  uses total variance hv30²·T + J (T = now → `expiry_used`, zero drift; crush on or off) and `ev_hv_basis` is
+  `"hv30+earnings"` (UI "EV (HV + earnings)"), else `"hv30"`; `ev_hv` / `ev_hv_basis` are null with `ev_hv_reason`
+  when there is no estimate of J or no HV30. Theta is plain BSM at today's IV.
+- **One pricing model** (`analytics/pricing.py`: `Book`, `expiry_stats`, `distribution_iv`, `hv_distribution`): the
+  calculator, the strategy screeners and trade ideas value a position identically. At `expiry_used` (the first option
+  expiry) legs expiring then are intrinsic and later legs BSM at their vol model + `iv_shift` (the crush above; the
+  screeners use the chain's as-of as now and no shift). PoP / EV(IV): lognormal with σ = the ATM IV of `expiry_used`
+  (else the mean IV of the legs expiring then) + shift, drift r − q. Max profit / loss: unlimited exactly when the
+  position is net long / short shares on the upside (calls × 100 + stock), else the extremes of the expiry P/L.
+  Single-expiry positions: exact closed forms over the payoff's kinks. Positions with later legs: PoP from the P/L's
+  sign on a 201-point lognormal grid (±6σ); EV = the closed form of the expiring legs + stock − debit plus the grid
+  integral of the later legs; extremes over 0, every strike, the grid and 5 × max(spot, strikes). Screener rows and
+  `TradeIdea` carry `ev_hv_basis` too; edge = `ev_hv` / max loss.
 - **IV surface** (`GET /api/symbol/{sym}/iv-surface?rows=delta|moneyness|strike&mode=iv|vs_atm|chg_1d` → `IvSurface`,
   `analytics/surface.py`; Skew page "IV surface" panel): IV per expiry (columns: 1 ≤ DTE ≤ 366) × row from the stored
   chain, `cells[row][column]`, rows ascending in strike. Rows: `delta` (default) — 10…45Δ puts, ATM, 45…10Δ calls,

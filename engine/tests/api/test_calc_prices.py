@@ -35,7 +35,9 @@ def test_provided_iv_is_used_not_the_contract_iv(client):
     hi = calc(client, [{**CALL, "qty": 1, "price": 5.0, "iv": 0.6}])
     assert lo["legs"][0]["iv"] == 0.2 and hi["legs"][0]["iv"] == 0.6
     assert hi["greeks"]["vega"] != pytest.approx(lo["greeks"]["vega"])
-    assert hi["ev_iv"] != pytest.approx(lo["ev_iv"])
+    assert hi["pnl_today"] != pytest.approx(lo["pnl_today"])
+    # PoP / EV(IV) use the expiry's ATM IV (one distribution per expiry, as the screeners), not the leg's IV
+    assert hi["ev_iv"] == pytest.approx(lo["ev_iv"]) and hi["pop"] == pytest.approx(lo["pop"])
     assert lo["cost"] == hi["cost"] == pytest.approx(500)           # the price stays the provided one
 
 

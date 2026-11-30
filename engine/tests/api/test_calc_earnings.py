@@ -1,5 +1,5 @@
-"""POST /api/calc/strategy through an earnings event: the IV crush (earnings_crush), the event block, EV(HV30) and
-per-expiry vega. The CRM calendar runs on a synthetic chain at a fixed time; the AAPL tests on the seeded fixture."""
+"""POST /api/calc/strategy through an earnings event: the IV crush (earnings_crush), the event block, EV(HV30 +
+earnings) and per-expiry vega. The CRM calendar runs on a synthetic chain at a fixed time; the AAPL tests on the seeded fixture."""
 from __future__ import annotations
 
 from dataclasses import replace
@@ -87,11 +87,17 @@ def test_eval_date_before_and_after_the_event(client, crm):
     assert before > 0.62 and after == pytest.approx(0.423, abs=1e-3)
 
 
-def test_ev_hv_is_withheld_when_earnings_fall_before_expiry(client, crm):
+def test_ev_hv_through_earnings_adds_the_implied_move(client, crm):
+    """Earnings react before expiry_used: EV(HV) uses hv30²·T + J (crush on or off); a straddle gains from the move."""
     for r in (post(client, CALENDAR), post(client, CALENDAR, earnings_crush=False)):
-        assert r["ev_hv"] is None and "2026-12-03" in r["ev_hv_reason"] and "HV30" in r["ev_hv_reason"]
+        assert r["ev_hv"] is not None and r["ev_hv_basis"] == "hv30+earnings" and r["ev_hv_reason"] is None
     early = post(client, [{"kind": "option", "right": "P", "strike": 190, "expiry": "2026-11-27", "qty": 1}])
-    assert early["event"] is None and early["ev_hv"] is not None and early["ev_hv_reason"] is None
+    assert early["event"] is None and early["ev_hv"] is not None and early["ev_hv_basis"] == "hv30"
+    straddle = [{"kind": "option", "right": r, "strike": 195, "expiry": "2026-12-04", "qty": 1, "price": 10.0} for r in "CP"]
+    with_move = post(client, straddle)
+    crm["ca"] = replace(crm_chain(), next_earnings=None, next_reaction=None)
+    without = post(client, straddle)
+    assert without["ev_hv_basis"] == "hv30" and with_move["ev_hv"] > without["ev_hv"] + 100
 
 
 def test_vega_by_expiry_sums_to_net_vega(client, crm):
@@ -117,6 +123,8 @@ def test_no_earnings_or_no_estimate(client, crm):
     r = post(client, [{**l, "iv": 0.5} for l in CALENDAR])
     assert r["event"]["applied"] is False and "no earnings premium" in r["event"]["reason"]
     assert r["legs"][1]["iv_expiry"] == pytest.approx(0.5)
+    # no implied move to add: EV(HV) stays withheld
+    assert r["ev_hv"] is None and r["ev_hv_basis"] is None and "2026-12-03" in r["ev_hv_reason"]
 
 
 def test_aapl_fixture_event_through_the_route(client):
@@ -127,6 +135,9 @@ def test_aapl_fixture_event_through_the_route(client):
     out = r.json()
     assert out["event"]["reaction_date"] == "2027-01-29" and out["event"]["earnings_date"] == "2027-01-28"
     assert isinstance(out["event"]["applied"], bool)
-    assert out["ev_hv"] is None and "2027-01-29" in out["ev_hv_reason"]
+    if out["event"]["implied_move_pct"] is not None:
+        assert out["ev_hv"] is not None and out["ev_hv_basis"] == "hv30+earnings" and out["ev_hv_reason"] is None
+    else:
+        assert out["ev_hv"] is None and "2027-01-29" in out["ev_hv_reason"]
     dec = client.post("/api/calc/strategy", json={"symbol": "AAPL", "legs": [{**feb, "expiry": "2026-12-18"}]}).json()
-    assert dec["event"] is None and dec["ev_hv"] is not None
+    assert dec["event"] is None and dec["ev_hv"] is not None and dec["ev_hv_basis"] == "hv30"

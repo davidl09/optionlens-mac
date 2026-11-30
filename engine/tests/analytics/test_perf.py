@@ -40,3 +40,21 @@ def test_vertical_screen_full_universe_under_5s():
     elapsed = time.perf_counter() - t0
     assert truncated and len(rows) == 5000
     assert elapsed < 5.0, f"vertical screen took {elapsed:.2f}s"
+
+
+@pytest.mark.perf
+def test_calendar_screen_through_earnings_stays_fast():
+    """Calendars price the back leg on the grid through the earnings crush (half the chains report inside the back
+    leg's life). Benchmark (one machine, 1000 such chains): 15.6 s before the one pricing model, 21.5 s after;
+    the full real universe (every screener + trade ideas, 1128 chains): 78.7 s → 97.4 s."""
+    from dataclasses import replace
+    def earnings(c):     # reacts Jan 29: the Jan 30 expiry prices the move
+        iv = np.where(c.exp_idx == EXPS.index(date(2026, 1, 30)), c.iv * 1.15, c.iv)
+        return replace(c, iv=iv, next_earnings=date(2026, 1, 28), next_reaction=date(2026, 1, 29))
+    chains = [earnings(c) if i % 2 else c for i, c in enumerate(_chain(i) for i in range(200))]
+    params = st.ScreenParams(dte_min=7, dte_max=60, min_oi=10, max_spread_pct=0.5)
+    t0 = time.perf_counter()
+    rows, _ = st.screen_universe("calendar-calls", chains, params, limit=None)
+    elapsed = time.perf_counter() - t0
+    assert rows and any(r["ev_hv_basis"] == "hv30+earnings" for r in rows)
+    assert elapsed < 15.0, f"calendar screen took {elapsed:.2f}s"

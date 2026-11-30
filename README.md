@@ -295,7 +295,9 @@ value under IV and HV30, position greeks and vega per expiry. When the next earn
 engine estimates the implied earnings move from the ATM term structure and values each leg through the IV crush: a
 leg's IV drops to its ex-earnings base after the reaction session (a note above the chart shows the move and the
 back month's IV after earnings, with a switch to turn the crush off; the legs table shows the IV used when it differs
-from yours). EV under HV30 is not shown when earnings fall before the first expiry (HV30 holds no earnings move).
+from yours). When earnings fall before the first expiry, EV is taken under HV30 plus the implied earnings move
+("EV (HV + earnings)"). Trade ideas and the strategy screeners price every candidate with this same model, so a row
+opened in the calculator shows the same max profit / loss, PoP and EV (at the chain's prices and time).
 
 ## Portfolio (read-only)
 

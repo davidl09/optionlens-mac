@@ -243,8 +243,12 @@ def test_calendar_metrics(ca):
     f, b = _q(ca, E1, 100, "C"), _q(ca, E2, 100, "C")
     assert r["back_expiry"] == E2 and r["legs"] == "-1 C 100 2026-02-04 / +1 C 100 2026-03-06"
     debit = b.ask - f.bid
-    assert r["price"] == pytest.approx(debit) and r["max_loss"] == pytest.approx(debit * 100)
     tf, tb = year_fraction_to_expiry(E1, NOW), year_fraction_to_expiry(E2, NOW)
+    # max loss: the curve's worst point (as the calculator): the debit at S = 0, or — with a dividend yield — the far
+    # right (5 × spot), where the back call is worth S·e^(−q·τ) − K·e^(−r·τ) against the front's S − K
+    far = bs.price(500.0, 100, tb - tf, R, Q, 0.30, "C") - 400.0 - debit
+    assert r["price"] == pytest.approx(debit) and r["max_loss"] == pytest.approx(max(debit, -far) * 100)
+    assert r["max_loss"] > debit * 100
     assert r["front_iv"] == pytest.approx(0.30) and r["iv_ratio"] == pytest.approx(1.0)
     assert r["forward_vol"] == pytest.approx(0.30)
     assert r["theta_ratio"] == pytest.approx(f.theta / b.theta)
@@ -380,7 +384,7 @@ def test_rank_trade_ideas(ca):
     for i in ideas["by_edge"][:-1]:
         assert i["edge"] == pytest.approx(i["ev_hv"] / i["max_loss"])
         assert set(i) == {"strategy", "label", "family", "legs", "expiry", "cost", "max_profit", "max_loss",
-                          "pop", "ev_hv", "edge", "note"}
+                          "pop", "ev_hv", "ev_hv_basis", "edge", "note"}
     pops = [i["pop"] for i in ideas["by_win_rate"][:-1]]
     assert pops == sorted(pops, reverse=True)
     assert ideas["by_edge"][-1]["family"] == "seasonality" and ideas["by_edge"][-1]["pop"] == 0.7

@@ -13,7 +13,7 @@ import { fmt, signClass } from "../../lib/format";
 import { calcRequest, isPinned, keepPriceRange, type Origin, type PricedLeg, priceLegs, type Range, type StoredQuote, structureKey, unpinned } from "../../lib/calcPricing";
 import { nearest } from "../../lib/indicators";
 import { isFlowing, liveStore, streamedWord, useLive, useLiveStatus, useThrottled } from "../../live";
-import { earningsNote, legIvNotes } from "../../lib/calcEvent";
+import { earningsNote, evHvLabel, legIvNotes } from "../../lib/calcEvent";
 import { useLegs } from "../../state/legs";
 import { useSym } from "./shared";
 import { moneyStyleOf } from "../../lib/markets";
@@ -218,7 +218,7 @@ function Metrics({ r }: { r: CalcResult }) {
       { label: "EV (IV)", value: r.ev_iv, fmt: "money", signed: true },
       r.ev_hv === null && r.ev_hv_reason
         ? { label: "EV (HV30)", node: <span className="muted small">{r.ev_hv_reason}</span> }
-        : { label: "EV (HV30)", value: r.ev_hv, fmt: "money", signed: true, hint: "Needs 30 days of price history." },
+        : { label: evHvLabel(r.ev_hv_basis, "EV (HV30)"), value: r.ev_hv, fmt: "money", signed: true, hint: "Needs 30 days of price history." },
       { label: "Expiry used", value: r.expiry_used, fmt: "date" },
       { label: "Delta ($/1)", value: r.greeks.delta, fmt: "num2", signed: true },
       { label: "Gamma", value: r.greeks.gamma, fmt: "num2" },

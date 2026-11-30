@@ -46,6 +46,8 @@ from typing import TYPE_CHECKING, Mapping, Sequence
 import numpy as np
 
 from .calendar import NY, OPEN, close_dt, year_fraction_to_expiry
+from .chain import ChainArrays
+from .vol import atm_iv_by_expiry
 
 if TYPE_CHECKING:
     from .pricing import Leg
@@ -131,7 +133,31 @@ def split_legs(iv, T, ev: EventVol) -> tuple[np.ndarray, np.ndarray, np.ndarray]
 def crushed_sigma(base, jump, tau, after_event):
     """The IV (before iv_shift) of a split leg with ``tau`` years left: sqrt(base² + jump/tau) while the event is ahead,
     base once it is behind (``after_event``). Broadcasts."""
-    return np.where(after_event, base, np.sqrt(base * base + jump / tau))
+    with np.errstate(divide="ignore", invalid="ignore"):     # tau 0 only where after_event / masked by the caller
+        return np.where(after_event, base, np.sqrt(base * base + jump / tau))
+
+
+def vol_at(iv, T, tau, ahead, after_event, ev: EventVol | None):
+    """Vectorised CrushVol: the IV (before iv_shift) at a time ``at`` of legs with IV ``iv``, ``T`` years now → expiry
+    and ``tau`` years at → expiry; ``ahead``: the event is inside the leg's life (event_ahead(reaction, now, expiry));
+    ``after_event``: at >= the event instant. No estimate (ev None): every leg at its own IV."""
+    iv = np.asarray(iv, dtype=float)
+    if ev is None:
+        return iv
+    ahead = np.asarray(ahead, dtype=bool) & np.isfinite(iv)
+    base, jump, _ = split_legs(np.where(ahead, iv, 1.0), np.where(ahead, T, 1.0), ev)
+    return np.where(ahead, crushed_sigma(base, jump, np.where(ahead, tau, 1.0), after_event), iv)
+
+
+def chain_event(ca: ChainArrays, now: datetime) -> tuple[date | None, EventVol | None, str | None]:
+    """(reaction session, estimate, why no estimate) of the chain's next earnings (ChainArrays.next_reaction, else the
+    event date) when that session opens after ``now``; (None, None, None) otherwise. J from the chain's ATM term
+    structure (vol.atm_iv_by_expiry)."""
+    reaction = ca.next_reaction or ca.next_earnings
+    if reaction is None or event_instant(reaction) <= now:
+        return None, None, None
+    est, why = estimate(atm_iv_by_expiry(ca), reaction)
+    return reaction, est, why
 
 
 @dataclass(frozen=True)

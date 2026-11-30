@@ -14,19 +14,21 @@ symbol, strategy, legs (text), expiry, back_expiry (calendars, else None), dte, 
 (list, leg order), price (per share, chosen pricing), price_natural, price_mid, pricing, cost,
 is_credit, max_profit, max_loss, breakevens (list), breakeven_low, breakeven_high,
 return_on_risk (max_profit/max_loss), annualized_return (return_on_risk·365/dte), pop,
-prob_max_profit, ev_iv, ev_hv, delta (share-equivalent), gamma, theta ($/day), vega ($/vol pt),
-iv (mean leg IV), atm_iv, iv_rank, hv30, earnings_before_expiry, next_earnings, min_leg_oi,
-min_leg_volume, max_leg_spread_pct.
+prob_max_profit, ev_iv, ev_hv, ev_hv_basis (hv30 | hv30+earnings | None when ev_hv is None),
+delta (share-equivalent), gamma, theta ($/day), vega ($/vol pt), iv (mean leg IV), atm_iv, iv_rank,
+hv30, earnings_before_expiry, next_earnings, min_leg_oi, min_leg_volume, max_leg_spread_pct.
 Extra keys: covered-calls: static_return, static_annualized, if_called_return,
 if_called_annualized, downside_protection, prob_called. naked-puts: return_on_cash,
 return_on_cash_annualized, margin_req, return_on_margin, return_on_margin_annualized, prob_otm.
 calendar-*: front_iv, back_iv, iv_ratio, forward_vol, theta_ratio, est_max_profit.
 synthetic-long: synthetic_price_natural, synthetic_price_mid, parity_gap_natural, parity_gap_mid.
 
-Probability conventions: the IV distribution uses the expiry's ATM IV (vol.atm_iv_by_expiry) with
-drift r − q; the HV distribution uses hv30 with drift 0 (SPEC §6). Expected values are undiscounted
-expected P/L at expiry. Single-expiry payoffs are piecewise linear, so PoP / prob of max profit /
-EV are computed exactly from the kinks (closed-form lognormal masses); calendars use the grid.
+Valuation: every candidate is a pricing.Book valued by pricing.expiry_stats — the strategy calculator's model, with
+the chain's as-of as "now": the IV distribution uses the front expiry's ATM IV with drift r − q; the HV distribution
+hv30 with drift 0, plus the market-implied earnings variance when the next earnings react before the front expiry
+(pricing.hv_distribution; withheld when it cannot be estimated); a calendar's back leg is valued at the front expiry
+through the earnings IV crush (event_vol) when the earnings fall inside its life. Single-expiry payoffs are exact
+(closed-form lognormal masses over the kinks); calendars use the grid (SPEC §6).
 """
 from __future__ import annotations
 
@@ -36,9 +38,9 @@ from typing import Callable, Iterable, Literal, Sequence
 
 import numpy as np
 
-from . import bs, probability as prob, vol
+from . import bs, event_vol, probability as prob, vol
 from .chain import ChainArrays
-from .pricing import OPTION_MULT, Leg, Right, describe_legs, linear_profile
+from .pricing import (OPTION_MULT, Book, Leg, Right, describe_legs, distribution_iv, expiry_stats, hv_distribution)
 
 UNIT_SHARES = 100  # shares of stock per strategy unit
 
@@ -279,6 +281,9 @@ class _Ctx:
                 feed = self.g[k][miss]
                 self.g[k][miss] = np.where(np.isfinite(feed), feed, g[k])
         self.atm_by_exp = vol.atm_iv_layered(ca)[0]
+        # the next earnings, valued as the calculator does (pricing / event_vol), with the chain's as-of as "now"
+        self.reaction, self.event, _ = event_vol.chain_event(ca, ca.asof)
+        self.event_ahead = np.array([event_vol.event_ahead(self.reaction, ca.asof, e) for e in ca.expiries], dtype=bool)
         self.key = ca.exp_idx.astype(np.int64) * 10**10 + np.round(ca.strike * 1000).astype(np.int64)
 
     def rows(self, call: bool, dte_window: bool = True) -> np.ndarray:
@@ -565,20 +570,16 @@ def screen(strategy_id: str, ca: ChainArrays, params: ScreenParams = ScreenParam
     atm = x.atm_by_exp[e0]
     leg_iv = ca.iv[idx]
     mean_iv = _row_nanmean(leg_iv)
-    sigma = np.where(np.isfinite(atm), atm, mean_iv)
-    mu = r - q
+    front = np.array(leg_exp) == 0
+    sigma = distribution_iv(atm, np.where(front, leg_iv, np.nan))
     hv = ca.hv30
+    hv_sig, hv_basis = hv_distribution(hv, T, x.event_ahead[e0], x.event.variance if x.event else None)
+    book = _book(ca, x, idx, qty, is_call, spec.stock, price, front)
+    prof = expiry_stats(book, S, T, sigma, r - q, hv_sig)
+    mp, ml, be = prof["max_profit"], prof["max_loss"], prof["breakevens"]
+    pop, pmax, ev_iv, ev_hv = prof["pop"], prof["prob_max_profit"], prof["ev_iv"], prof["ev_hv"]
 
     cols: dict[str, np.ndarray] = {}
-    if not spec.calendar:
-        prof = linear_profile(K, is_call, qty, spec.stock, price, S, T, sigma, mu, hv)
-        mp, ml = prof["max_profit"], prof["max_loss"]
-        be = prof["breakevens"]
-        pop, pmax, ev_iv, ev_hv = prof["pop"], prof["prob_max_profit"], prof["ev_iv"], prof["ev_hv"]
-    else:
-        prof = _calendar_profile(ca, idx, qty, is_call, price, sigma, hv)
-        mp, ml, be = prof["max_profit"], prof["max_loss"], prof["breakevens"]
-        pop, pmax, ev_iv, ev_hv = prof["pop"], prof["prob_max_profit"], prof["ev_iv"], prof["ev_hv"]
 
     valid = np.isfinite(price) & np.isfinite(sigma) & (sigma > 0)
     unit = OPTION_MULT
@@ -603,6 +604,7 @@ def screen(strategy_id: str, ca: ChainArrays, params: ScreenParams = ScreenParam
         pricing=np.full(n, params.pricing, dtype=object), cost=price * unit, is_credit=price < 0,
         max_profit=mp_d, max_loss=ml_d, be=be, return_on_risk=ror, annualized_return=ann,
         pop=pop, prob_max_profit=pmax, ev_iv=ev_iv * unit, ev_hv=ev_hv * unit,
+        ev_hv_basis=np.where(np.isfinite(ev_hv), hv_basis, None),
         delta=g["delta"], gamma=g["gamma"], theta=g["theta"], vega=g["vega"],
         iv=mean_iv,
         atm_iv=atm, iv_rank=np.full(n, np.nan if ca.iv_rank is None else ca.iv_rank),
@@ -611,7 +613,7 @@ def screen(strategy_id: str, ca: ChainArrays, params: ScreenParams = ScreenParam
         min_leg_oi=ca.oi[idx].min(axis=1).astype(int), min_leg_volume=ca.volume[idx].min(axis=1).astype(int),
         max_leg_spread_pct=x.spread_pct[idx].max(axis=1),
     )
-    cols.update(_extras(strategy_id, ca, idx, price, K, T, dte, sigma, x))
+    cols.update(_extras(strategy_id, ca, idx, price, K, T, dte, sigma, x, book))
 
     # a candidate with no attainable profit (e.g. a short fly priced at natural) is never shown
     keep = valid & ~(np.isfinite(mp) & (mp <= 0))
@@ -626,7 +628,7 @@ def screen(strategy_id: str, ca: ChainArrays, params: ScreenParams = ScreenParam
     return res.take(np.nonzero(keep)[0]) if not keep.all() else res
 
 
-def _extras(sid: str, ca: ChainArrays, idx, price, K, T, dte, sigma, x: _Ctx) -> dict:
+def _extras(sid: str, ca: ChainArrays, idx, price, K, T, dte, sigma, x: _Ctx, book: Book) -> dict:
     S, mu = ca.spot, ca.r - ca.q
     with np.errstate(divide="ignore", invalid="ignore"):
         ann_f = np.where(dte > 0, 365.0 / dte, np.nan)
@@ -654,7 +656,7 @@ def _extras(sid: str, ca: ChainArrays, idx, price, K, T, dte, sigma, x: _Ctx) ->
             tf, tb = ca.t[f], ca.t[b]
             fwd_var = (biv**2 * tb - fiv**2 * tf) / (tb - tf)
             th_f, th_b = x.g["theta"][f], x.g["theta"][b]
-            est = bs.price(K[:, 0], K[:, 0], tb - tf, ca.r, ca.q, np.nan_to_num(biv, nan=1e-4), ca.is_call[b]) - price
+            est = book.pnl(K[:, :1])[:, 0]          # P/L at the strike at the front expiry: the long calendar's peak
             return {"front_iv": fiv, "back_iv": biv, "iv_ratio": fiv / biv,
                     "forward_vol": np.where(fwd_var >= 0, np.sqrt(np.abs(fwd_var)), np.nan),
                     "theta_ratio": th_f / th_b,
@@ -670,47 +672,20 @@ def _extras(sid: str, ca: ChainArrays, idx, price, K, T, dte, sigma, x: _Ctx) ->
     return {}
 
 
-CALENDAR_GRID_POINTS = 201
-
-
-def _calendar_profile(ca: ChainArrays, idx, qty, is_call, price, sigma, hv, n_grid: int = CALENDAR_GRID_POINTS) -> dict:
-    """Calendar P/L at the front expiry on the lognormal grid: back leg valued by BSM with its own
-    IV for the remaining time; front leg intrinsic. Max loss = net debit (est.), max profit = grid
-    maximum, breakevens from grid sign changes."""
-    f, b = idx[:, 0], idx[:, 1]
-    K = ca.strike[f]
-    tf, tb = ca.t[f], ca.t[b]
-    biv = np.nan_to_num(ca.iv[b], nan=np.nan)
-    mu = ca.r - ca.q
-    c = ca.is_call[f]
-
-    def pnl(prices):
-        kk, cc = K[:, None], c[:, None]
-        front = np.where(cc, np.maximum(prices - kk, 0.0), np.maximum(kk - prices, 0.0))
-        back = bs.price(prices, kk, (tb - tf)[:, None], ca.r, ca.q, np.nan_to_num(biv, nan=1e-4)[:, None], cc)
-        return qty[0] * front + qty[1] * back - price[:, None]
-
-    z, P = prob.grid(ca.spot, tf, sigma, mu, n=n_grid)
-    vals = pnl(P)
-    pop, ev_iv = prob.pop_ev_on_grid(z, vals)
-    if hv is not None:
-        zh, Ph = prob.grid(ca.spot, tf, hv, 0.0, n=n_grid)
-        _, ev_hv = prob.pop_ev_on_grid(zh, pnl(Ph))
-    else:
-        ev_hv = np.full(len(f), np.nan)
-    s = np.sign(np.where(vals > 0, 1.0, -1.0))
-    cross = np.diff(s, axis=1) != 0
-    a, bb = vals[:, :-1], vals[:, 1:]
-    with np.errstate(divide="ignore", invalid="ignore"):
-        xc = np.where(cross, P[:, :-1] + (P[:, 1:] - P[:, :-1]) * a / (a - bb), np.nan)
-    xc = np.sort(xc, axis=1)[:, :2]
-    long_cal = qty[1] > 0
-    # long calendar: worst case is losing the debit (both legs → same value at extremes)
-    max_loss = np.where(long_cal, np.maximum(price, 0.0), np.inf)
-    peak = np.maximum(vals.max(axis=1), pnl(K[:, None])[:, 0])   # long calendar peaks at the strike
-    max_profit = np.where(long_cal, peak, np.maximum(-price, 0.0))
-    return {"max_profit": max_profit, "max_loss": max_loss, "breakevens": xc, "pop": pop,
-            "prob_max_profit": np.full(len(f), np.nan), "ev_iv": ev_iv, "ev_hv": ev_hv}
+def _book(ca: ChainArrays, x: _Ctx, idx: np.ndarray, qty, is_call, stock: float, price, front: np.ndarray) -> Book:
+    """The candidates as a pricing.Book at their front expiry (per share). A later (calendar back) leg is valued with
+    the calculator's vol model: its own IV, crushed (event_vol) when the earnings reaction falls inside its life."""
+    n, L = idx.shape
+    e0 = ca.exp_idx[idx[:, 0]]
+    tf = ca.t[idx[:, :1]]
+    tl = ca.t[idx]
+    later = ~front[None, :] & np.ones((n, 1), bool)
+    iv = ca.iv[idx]
+    ahead = x.event_ahead[ca.exp_idx[idx]]
+    sig = event_vol.vol_at(iv, tl, tl - tf, ahead, x.event_ahead[e0][:, None], x.event)
+    return Book(K=ca.strike[idx], is_call=np.broadcast_to(is_call, (n, L)), qty=np.broadcast_to(qty, (n, L)),
+                tau=np.where(later, tl - tf, 0.0), sigma=np.where(later, np.maximum(np.nan_to_num(sig, nan=1e-4), 1e-4), np.nan),
+                stock=np.full(n, stock), debit=price, r=ca.r, q=ca.q)
 
 
 def screen_universe(strategy_id: str, chains: Iterable[ChainArrays], params: ScreenParams = ScreenParams(),
@@ -745,7 +720,7 @@ def _idea(row: dict) -> dict:
     return {"strategy": row["strategy"], "label": TEMPLATES[tid].label,
             "family": _IDEA_FAMILY.get(FAMILY_OF[row["strategy"]], "single"), "legs": row["legs"],
             "expiry": row["expiry"], "cost": row["cost"], "max_profit": row["max_profit"], "max_loss": ml,
-            "pop": row["pop"], "ev_hv": row["ev_hv"], "edge": edge, "note": None}
+            "pop": row["pop"], "ev_hv": row["ev_hv"], "ev_hv_basis": row["ev_hv_basis"], "edge": edge, "note": None}
 
 
 def rank_trade_ideas(ca: ChainArrays, params: ScreenParams = ScreenParams(), n: int = 10,
@@ -785,7 +760,7 @@ def rank_trade_ideas(ca: ChainArrays, params: ScreenParams = ScreenParams(), n: 
                 "family": "seasonality", "legs": "+100 sh" if bull else "-100 sh", "expiry": None,
                 "cost": None, "max_profit": None, "max_loss": None, "pop": seasonality.get("pos_pct") if bull
                 else (1 - seasonality["pos_pct"] if seasonality.get("pos_pct") is not None else None),
-                "ev_hv": None, "edge": None,
+                "ev_hv": None, "ev_hv_basis": None, "edge": None,
                 "note": f"Month {seasonality['month']}: avg {seasonality['avg']:.2%} over {seasonality['n']} years"}
         by_edge.append(idea)
         by_pop.append(idea)

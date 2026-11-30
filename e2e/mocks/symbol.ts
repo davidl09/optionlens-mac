@@ -154,11 +154,12 @@ export function contract(sym: string, code: string): ContractHistory {
 }
 
 const IDEAS: TradeIdea[] = [
-  { strategy: "bull-put-spreads", label: "Bull put spread", family: "vertical", legs: "-1 P 220 / +1 P 215 2026-12-18", expiry: "2026-12-18", cost: -1.45, max_profit: 145, max_loss: 355, pop: 0.71, ev_hv: 18.2, edge: 0.051, note: null },
-  { strategy: "iron-condors-short", label: "Short iron condor", family: "condor_fly", legs: "+1 P 205 / -1 P 210 / -1 C 250 / +1 C 255 2026-12-18", expiry: "2026-12-18", cost: -1.2, max_profit: 120, max_loss: 380, pop: 0.64, ev_hv: 9.4, edge: 0.025, note: null },
-  { strategy: "long-calls", label: "Long call", family: "single", legs: "+1 C 240 2027-01-15", expiry: "2027-01-15", cost: 6.1, max_profit: null, max_loss: 610, pop: 0.34, ev_hv: 22.0, edge: 0.036, note: null },
-  { strategy: "atm-straddles", label: "Long ATM straddle", family: "straddle", legs: "+1 C 230 / +1 P 230 2026-12-18", expiry: "2026-12-18", cost: 14.3, max_profit: null, max_loss: 1430, pop: 0.41, ev_hv: -12, edge: -0.008, note: null },
-  { strategy: "seasonality", label: "December seasonality", family: "seasonality", legs: "Long stock", expiry: null, cost: null, max_profit: null, max_loss: null, pop: 0.7, ev_hv: null, edge: null, note: "Up in 7 of the last 10 Decembers (avg +2.1%)." },
+  { strategy: "bull-put-spreads", label: "Bull put spread", family: "vertical", legs: "-1 P 220 / +1 P 215 2026-12-18", expiry: "2026-12-18", cost: -1.45, max_profit: 145, max_loss: 355, pop: 0.71, ev_hv: 18.2, ev_hv_basis: "hv30", edge: 0.051, note: null },
+  { strategy: "iron-condors-short", label: "Short iron condor", family: "condor_fly", legs: "+1 P 205 / -1 P 210 / -1 C 250 / +1 C 255 2026-12-18", expiry: "2026-12-18", cost: -1.2, max_profit: 120, max_loss: 380, pop: 0.64, ev_hv: 9.4, ev_hv_basis: "hv30", edge: 0.025, note: null },
+  { strategy: "long-calls", label: "Long call", family: "single", legs: "+1 C 240 2027-01-15", expiry: "2027-01-15", cost: 6.1, max_profit: null, max_loss: 610, pop: 0.34, ev_hv: 22.0, ev_hv_basis: "hv30", edge: 0.036, note: null },
+  { strategy: "atm-straddles", label: "Long ATM straddle", family: "straddle", legs: "+1 C 230 / +1 P 230 2026-12-18", expiry: "2026-12-18", cost: 14.3, max_profit: null, max_loss: 1430, pop: 0.41, ev_hv: -12, ev_hv_basis: "hv30", edge: -0.008, note: null },
+  { strategy: "atm-straddles", label: "Long ATM straddle", family: "straddle", legs: "+1 C 230 / +1 P 230 2027-02-19", expiry: "2027-02-19", cost: 21.4, max_profit: null, max_loss: 2140, pop: 0.44, ev_hv: 64.5, ev_hv_basis: "hv30+earnings", edge: 0.030, note: null },
+  { strategy: "seasonality", label: "December seasonality", family: "seasonality", legs: "Long stock", expiry: null, cost: null, max_profit: null, max_loss: null, pop: 0.7, ev_hv: null, ev_hv_basis: null, edge: null, note: "Up in 7 of the last 10 Decembers (avg +2.1%)." },
 ];
 
 /** Symbols the mocked engine has no chain for, with the engine's error code (INTEGRATION.md §5). */

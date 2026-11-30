@@ -255,8 +255,9 @@ outside the universe are fetched on demand too (and their history backfilled on 
   front-expiry: `sqrt(max(0, σ_front²·t_front − σ_back_ex²·(t_front − 1/252)))` (single-day
   event vol, Ivol-term method using the next expiry as ex-event baseline); expose both.
 - **Probability** (lognormal, risk-neutral drift r−q, vol σ): P(S_T > K) = N(d2).
-  Strategy probability of profit integrates payoff>0 over the lognormal density numerically
-  (grid of 2001 log-price points ±6σ). Expected value under IV and under HV (σ=HV30, drift 0).
+  Strategy probability of profit integrates payoff>0 over the lognormal density (exact for single-expiry payoffs;
+  with later legs a grid of 201 log-price points ±6σ, analytics/pricing.py). Expected value under IV and under HV
+  (σ=HV30, drift 0; plus the implied earnings variance when the earnings react before the expiry).
 - **Max pain**: strike minimizing Σ_OI intrinsic value paid to holders across calls+puts for an expiry.
 - **Beta / correlation vs SPY**: 1y daily log returns, aligned dates.
 - **RSI14** (Wilder), **ATR14%**, SMA 20/50/200, distance from 52w high/low.
