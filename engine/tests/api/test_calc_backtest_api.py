@@ -80,7 +80,12 @@ def test_options_backtest(client):
     post(client, "/api/backtest/options", {**body, "strategy": "nope"}, 422)
 
 
-def test_system_endpoints(client):
+def test_system_endpoints(client, monkeypatch):
+    # chain coverage counts the last sessions before today: pinned to the fixtures' week
+    from datetime import datetime
+    from optionlens.analytics.calendar import NY
+    from optionlens.services import system
+    monkeypatch.setattr(system, "now_ny", lambda: datetime(2026, 11, 19, 12, 0, tzinfo=NY))
     h = client.get("/api/health").json()
     assert h["ok"] is True and h["auth"] is False and set(h) == {"ok", "version", "auth", "server_id"}
     st = client.get("/api/status").json()

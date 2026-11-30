@@ -20,6 +20,7 @@ function toNum(v: unknown): number | null {
 const nf = (min: number, max: number) => new Intl.NumberFormat("en-US", { minimumFractionDigits: min, maximumFractionDigits: max });
 const NF0 = nf(0, 0);
 const NF2 = nf(2, 2);
+const NF4 = nf(4, 4);   // per-share gamma: a typical value is 0.001–0.05
 const NF_UP2 = nf(0, 2);
 const NF1 = nf(1, 1);
 
@@ -84,6 +85,7 @@ const formatters: Record<ColumnFmt, (v: unknown) => string> = {
   int: (v) => { const n = toNum(v); return n === null ? NULL_TEXT : NF0.format(Math.round(n)); },
   num: (v) => { const n = toNum(v); return n === null ? NULL_TEXT : Math.abs(n) >= 1000 ? NF0.format(n) : NF_UP2.format(n); },
   num2: (v) => { const n = toNum(v); return n === null ? NULL_TEXT : NF2.format(n); },
+  num4: (v) => { const n = toNum(v); return n === null ? NULL_TEXT : NF4.format(n); },
   money: (v) => { const n = toNum(v); return n === null ? NULL_TEXT : `${n < 0 ? "-" : ""}$${NF2.format(Math.abs(n))}`; },
   bigmoney: (v) => { const n = toNum(v); return n === null ? NULL_TEXT : bigText(n); },
   pct: (v) => { const n = toNum(v); return n === null ? NULL_TEXT : pctText(n, false); },
@@ -117,7 +119,7 @@ export function displayScale(kind: ColumnFmt): number {
 }
 
 export function isNumericFmt(kind: ColumnFmt): boolean {
-  return ["int", "num", "num2", "money", "bigmoney", "pct", "pct_signed", "vol", "ratio"].includes(kind);
+  return ["int", "num", "num2", "num4", "money", "bigmoney", "pct", "pct_signed", "vol", "ratio"].includes(kind);
 }
 
 /** "pos" | "neg" | "" for colouring signed values. */

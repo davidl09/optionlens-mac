@@ -107,12 +107,15 @@ def test_a_pushed_stock_quote_keeps_ohlc_and_volume_and_fills_gaps_from_bars(cli
     assert client.post("/api/ingest/quotes", json={**body, "quotes": [{**body["quotes"][0], "volume": -1}]}).status_code == 422
 
 
-def test_reference_price_and_a_chain_centred_on_it(client):
+def test_reference_price_and_a_chain_centred_on_it(client, monkeypatch):
     """GET /api/ingest/reference-price: the engine's own price (here the latest daily close, no quote stored) for a
     client whose feed sent no underlying price; a chain pushed with that price (`reference`) is stored and served,
     but the price becomes the stored quote only while there is none."""
     sym = "HPQR"
     _bars_only_symbol(sym)
+    last_bar = bars.coverage([sym])[sym]["last"]
+    monkeypatch.setattr(context, "today", lambda: last_bar)   # the close counts as the price only while recent
+    context.invalidate()
     ref = client.get(f"/api/ingest/reference-price/{sym.lower()}")
     assert ref.status_code == 200, ref.text
     body = ref.json()

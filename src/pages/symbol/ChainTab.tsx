@@ -18,7 +18,7 @@ import { moneyStyleOf } from "../../lib/markets";
 type Side = "both" | "calls" | "puts";
 type RangeOpt = "10" | "20" | "all";
 
-interface Col { key: keyof OptionRow; label: string; fmt: "money" | "num2" | "int" | "vol" | "pct_signed"; greek?: boolean; title?: string }
+interface Col { key: keyof OptionRow; label: string; fmt: "money" | "num2" | "num4" | "int" | "vol" | "pct_signed"; greek?: boolean; title?: string }
 
 const SIDE_COLS: Col[] = [
   { key: "bid", label: "Bid", fmt: "money", title: "Click to SELL at the bid" },
@@ -30,7 +30,7 @@ const SIDE_COLS: Col[] = [
   { key: "oi", label: "OI", fmt: "int" },
   { key: "iv", label: "IV", fmt: "vol" },
   { key: "delta", label: "Δ", fmt: "num2", greek: true, title: "Delta" },
-  { key: "gamma", label: "Γ", fmt: "num2", greek: true, title: "Gamma" },
+  { key: "gamma", label: "Γ", fmt: "num4", greek: true, title: "Gamma: change in delta per $1 move, per share (the calculator shows the position's: × contracts × 100)" },
   { key: "theta", label: "Θ", fmt: "num2", greek: true, title: "Theta per day" },
   { key: "vega", label: "V", fmt: "num2", greek: true, title: "Vega per vol point" },
   { key: "theo", label: "Theo", fmt: "money", greek: true, title: "Feed theoretical value" },
