@@ -33,7 +33,7 @@ unchanged.
 Floor: b_leg >= BASE_FLOOR × the chain's base IV (and <= σ). An off-ATM leg whose IV sits well below the ATM IV
 (skew) would otherwise get a tiny or negative base; when the floor binds, that leg's jump is reduced to
 (σ² − b_leg²)·T so σ(now) still equals σ, and the leg reports base_floored.
-iv_shift is added to σ(t) by the caller (strategies.leg_sigma): the slider keeps meaning "vol points added to every
+iv_shift is added to σ(t) by the caller (pricing.leg_sigma): the slider keeps meaning "vol points added to every
 leg's IV at every date".
 """
 from __future__ import annotations
@@ -41,10 +41,14 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 from datetime import date, datetime
-from typing import Mapping, Sequence
+from typing import TYPE_CHECKING, Mapping, Sequence
 
-from .calendar import NY, OPEN, year_fraction_to_expiry
-from .strategies import Leg, close_dt
+import numpy as np
+
+from .calendar import NY, OPEN, close_dt, year_fraction_to_expiry
+
+if TYPE_CHECKING:
+    from .pricing import Leg
 
 MIN_BASE_DTE = 7          # calendar days a pre-event expiry needs to give the base IV
 MIN_PAIR_GAP_DAYS = 7     # post_event_pair: T2 at least this many calendar days after T1
@@ -111,6 +115,25 @@ def estimate(term: Sequence[Mapping], reaction: date) -> tuple[EventVol | None, 
     return EventVol(reaction, float(J), float(base), method, used), None
 
 
+def split_legs(iv, T, ev: EventVol) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """(base, jump, floored) of legs with IV ``iv`` and ``T`` years to expiry whose life contains the event
+    (broadcasts): b² = iv² − J/T, floored at BASE_FLOOR × the chain's base (<= iv); a floored leg's jump shrinks to
+    (iv² − b²)·T so it still prices at iv now."""
+    iv, T = np.asarray(iv, dtype=float), np.asarray(T, dtype=float)
+    floor = np.minimum(iv, BASE_FLOOR * ev.base_iv)
+    b2 = iv * iv - ev.variance / T
+    ok = b2 >= floor * floor
+    base = np.where(ok, np.sqrt(np.maximum(b2, 0.0)), floor)
+    jump = np.where(ok, ev.variance, np.maximum(iv * iv - floor * floor, 0.0) * T)
+    return base, jump, ~ok
+
+
+def crushed_sigma(base, jump, tau, after_event):
+    """The IV (before iv_shift) of a split leg with ``tau`` years left: sqrt(base² + jump/tau) while the event is ahead,
+    base once it is behind (``after_event``). Broadcasts."""
+    return np.where(after_event, base, np.sqrt(base * base + jump / tau))
+
+
 @dataclass(frozen=True)
 class LegSplit:
     base: float        # the leg's ex-event IV
@@ -119,16 +142,13 @@ class LegSplit:
 
 
 def split_leg(iv: float, T: float, ev: EventVol) -> LegSplit:
-    """A leg's base IV and event variance: b² = iv² − J/T, floored at BASE_FLOOR × the chain's base (<= iv)."""
-    floor = min(iv, BASE_FLOOR * ev.base_iv)
-    b2 = iv * iv - ev.variance / T
-    if b2 >= floor * floor:
-        return LegSplit(math.sqrt(b2), ev.variance, False)
-    return LegSplit(floor, max(iv * iv - floor * floor, 0.0) * T, True)
+    """One leg's split_legs."""
+    base, jump, floored = split_legs(iv, T, ev)
+    return LegSplit(float(base), float(jump), bool(floored))
 
 
 class CrushVol:
-    """strategies.LegVol with the earnings crush: a leg's IV at time t (before iv_shift), per the module docstring."""
+    """pricing.LegVol with the earnings crush: a leg's IV at time t (before iv_shift), per the module docstring."""
 
     def __init__(self, legs: Sequence[Leg], ev: EventVol, now: datetime):
         self.event = ev
@@ -145,7 +165,6 @@ class CrushVol:
         s = self._split.get(leg)
         if s is None:
             return leg.iv  # type: ignore[return-value]
-        if at >= self.event.at:
-            return s.base
-        tau = year_fraction_to_expiry(leg.expiry, at)  # type: ignore[arg-type]
-        return math.sqrt(s.base * s.base + s.jump / tau)
+        after = at >= self.event.at
+        tau = 1.0 if after else year_fraction_to_expiry(leg.expiry, at)  # type: ignore[arg-type]
+        return float(crushed_sigma(s.base, s.jump, tau, after))

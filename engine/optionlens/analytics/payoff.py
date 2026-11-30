@@ -7,7 +7,7 @@ then are worth intrinsic; later legs are valued with BSM at 16:00 ET that day us
 IV measure = ``dist_iv`` (default: mean IV of the legs expiring at expiry_used, + iv_shift) with
 drift r − q; HV measure = hv30 with drift 0.
 
-``vol`` (strategies.LegVol) is the IV model: default each leg's own IV at every date; event_vol.CrushVol models the
+``vol`` (pricing.LegVol) is the IV model: default each leg's own IV at every date; event_vol.CrushVol models the
 earnings IV crush. ``reaction``: the next earnings reaction session — when it falls in (now, expiry_used], EV(HV30)
 is not computed (HV30 holds no earnings move) and ev_hv_reason says so.
 Per leg: iv_eval / iv_expiry = the volatility the leg is valued with at the evaluation date / at expiry_used (incl.
@@ -24,8 +24,9 @@ import numpy as np
 
 from . import probability as prob
 from .calendar import NY, year_fraction_to_expiry
+from .calendar import close_dt
 from .event_vol import event_ahead
-from .strategies import GREEKS, Leg, LegVol, close_dt, leg_greeks, leg_sigma, net_cost, value_at
+from .pricing import GREEKS, Leg, LegVol, leg_greeks, leg_sigma, net_cost, upside_shares, value_at
 
 SLOPE_EPS = 1e-6       # net shares on the upside below this: the far-right curve is flat
 TABLE_ROWS = 15
@@ -39,11 +40,6 @@ def _sigma_at(l: Leg, at: datetime | None, shift: float, vol: LegVol | None) -> 
     if l.kind != "option" or l.iv is None or at is None or close_dt(l.expiry) <= at:
         return None
     return float(leg_sigma(l, at, shift, vol))
-
-
-def upside_shares(legs: Sequence[Leg]) -> float:
-    """Shares the position is net long (+) or short (−) as the underlying rises without bound: calls × 100 + stock."""
-    return float(sum(l.qty * l.multiplier for l in legs if l.kind == "stock" or l.right == "C"))
 
 
 def _breakevens(x: np.ndarray, y: np.ndarray) -> list[float]:

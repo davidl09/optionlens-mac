@@ -26,7 +26,7 @@ import numpy as np
 
 from ..analytics import bs, markets
 from ..analytics.calendar import NY, now_ny, year_fraction_to_expiry
-from ..analytics.strategies import close_dt
+from ..analytics.calendar import close_dt
 from ..config import get_settings
 from ..portfolio import ibkr as ibkr_map
 from ..portfolio import risk as risk_graph

@@ -5,7 +5,7 @@ Per position (all money in the position's own currency):
 - unrealized P/L = market value − cost basis, and in % of |cost basis|;
 - day P/L = the broker's own figure when it reports one, else (price − previous close) × qty × multiplier
   (`day_pnl_basis` "prev_close": exact only for a position held through the previous close), else unknown;
-- greeks of an option from its IV (Black-Scholes, as the calculator: strategies.position_greeks), position totals:
+- greeks of an option from its IV (Black-Scholes, as the calculator: pricing.position_greeks), position totals:
   delta (share-equivalents), delta $ (= delta × underlying price), gamma (shares per $1), theta ($ per day),
   vega ($ per vol point); a stock: delta = qty, the rest 0; unknown (None) without an IV;
 - beta-weighted delta vs SPY (USD positions with a known 1-year beta): delta × underlying price × beta / SPY price,
@@ -22,7 +22,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Iterable, Mapping, Sequence
 
-from ..analytics.strategies import OPTION_MULT, Leg, close_dt, position_greeks
+from ..analytics.calendar import close_dt
+from ..analytics.pricing import OPTION_MULT, Leg, position_greeks
 from .model import Balance, FxRate, Holding
 
 SUMMED = ("market_value", "cost_basis", "unrealized_pnl", "day_pnl", "delta_dollars", "theta", "vega")

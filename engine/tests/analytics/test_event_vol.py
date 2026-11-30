@@ -7,7 +7,7 @@ import pytest
 from optionlens.analytics import event_vol as ev
 from optionlens.analytics import payoff
 from optionlens.analytics.calendar import NY, year_fraction_to_expiry
-from optionlens.analytics.strategies import Leg, value_at
+from optionlens.analytics.pricing import Leg, value_at
 
 NOW = datetime(2026, 11, 25, 16, 0, tzinfo=NY)
 REACT = date(2026, 12, 3)            # CRM reports 2026-12-02 after the close

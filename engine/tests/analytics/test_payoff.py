@@ -5,7 +5,7 @@ import pytest
 
 from optionlens.analytics import bs, payoff, probability as prob
 from optionlens.analytics.calendar import NY, year_fraction_to_expiry
-from optionlens.analytics.strategies import Leg
+from optionlens.analytics.pricing import Leg, upside_shares
 
 NOW = datetime(2026, 1, 5, 16, 0, tzinfo=NY)
 E1, E2 = date(2026, 2, 4), date(2026, 3, 6)
@@ -43,7 +43,7 @@ def test_synthetic_long_against_a_short_call_has_a_capped_loss():
     out = payoff.calculate(legs, 100.0, NOW, 0.04, 0.012)
     assert out["max_loss"] is not None and out["max_profit"] is not None
     assert out["max_loss"] == pytest.approx(-min(out["pnl_expiry"]), rel=0.05)      # the floor the long put gives
-    assert payoff.upside_shares(legs) == 0 and payoff.upside_shares(legs[:1]) == 100
+    assert upside_shares(legs) == 0 and upside_shares(legs[:1]) == 100
     assert payoff.calculate(legs[:3], 100.0, NOW, 0.04, 0.012)["max_loss"] is not None   # downside ends at zero
 
 

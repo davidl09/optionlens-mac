@@ -4,7 +4,8 @@ from datetime import date, datetime
 import numpy as np
 import pytest
 
-from optionlens.analytics import bs, probability as prob, strategies as st
+from optionlens.analytics import bs, pricing as pr, probability as prob, strategies as st
+from optionlens.analytics.calendar import close_dt
 from optionlens.analytics.calendar import NY, year_fraction_to_expiry
 from optionlens.analytics.chain import ChainArrays
 
@@ -55,7 +56,7 @@ def _pa(k, sigma=ATM1, mu=MU):
 
 # ----------------------------------------------------------------------------- kernel
 def test_linear_profile_bull_call_spread():
-    out = st.linear_profile(np.array([[100.0, 110.0]]), [True, True], [1, -1], 0.0, np.array([4.0]),
+    out = pr.linear_profile(np.array([[100.0, 110.0]]), [True, True], [1, -1], 0.0, np.array([4.0]),
                             S0, np.array([T1]), np.array([0.3]), MU, 0.2)
     assert out["max_profit"][0] == pytest.approx(6.0) and out["max_loss"][0] == pytest.approx(4.0)
     assert out["breakevens"][0][0] == pytest.approx(104.0) and np.isnan(out["breakevens"][0][1:]).all()
@@ -76,7 +77,7 @@ def test_linear_profile_matches_grid_engine():
         ([105], [True], [-1], 1.0, 98.0),                                              # covered call
     ]
     for K, c, qty, stock, debit in cases:
-        out = st.linear_profile(np.array([K], float), c, qty, stock, np.array([debit]), S0,
+        out = pr.linear_profile(np.array([K], float), c, qty, stock, np.array([debit]), S0,
                                 np.array([T1]), np.array([0.3]), MU)
         z, Pg = prob.grid(S0, T1, 0.3, MU)
         Kc = np.array(K, float)
@@ -90,29 +91,29 @@ def test_linear_profile_matches_grid_engine():
 def test_linear_profile_families():
     k = lambda *a: np.array([a], float)  # noqa: E731
     one = np.array([T1]), np.array([0.3])
-    ic = st.linear_profile(k(90, 95, 105, 110), [False, False, True, True], [1, -1, -1, 1], 0.0, np.array([-2.0]), S0, *one, MU)
+    ic = pr.linear_profile(k(90, 95, 105, 110), [False, False, True, True], [1, -1, -1, 1], 0.0, np.array([-2.0]), S0, *one, MU)
     assert ic["max_profit"][0] == pytest.approx(2) and ic["max_loss"][0] == pytest.approx(3)
     assert list(ic["breakevens"][0][:2]) == pytest.approx([93, 107])
     assert ic["pop"][0] == pytest.approx(_pa(93) - _pa(107), abs=1e-12)
     assert ic["prob_max_profit"][0] == pytest.approx(_pa(95) - _pa(105), abs=1e-12)
-    fly = st.linear_profile(k(95, 100, 105), [True] * 3, [1, -2, 1], 0.0, np.array([1.0]), S0, *one, MU)
+    fly = pr.linear_profile(k(95, 100, 105), [True] * 3, [1, -2, 1], 0.0, np.array([1.0]), S0, *one, MU)
     assert fly["max_profit"][0] == pytest.approx(4) and fly["max_loss"][0] == pytest.approx(1)
     assert list(fly["breakevens"][0][:2]) == pytest.approx([96, 104])
     assert fly["prob_max_profit"][0] == pytest.approx(0.0, abs=1e-12)
-    strad = st.linear_profile(k(100, 100), [True, False], [1, 1], 0.0, np.array([8.0]), S0, *one, MU)
+    strad = pr.linear_profile(k(100, 100), [True, False], [1, 1], 0.0, np.array([8.0]), S0, *one, MU)
     assert np.isinf(strad["max_profit"][0]) and strad["max_loss"][0] == pytest.approx(8)
     assert strad["pop"][0] == pytest.approx(1 - _pa(92) + _pa(108), abs=1e-12)
     assert np.isnan(strad["prob_max_profit"][0])
-    naked = st.linear_profile(k(105), [True], [-1], 0.0, np.array([-2.0]), S0, *one, MU)
+    naked = pr.linear_profile(k(105), [True], [-1], 0.0, np.array([-2.0]), S0, *one, MU)
     assert np.isinf(naked["max_loss"][0]) and naked["max_profit"][0] == pytest.approx(2)
     assert naked["breakevens"][0][0] == pytest.approx(107)
-    cc = st.linear_profile(k(105), [True], [-1], 1.0, np.array([98.0]), S0, *one, MU)
+    cc = pr.linear_profile(k(105), [True], [-1], 1.0, np.array([98.0]), S0, *one, MU)
     assert cc["max_profit"][0] == pytest.approx(7) and cc["max_loss"][0] == pytest.approx(98)
     assert cc["breakevens"][0][0] == pytest.approx(98)
-    syn = st.linear_profile(k(100, 100), [True, False], [1, -1], 0.0, np.array([1.0]), S0, *one, MU)
+    syn = pr.linear_profile(k(100, 100), [True, False], [1, -1], 0.0, np.array([1.0]), S0, *one, MU)
     assert np.isinf(syn["max_profit"][0]) and syn["max_loss"][0] == pytest.approx(101)
     assert syn["breakevens"][0][0] == pytest.approx(101)
-    short_stock = st.linear_profile(np.zeros((1, 0)), np.zeros(0, bool), np.zeros(0), -1.0, np.array([-100.0]), S0, *one, MU)
+    short_stock = pr.linear_profile(np.zeros((1, 0)), np.zeros(0, bool), np.zeros(0), -1.0, np.array([-100.0]), S0, *one, MU)
     assert np.isinf(short_stock["max_loss"][0]) and short_stock["max_profit"][0] == pytest.approx(100)
 
 
@@ -356,19 +357,19 @@ def test_resolve_strikes_rules():
 
 
 def test_describe_and_value_legs():
-    legs = [st.Leg("option", -1, "C", 200, date(2026, 12, 18), 3.0, 0.3),
-            st.Leg("option", 1, "C", 210, date(2026, 12, 18), 1.0, 0.28)]
-    assert st.describe_legs(legs) == "-1 C 200 / +1 C 210 2026-12-18"
-    assert st.net_cost(legs) == pytest.approx(-200.0)
-    v = st.value_at(legs, [190, 205, 220], st.close_dt(date(2026, 12, 18)), 0.04, 0.0)
+    legs = [pr.Leg("option", -1, "C", 200, date(2026, 12, 18), 3.0, 0.3),
+            pr.Leg("option", 1, "C", 210, date(2026, 12, 18), 1.0, 0.28)]
+    assert pr.describe_legs(legs) == "-1 C 200 / +1 C 210 2026-12-18"
+    assert pr.net_cost(legs) == pytest.approx(-200.0)
+    v = pr.value_at(legs, [190, 205, 220], close_dt(date(2026, 12, 18)), 0.04, 0.0)
     assert list(v) == pytest.approx([0, -500, -1000])
-    mixed = [st.Leg("stock", 100, price=50.0), st.Leg("option", 1, "P", 47.5, date(2027, 1, 15), 1.2, 0.3)]
-    assert st.describe_legs(mixed) == "+100 sh / +1 P 47.5 2027-01-15"
-    g = st.position_greeks(mixed, 50.0, NOW, 0.04, 0.0)
+    mixed = [pr.Leg("stock", 100, price=50.0), pr.Leg("option", 1, "P", 47.5, date(2027, 1, 15), 1.2, 0.3)]
+    assert pr.describe_legs(mixed) == "+100 sh / +1 P 47.5 2027-01-15"
+    g = pr.position_greeks(mixed, 50.0, NOW, 0.04, 0.0)
     T = year_fraction_to_expiry(date(2027, 1, 15), NOW)
     assert g["delta"] == pytest.approx(100 + 100 * bs.delta(50, 47.5, T, 0.04, 0.0, 0.3, "P"))
     with pytest.raises(ValueError):
-        st.value_at([st.Leg("option", 1, "C", 100, date(2027, 1, 15), 1.0, None)], [100], NOW, 0, 0)
+        pr.value_at([pr.Leg("option", 1, "C", 100, date(2027, 1, 15), 1.0, None)], [100], NOW, 0, 0)
 
 
 def test_rank_trade_ideas(ca):

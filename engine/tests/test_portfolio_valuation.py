@@ -6,7 +6,7 @@ from datetime import date, datetime, timezone
 
 import pytest
 
-from optionlens.analytics.strategies import Leg, position_greeks
+from optionlens.analytics.pricing import Leg, position_greeks
 from optionlens.portfolio import risk, valuation as v
 from optionlens.portfolio.model import FxRate, Holding
 

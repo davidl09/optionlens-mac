@@ -4,7 +4,8 @@ import numpy as np
 import pytest
 
 from optionlens.analytics import bs, calendar as cal, optbacktest as ob
-from optionlens.analytics.strategies import Leg, close_dt
+from optionlens.analytics.calendar import close_dt
+from optionlens.analytics.pricing import Leg
 from optionlens.models import Bar, EarningsEvent
 
 R, Q, IV = 0.03, 0.0, 0.30

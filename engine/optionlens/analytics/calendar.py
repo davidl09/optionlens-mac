@@ -230,12 +230,16 @@ def now_ny() -> datetime:
     return datetime.now(NY)
 
 
+def close_dt(d: date) -> datetime:
+    """16:00 ET on ``d``: when an option expiring that day stops trading."""
+    return datetime.combine(d, REGULAR_CLOSE, NY)
+
+
 def year_fraction_to_expiry(expiry: date, ts: datetime | None = None) -> float:
     """Calendar-time year fraction until 16:00 ET on expiry (min 1 minute; OPRA and Montréal Exchange options both
     stop trading at 16:00 ET on expiry)."""
     ts = (ts or now_ny()).astimezone(NY)
-    exp_dt = datetime.combine(expiry, REGULAR_CLOSE, NY)
-    seconds = max((exp_dt - ts).total_seconds(), 60.0)
+    seconds = max((close_dt(expiry) - ts).total_seconds(), 60.0)
     return seconds / (365.0 * 86400.0)
 
 

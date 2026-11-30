@@ -29,8 +29,9 @@ from . import calendar as cal
 from .backtest import build_result
 from .earnings import UNKNOWN_TIMING_NOTE, event_calendar, event_variance, reaction_log_moves, reaction_window
 from .stats import BarArrays, bar_arrays
-from .strategies import (OPTION_MULT, TEMPLATES, Leg, Template, close_dt, describe_legs, linear_profile,
-                         naked_margin, net_cost, resolve_strikes)
+from .calendar import close_dt
+from .pricing import OPTION_MULT, Leg, describe_legs, linear_profile, net_cost
+from .strategies import TEMPLATES, Template, naked_margin, resolve_strikes
 
 Rate = float | Callable[[date], float]
 

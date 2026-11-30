@@ -11,6 +11,7 @@ from dataclasses import replace
 from datetime import date, datetime
 
 from ..analytics import bs, chainmetrics as cm, event_vol, payoff, strategies
+from ..analytics.pricing import Leg
 from ..analytics.calendar import now_ny
 from ..analytics.chain import ChainArrays
 from ..models import normalize_symbol
@@ -35,7 +36,7 @@ def _finite(x: float) -> float | None:
     return float(x) if x is not None and math.isfinite(x) else None
 
 
-def _option_leg(ca: ChainArrays, leg: dict) -> strategies.Leg:
+def _option_leg(ca: ChainArrays, leg: dict) -> Leg:
     right, strike, expiry = leg.get("right"), leg.get("strike"), leg.get("expiry")
     if right not in ("C", "P") or strike is None or expiry is None:
         raise BadRequest("option legs need right (C|P), strike and expiry")
@@ -51,10 +52,10 @@ def _option_leg(ca: ChainArrays, leg: dict) -> strategies.Leg:
         iv = bs.implied_vol(mid, ca.spot, float(strike), float(ca.t[i]), ca.r, ca.q, right)
     if iv is None and ca.dte[i] >= 0:
         raise BadRequest(f"no IV for {right} {strike:g} {expiry}: pass iv")
-    return strategies.Leg("option", float(leg["qty"]), right, float(strike), expiry, float(price), iv, mid)
+    return Leg("option", float(leg["qty"]), right, float(strike), expiry, float(price), iv, mid)
 
 
-def _legs(ca: ChainArrays, raw: list[dict]) -> list[strategies.Leg]:
+def _legs(ca: ChainArrays, raw: list[dict]) -> list[Leg]:
     if not 1 <= len(raw) <= MAX_LEGS:
         raise BadRequest(f"1..{MAX_LEGS} legs required")
     out = []
@@ -63,13 +64,13 @@ def _legs(ca: ChainArrays, raw: list[dict]) -> list[strategies.Leg]:
             raise BadRequest("leg qty must be non-zero")
         if leg["kind"] == "stock":
             price = leg.get("price") if leg.get("price") is not None else ca.spot
-            out.append(strategies.Leg("stock", float(leg["qty"]), price=float(price), mid=ca.spot))
+            out.append(Leg("stock", float(leg["qty"]), price=float(price), mid=ca.spot))
         else:
             out.append(_option_leg(ca, leg))
     return out
 
 
-def _earnings(ca: ChainArrays, legs: list[strategies.Leg], now: datetime
+def _earnings(ca: ChainArrays, legs: list[Leg], now: datetime
               ) -> tuple[date | None, event_vol.EventVol | None, str | None]:
     """(reaction session, estimate, why no estimate) of the next earnings when it falls inside the life of an option
     leg (now < reaction open <= the last option expiry), else (None, None, None)."""

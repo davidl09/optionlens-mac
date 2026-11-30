@@ -10,7 +10,8 @@ from datetime import datetime
 from typing import Mapping, Sequence
 
 from ..analytics import payoff
-from ..analytics.strategies import OPTION_MULT, Leg, close_dt
+from ..analytics.calendar import close_dt
+from ..analytics.pricing import OPTION_MULT, Leg
 from .model import Holding
 
 MAX_LEGS = 60

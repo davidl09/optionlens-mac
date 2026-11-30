@@ -29,7 +29,7 @@ from ..analytics import markets, vol
 from ..analytics.calendar import now_ny
 from ..analytics.chain import ChainArrays
 from ..analytics.stats import bar_arrays_from_columns
-from ..analytics.strategies import close_dt
+from ..analytics.calendar import close_dt
 from ..analytics.dividends import (PARITY_BAND, PARITY_DTE, TRAILING_COVERAGE_DAYS, covers_trailing_year,
                                    implied_yield_from_chain, trailing_yield)
 from ..config import get_settings
