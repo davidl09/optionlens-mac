@@ -226,3 +226,20 @@ def test_gex_on_the_fixture_chain(client):
     assert one["selected_expiries"] == ["2026-12-18"]
     assert "not a listed expiry" in get(client, f"{S}/gex?expiries=2020-01-17", 422)["detail"]
     get(client, f"{S}/gex?range=10", 422)
+
+
+def test_gex_at_a_live_spot_recomputes_gammas_and_the_flip(client, monkeypatch):
+    """The page passes the live price: gammas (and the walls / flip that follow) are re-read at it and at now."""
+    from datetime import datetime
+    from optionlens.analytics.calendar import NY
+    from optionlens.services import symbol_gex
+    monkeypatch.setattr(symbol_gex, "now_ny", lambda: datetime(2026, 11, 19, 15, 0, tzinfo=NY))
+    base = get(client, f"{S}/gex?range=all")
+    up = get(client, f"{S}/gex?range=all&spot={base['spot'] * 1.03:.4f}")
+    assert up["spot"] == pytest.approx(base["spot"] * 1.03, rel=1e-6)
+    assert up["total_net_gex"] != pytest.approx(base["total_net_gex"])                  # gamma moved with spot
+    assert [r["strike"] for r in up["strikes"]] == [r["strike"] for r in base["strikes"]]   # same contracts, same OI
+    assert [r["call_oi"] for r in up["strikes"]] == [r["call_oi"] for r in base["strikes"]]
+    same = get(client, f"{S}/gex?range=all&spot={base['spot']:.6f}")                 # the chain's own spot: ~unchanged
+    assert same["total_net_gex"] == pytest.approx(base["total_net_gex"], rel=0.2)
+    get(client, f"{S}/gex?spot=0", 422)

@@ -8,6 +8,8 @@ import { StatGrid, StatValue } from "../../components/StatGrid";
 import { AsOf, Async, Card, Empty, Segmented } from "../../components/ui";
 import { fmt } from "../../lib/format";
 import { GEX_CONVENTION, GEX_EXPIRY_SETS, GEX_LIMITS, GEX_RANGES, gexRegimeText } from "../../lib/gex";
+import { isFlowing, useLive, useLiveQuote, useLiveStatus, useThrottled } from "../../live";
+import { useEffect, useRef } from "react";
 import { useQueryValue, useSym } from "./shared";
 
 const SETS = new Set<string>(GEX_EXPIRY_SETS.map((o) => o.value));
@@ -42,13 +44,24 @@ function GexBody({ g }: { g: Gex }) {
   );
 }
 
+const LIVE_EVERY_MS = 5000;
+
 export function GexTab() {
   const sym = useSym();
   const [expiries, setExpiries] = useQueryValue("expiries", "all");
   const [range, setRange] = useQueryValue("range", "15");
   const sel = expiries ?? "all";
   const rng = (range ?? "15") as GexRange;
-  const st = useApi(() => api.gex(sym, sel, rng), [sym, sel, rng]);
+  // Live: the walls and the flip are recomputed at the live price (gammas move with spot and time; OI is daily).
+  // The request reads the newest price from a ref and re-runs quietly, so the page does not dim on every tick.
+  useLive({ symbols: [sym] });
+  const flowing = isFlowing(useLiveStatus());
+  const live = useThrottled(useLiveQuote(sym)?.price ?? null, LIVE_EVERY_MS);
+  const spot = useRef<number | null>(null);
+  spot.current = flowing ? live : null;
+  const st = useApi(() => api.gex(sym, sel, rng, spot.current), [sym, sel, rng]);
+  const { reload } = st;
+  useEffect(() => { if (flowing && live !== null) reload(); }, [flowing, live, reload]);
   return (
     <Async state={st}>{(g) => (
       <div className="stack">
