@@ -23,7 +23,7 @@ def _one(symbol: str) -> tuple[dict, dict]:
     rank = ctx.iv_rank_info(sym)
     iv30, hv = rank["iv30"], vol.hv(a.close, 20)
     row = {"symbol": sym, "iv30": iv30, "iv_rank": rank["iv_rank"], "iv_percentile": rank["iv_percentile"],
-           "hv20": hv, "iv_hv_ratio": iv30 / hv if iv30 is not None and hv else None,
+           "hv20": hv, "iv_hv_ratio": vol.iv_over_hv(iv30, hv),
            "iv60": ctx.num(m.get("iv60")), "iv90": ctx.num(m.get("iv90"))}
     return {"symbol": sym, "points": points}, row
 

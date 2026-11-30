@@ -115,6 +115,21 @@ def iv_rank_current(dates: Sequence, iv30: Sequence[float | None], session) -> d
     return out
 
 
+# ----------------------------------------------------------------------------- IV / HV
+IV_HV_DAYS = 20          # the HV of the IV / HV ratio: HV20 (the key stats' "IV / HV")
+
+
+def iv_over_hv(iv, hv):
+    """IV / HV, the one IV/HV ratio rule (key stats, reports, the z-score). Broadcasts over arrays (NaN where either
+    is missing or HV <= 0); a scalar pair gives a float, or None."""
+    i, h = np.asarray(iv, dtype=float), np.asarray(hv, dtype=float)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        r = np.where(np.isfinite(i) & np.isfinite(h) & (h > 0), i / h, np.nan)
+    if r.ndim == 0:
+        return float(r) if np.isfinite(r) else None
+    return r
+
+
 # ----------------------------------------------------------------------------- implied vol
 def atm_iv_by_expiry(ca: ChainArrays) -> list[dict]:
     """Per expiry {expiry, dte, t, atm_iv, atm_iv_computed}: atm_iv_layered (source IVs first, engine-computed

@@ -334,8 +334,8 @@ def _metrics_block(C: dict, syms: list[str], pos: dict) -> date | None:
         C["pct_call"] = np.where(ov > 0, cv / ov, np.nan)
         C["pct_put"] = np.where(ov > 0, pv / ov, np.nan)
         C["rel_option_volume"] = np.where(C["avg_option_volume_20d"] > 0, ov / C["avg_option_volume_20d"], np.nan)
-        C["iv_hv_ratio"] = np.where(C["hv20"] > 0, C["iv30"] / C["hv20"], np.nan)
-        C["iv_hv30_ratio"] = np.where(C["hv30"] > 0, C["iv30"] / C["hv30"], np.nan)
+        C["iv_hv_ratio"] = vol.iv_over_hv(C["iv30"], C["hv20"])
+        C["iv_hv30_ratio"] = vol.iv_over_hv(C["iv30"], C["hv30"])
         C["iv_hv20_spread"] = C["iv30"] - C["hv20"]
         C["iv_hv30_spread"] = C["iv30"] - C["hv30"]
         C["term_slope"] = C["iv90"] - C["iv30"]

@@ -203,7 +203,7 @@ def summary(symbol: str) -> dict:
         "beta_1y": beta, "corr_spy_1y": corr,
         "iv30": iv30, "iv30_asof": rank["iv30_asof"], "iv_rank": rank["iv_rank"], "iv_percentile": rank["iv_percentile"],
         "iv_history_days": rank["history_days"],
-        "hv20": hv20, "iv_hv_ratio": iv30 / hv20 if iv30 is not None and hv20 else None,
+        "hv20": hv20, "iv_hv_ratio": vol.iv_over_hv(iv30, hv20),
         **_option_volume(sym),
         "returns": stats.returns_row(a.dates, a.close) if len(a) else dict.fromkeys(
             ("d1", "d5", "m1", "m3", "m6", "ytd", "y1", "y3")),
