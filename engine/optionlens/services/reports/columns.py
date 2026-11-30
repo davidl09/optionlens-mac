@@ -2,7 +2,7 @@
 column keys, so frame-derived reports materialize rows with `frame.rows(idx, keys)`."""
 from __future__ import annotations
 
-from .base import Col, group
+from .base import Col, group, pick
 
 G_DESC, G_QUOTE, G_PERF, G_TECH = "Description", "Quote", "Performance", "Technicals"
 G_VOL, G_OPT, G_MONEY, G_CAT, G_DIV = "Volatility", "Option activity", "Volume by moneyness", "Catalysts", "Dividends"
@@ -88,7 +88,10 @@ VOL_CORE = group(G_VOL, (
     Col("hv60", "HV60", "vol", default_hidden=True, description="Historical volatility over the last 60 sessions, "
         "annualized"),
     Col("iv_hv_ratio", "IV/HV", "ratio", description="IV30 / HV20"),
+    Col("ivhv_z", "IV/HV z (1y)", "zscore", default_hidden=True, description="How expensive premium is against its "
+        "own last year: (IV30 / HV20 − its 1-year mean) ÷ its standard deviation, in σ; needs 60 days of IV history"),
 ))
+IVHV_Z = pick(VOL_CORE, "ivhv_z")[0].hidden(False)   # shown by default in the IV reports
 IV_CHANGES = group(G_VOL, (
     Col("iv30_chg_1d", "IV30 1d chg (pts)", "vol", description="IV30 − previous stored IV30, vol points"),
     Col("iv30_chg_pct", "IV30 % chg", "pct_signed", description="IV30 / previous stored IV30 − 1"),
@@ -146,6 +149,8 @@ MOVERS = (*DESC, *QUOTE, *VWAP, HALTED, Col("rel_volume", "Rel Vol", "ratio", G_
 NOTE_CHAIN_UNIVERSE = ("Covers the chain universe only: watchlist symbols, recently opened symbols and the most "
                        "liquid symbols by option volume.")
 NOTE_IV_RANK = "IV rank and IV percentile stay blank until 20 days of IV30 are stored."
+NOTE_IVHV_Z = ("IV/HV z compares today's IV30 / HV20 with its own last year (252 sessions): +2σ = premium unusually "
+               "rich, −2σ = unusually cheap. Blank until 60 days of IV30 are stored.")
 NOTE_OPT_AVG = ("Average option volume uses up to 20 prior collected days (fewer while history builds) and is blank "
                 "before the first one; it is never estimated.")
 NOTE_DIVS = ("Dividends of US listings: Nasdaq's where it has them, else derived from IBKR's dividend-adjusted "

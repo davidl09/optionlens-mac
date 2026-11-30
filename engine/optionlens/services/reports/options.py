@@ -146,10 +146,10 @@ UOV = ReportDef(
 
 # ============================================================================ IV rankings / movers
 IVR_COLS = (*C.DESC_SHORT, *pick(C.QUOTE, "price", "change_pct"), *C.VOL_CORE[:3], *C.IV_CHANGES[::2],
-            *pick(C.VOL_CORE, "hv20", "iv_hv_ratio"), *C.TERM, Col("option_volume", "Option Volume", "int", C.G_OPT),
+            *pick(C.VOL_CORE, "hv20", "iv_hv_ratio"), C.IVHV_Z, *C.TERM, Col("option_volume", "Option Volume", "int", C.G_OPT),
             *C.CATALYSTS[:2])
 IVR_SORTS = (("iv_rank", "IV rank"), ("iv30", "IV30"), ("iv_pct", "IV percentile"), ("iv_hv_ratio", "IV/HV"),
-             ("iv30_chg_1d", "IV30 1d change"), ("term_slope", "Term slope"), ("skew25_30", "Skew"))
+             ("ivhv_z", "IV/HV z-score"), ("iv30_chg_1d", "IV30 1d change"), ("term_slope", "Term slope"), ("skew25_30", "Skew"))
 
 
 def run_iv_rankings(p: RunParams) -> Output:
@@ -162,10 +162,11 @@ def run_iv_rankings(p: RunParams) -> Output:
 
 IV_RANKINGS = ReportDef(
     "iv-rankings", "IV rankings", "Options",
-    "IV30 with its 52-week rank and percentile, recent IV changes, HV20, IV/HV, IV60/IV90, term slope and skew.",
+    "IV30 with its 52-week rank and percentile, recent IV changes, HV20, IV/HV and its 1-year z-score, IV60/IV90, "
+    "term slope and skew.",
     (p_select("sort", "Sort by", "iv_rank", IVR_SORTS), p_int("min_option_volume", "Min option volume", 100, 0),
      KIND, *SCOPE),
-    IVR_COLS, run_iv_rankings, None, (C.NOTE_IV_RANK,))
+    IVR_COLS, run_iv_rankings, None, (C.NOTE_IV_RANK, C.NOTE_IVHV_Z))
 
 IVM_COLS = (*C.DESC_SHORT, *pick(C.QUOTE, "price", "change_pct"), Col("iv30", "IV30", "vol", C.G_VOL),
             Col("iv30_prev", "Prev IV30", "vol", C.G_VOL), *C.IV_CHANGES, *pick(C.VOL_CORE, "iv_rank", "hv20"),

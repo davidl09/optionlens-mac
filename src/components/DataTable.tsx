@@ -5,6 +5,7 @@ import { Link, useNavigate } from "react-router-dom";
 import type { ColumnDef, ColumnFilter, ReportRow } from "../api/types";
 import { toCsv, downloadText } from "../lib/csv";
 import { badgeTone, displayScale, fmt, isMissing, isNumericFmt, signClass } from "../lib/format";
+import { ivhvZClass } from "../lib/ivhv";
 import { applyTable, emptyColumnKeys, filterActive, humanize } from "../lib/table";
 import { Flash, isFlowing, useLive, useLiveCell, useLiveStatus } from "../live";
 import { liveKeyOf, rowKeys } from "../live/merge";
@@ -104,6 +105,8 @@ export function Cell({ col, row }: { col: ColumnDef; row: ReportRow }) {
       return <HaltedBadge halted={v === true} />;
     case "pct_signed":
       return <span className={signClass(v)}>{fmt(v, col.fmt)}</span>;
+    case "zscore":
+      return <span className={ivhvZClass(v)}>{fmt(v, col.fmt)}</span>;
     default:
       return <>{fmt(v, col.fmt, money)}</>;
   }

@@ -25,11 +25,13 @@ from ...repo import metrics as metrics_repo
 from ...repo import quotes as quotes_repo
 from ...repo import symbols as symbols_repo
 from ...repo import user as user_repo
+from ...repo import vol_history as vol_history_repo
 from .. import context
 from .. import fundamentals as fundamentals_svc
 
 FRAME_TTL_S = 900
-BARS_LOOKBACK_DAYS = 400          # calendar days of bars (52w highs, SMA200, 1y return, beta)
+BARS_LOOKBACK_DAYS = 420          # calendar days of bars (52w highs, SMA200, 1y return, beta; the IV/HV z-score:
+                                  # 252 sessions of HV20, each needing the 20 returns before it)
 HISTORY_ROWS = vol.IV_RANK_ROWS   # stored metrics rows per symbol (IV rank window)
 SENTIMENT_THRESHOLD = 0.70
 BENCH = "SPY"
@@ -153,8 +155,9 @@ def build_frame(today: date | None = None) -> Frame:
                 C[k][i] = float(v)
         C["quote_ts"][i] = q.ts
         asof = q.ts if asof is None or q.ts > asof else asof
-    _bars_block(C, syms, pos, quotes, today)
+    series = _bars_block(C, syms, pos, quotes, today)
     mdate = _metrics_block(C, syms, pos)
+    _iv_hv_z_block(C, syms, pos, series)
     _events_block(C, syms, pos, today)
     _fundamentals_block(C, syms, pos, today)
     _halts_block(C, syms, pos)
@@ -163,7 +166,8 @@ def build_frame(today: date | None = None) -> Frame:
     return Frame(today, mdate, asof, C, iv_days, opt_days, time.monotonic())
 
 
-def _bars_block(C: dict, syms: list[str], pos: dict, quotes: dict, today: date) -> None:
+def _bars_block(C: dict, syms: list[str], pos: dict, quotes: dict, today: date) -> dict[str, tuple]:
+    """The bar-derived columns; returns {symbol: with_live_bar series} for the blocks that need the bars too."""
     n = len(syms)
     keys = ("ret_1d", "ret_5d", "ret_1m", "ret_3m", "ret_6m", "ret_ytd", "ret_1y", "avg_volume_30d", "rel_volume",
             "high_52w", "low_52w", "prior_high_52w", "prior_low_52w", "pct_from_high_52w", "pct_from_low_52w",
@@ -228,6 +232,7 @@ def _bars_block(C: dict, syms: list[str], pos: dict, quotes: dict, today: date) 
         for w in (20, 50, 200):
             C[f"pct_vs_sma{w}"] = px / C[f"sma{w}"] - 1.0
         C["pct_vs_vwap"] = C["price"] / C["vwap"] - 1.0
+    return series
 
 
 def with_live_bar(b: dict, q) -> tuple:
@@ -347,6 +352,17 @@ def _metrics_block(C: dict, syms: list[str], pos: dict) -> date | None:
     sent[C["pct_put"] >= SENTIMENT_THRESHOLD] = "Bearish"
     C["sentiment"] = sent
     return mdate
+
+
+def _iv_hv_z_block(C: dict, syms: list[str], pos: dict, series: dict[str, tuple]) -> None:
+    """ivhv_z: vol.iv_hv_zscore of each symbol's stored IV30 history (one bulk read of the merged history, as
+    context.iv_history) over the HV20 of its frame bars (the symbol pages' rule: symbol_vol.iv_hv)."""
+    C["ivhv_z"] = _nan(len(syms))
+    hist = vol_history_repo.iv30_bulk(2 * vol.IV_HV_Z_WINDOW, symbols=syms)   # covers the window's sessions
+    for s, h in hist.items():
+        i, b = pos.get(s), series.get(s)
+        if i is not None and b is not None:
+            C["ivhv_z"][i] = _f(vol.iv_hv_zscore(h["date"], h["iv30"], b[0], b[4])["z"])
 
 
 def _events_block(C: dict, syms: list[str], pos: dict, today: date) -> None:

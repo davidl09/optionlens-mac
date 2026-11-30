@@ -201,6 +201,12 @@ export interface KeyStats {
   asof: ISODate | null;                        // the reference snapshot's date
   sources: Record<string, DataSource>;         // per figure
 }
+/** How rich premium is against its own history: z = (IV30/HV20 now − mean) / std (sample) of the daily IV30/HV20
+ * ratio over the last `window` sessions; z null with `reason` below `min_obs` paired days or with no current ratio. */
+export interface IvHvZ {
+  ratio: number | null; z: number | null; mean: number | null; std: number | null;
+  n: number; window: number; min_obs: number; reason: string | null;
+}
 export interface SymbolSummary extends MarketFields {
   symbol: string; name: string; kind: SymbolKind; sector: string | null; industry: string | null;
   market_cap: number | null; in_universe: boolean;
@@ -212,7 +218,8 @@ export interface SymbolSummary extends MarketFields {
   beta_1y: number | null; corr_spy_1y: number | null;
   // iv30: latest stored IV30 (collected, else IBKR-ingested) as of iv30_asof; IV rank/percentile are of that value (null unless it is the last session's)
   iv30: number | null; iv30_asof: ISODate | null; iv_rank: number | null; iv_percentile: number | null; iv_history_days: number;
-  hv20: number | null; iv_hv_ratio: number | null;
+  hv20: number | null; iv_hv_ratio: number | null;   // IV30 / HV20
+  iv_hv_z: IvHvZ;
   call_volume: number | null; put_volume: number | null;
   avg_option_volume_20d: number | null; avg_option_volume_days: number;   // average over up to 20 prior stored days (days used; 0 = none)
   rel_option_volume: number | null; pc_volume_ratio: number | null; total_oi: number | null;
@@ -290,6 +297,22 @@ export interface OpenInterest {
   top_increases: (OptionRow & { oi_prev: number; oi_change: number })[];
   top_decreases: (OptionRow & { oi_prev: number; oi_change: number })[];
 }
+// Dealer gamma exposure ($ per 1% move, the symbol's currency): calls +, puts − (dealers long calls, short puts).
+export type GexExpiries = "all" | "near" | "week" | "30d";   // or one listed expiry (YYYY-MM-DD)
+export type GexRange = "15" | "25" | "all";
+export interface GexStrike { strike: number; call_gex: number; put_gex: number; net_gex: number; call_oi: number; put_oi: number }
+export interface GexWall { strike: number; gex: number }
+export interface Gex {
+  symbol: string; asof: ISODateTime; spot: number;
+  expiries_filter: string; range: GexRange;
+  expiries: ExpiryInfo[]; selected_expiries: ISODate[];
+  strikes: GexStrike[];   // within spot ± range (totals, walls and the flip use every strike of the selected expiries)
+  total_net_gex: number; total_call_gex: number; total_put_gex: number;
+  regime: "long_gamma" | "short_gamma" | null;   // sign of the total net GEX
+  call_wall: GexWall | null; put_wall: GexWall | null;
+  flip: number | null; flip_pct: number | null; flip_reason: string | null; spot_above_flip: boolean | null;
+  contracts: number; contracts_without_gamma: number;
+}
 export interface ContractHistory {
   osi: string; symbol: string; expiry: ISODate; strike: number; right: Right;
   latest: OptionRow | null;
@@ -302,6 +325,7 @@ export interface Volatility {
   symbol: string; asof: ISODateTime | null;
   iv30: number | null; iv30_asof: ISODate | null; iv_rank: number | null; iv_percentile: number | null; history_days: number;  // as SymbolSummary
   iv_high_52w: number | null; iv_low_52w: number | null;
+  iv_hv_ratio: number | null; iv_hv_z: IvHvZ;   // as SymbolSummary
   constant_maturity: { tenor: 30 | 60 | 90 | 120 | 180 | 360; iv: number | null; chg_1d: number | null; chg_1w: number | null }[];
   term_today: TermPoint[]; term_1w: TermPoint[] | null; term_1m: TermPoint[] | null;  // 1w/1m from option_eod
   hv: { window: 10 | 20 | 30 | 60 | 90 | 252; value: number | null }[];
@@ -495,7 +519,7 @@ export interface CalcResult {
 export interface StrategyTemplate { id: string; label: string; family: string; description: string; legs: { kind: "stock" | "option"; right?: Right; qty: number; strike_offset_pct?: number; expiry_index?: number }[] }
 
 // ---------------- reports ----------------
-export type ColumnFmt = "symbol" | "text" | "int" | "num" | "num2" | "num4" | "money" | "bigmoney" | "pct" | "pct_signed" | "vol" | "date" | "datetime" | "bool" | "osi" | "ratio" | "badge" | "halt";
+export type ColumnFmt = "symbol" | "text" | "int" | "num" | "num2" | "num4" | "money" | "bigmoney" | "pct" | "pct_signed" | "vol" | "date" | "datetime" | "bool" | "osi" | "ratio" | "badge" | "halt" | "zscore";
 export interface ColumnDef { key: string; label: string; fmt: ColumnFmt; group?: string; description?: string; default_hidden?: boolean }
 export interface ParamDef {
   key: string; label: string; type: "int" | "number" | "text" | "select" | "bool" | "date" | "symbols" | "watchlist";

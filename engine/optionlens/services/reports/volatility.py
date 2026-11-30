@@ -65,7 +65,8 @@ SKEW = ReportDef(
 PREM_COLS = (*C.DESC_SHORT, *pick(C.QUOTE, "price", "change_pct"),
              *group(C.G_VOL, (Col("iv30", "IV30", "vol"), Col("hv20", "HV20", "vol"), Col("hv30", "HV30", "vol"),
                               Col("iv_hv20_spread", "IV30 − HV20", "vol"), Col("iv_hv30_spread", "IV30 − HV30", "vol"),
-                              Col("iv_hv_ratio", "IV30 / HV20", "ratio"), Col("iv_hv30_ratio", "IV30 / HV30", "ratio"),
+                              Col("iv_hv_ratio", "IV30 / HV20", "ratio"), C.IVHV_Z,
+                              Col("iv_hv30_ratio", "IV30 / HV30", "ratio"),
                               Col("iv_hv_rank", "Premium rank", "pct", description="Rank of IV30 − HV30 within its stored "
                                   "history (needs ≥ 20 days)"),
                               Col("iv_rank", "IV Rank", "pct"))),
@@ -79,10 +80,10 @@ def run_premium(p: RunParams) -> Output:
 
 
 PREMIUM = ReportDef(
-    "iv-hv-premium", "IV vs HV risk premium", "Volatility", "Implied minus realized volatility (HV20/HV30), ratio and rank.",
+    "iv-hv-premium", "IV vs HV risk premium", "Volatility", "Implied minus realized volatility (HV20/HV30), ratio, its 1-year z-score and rank.",
     (MIN_OPT_VOL, KIND, *SCOPE), PREM_COLS, run_premium, ("iv_hv30_spread", "desc"),
     ("HV (historical volatility) measures how much the price actually moved; IV − HV is the premium options "
-     "charge over it. Premium rank stays blank until 20 days are stored.",),
+     "charge over it. Premium rank stays blank until 20 days are stored.", C.NOTE_IVHV_Z),
     method=("HV = standard deviation of daily close-to-close log returns × √252.",))
 
 # ============================================================================ straddles

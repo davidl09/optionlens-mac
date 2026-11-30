@@ -597,6 +597,7 @@ code.wrap { word-break: break-all; font-size: 11.5px; }
 .failure-list li + li { margin-top: 2px; }
 .pos-text { color: var(--up); }
 .warn-text { color: var(--warn); }
+.accent-text { color: var(--accent); }
 
 /* ---------------- live quotes (src/live) ---------------- */
 .live-pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 600; letter-spacing: 0.02em; white-space: nowrap; border: 1px solid var(--border); color: var(--fg-2); background: var(--panel-2); }

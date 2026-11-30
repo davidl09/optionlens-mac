@@ -72,6 +72,7 @@ function valueFor(c: ColumnDef, i: number): unknown {
     case "pct_signed": return round(between(-0.12, 0.12), 4);
     case "vol": return round(between(0.12, 0.9), 4);
     case "ratio": return round(between(0.3, 6), 2);
+    case "zscore": return round(between(-3, 3), 2);
     case "date": return addDays(TODAY, Math.round(between(-20, 40)));
     case "datetime": return NOW;
     case "bool": return rnd() > 0.5;

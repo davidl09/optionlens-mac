@@ -1,8 +1,8 @@
 // Per-symbol fixtures conforming to src/api/types.ts.
 import type {
   Activity, BacktestResult, BacktestTrade, Bar, Chain, ContractHistory, Dividends, Earnings, EarningsStrategyResult, Events, ExpiryInfo,
-  Fundamentals, ImpliedMoves, Insiders, IntradayBars, IntradayInterval, IntradayRange, NewsItem, OpenInterest, OptionRow, PriceAction, Profile, Quote, ReportResult, Seasonality, Skew, IvSurface, SurfaceCell, SurfaceMode, SurfaceRows,
-  KeyStats, StraddleInfo, SymbolSummary, TradeIdea, TradeIdeas, VolSeasonality, Volatility,
+  Fundamentals, Gex, GexRange, ImpliedMoves, Insiders, IntradayBars, IntradayInterval, IntradayRange, NewsItem, OpenInterest, OptionRow, PriceAction, Profile, Quote, ReportResult, Seasonality, Skew, IvSurface, SurfaceCell, SurfaceMode, SurfaceRows,
+  IvHvZ, KeyStats, StraddleInfo, SymbolSummary, TradeIdea, TradeIdeas, VolSeasonality, Volatility,
 } from "../../src/api/types";
 import { addDays, between, NOW, pick, reseed, rnd, round, rowsFor, SYMBOLS, TODAY, tradingDays, walk } from "./gen";
 
@@ -143,6 +143,25 @@ export function openInterest(sym: string, expiry: string | null): OpenInterest {
   };
 }
 
+/** Dealer GEX: a call wall at 250 and a put wall at 215 around spot 231.42; 0–1 DTE is a third of all expiries. */
+export function gex(sym: string, which: string, range: GexRange): Gex {
+  const scale = which === "near" ? 0.3 : which === "all" ? 1 : 0.6;
+  const lim = range === "15" ? 0.15 : range === "25" ? 0.25 : 1;
+  const rows = STRIKES.filter((k) => Math.abs(k / SPOT - 1) <= lim).map((k) => {
+    const call = round(scale * 9e7 * Math.exp(-(((k - 250) / 12) ** 2)) + scale * 1e6, 0);
+    const put = round(-scale * 7e7 * Math.exp(-(((k - 215) / 10) ** 2)) - scale * 8e5, 0);
+    return { strike: k, call_gex: call, put_gex: put, net_gex: call + put, call_oi: Math.round(call / 900), put_oi: Math.round(-put / 900) };
+  });
+  const sets: Record<string, string[]> = { all: EXPIRY_DATES, near: EXPIRY_DATES.slice(0, 1), week: EXPIRY_DATES.slice(0, 1), "30d": EXPIRY_DATES.slice(0, 3) };
+  const total = (key: "call_gex" | "put_gex") => rows.reduce((a, r) => a + r[key], 0);
+  return {
+    symbol: sym, asof: NOW, spot: SPOT, expiries_filter: which, range, expiries: expiries(), selected_expiries: sets[which] ?? [which],
+    strikes: rows, total_net_gex: total("call_gex") + total("put_gex"), total_call_gex: total("call_gex"), total_put_gex: total("put_gex"),
+    regime: "long_gamma", call_wall: { strike: 250, gex: scale * 9.1e7 }, put_wall: { strike: 215, gex: -scale * 7.08e7 },
+    flip: 226.1, flip_pct: round(226.1 / SPOT - 1, 5), flip_reason: null, spot_above_flip: true, contracts: 412, contracts_without_gamma: 0,
+  };
+}
+
 export function contract(sym: string, code: string): ContractHistory {
   const c = chain(sym, null);
   const latest = c.calls.find((r) => r.osi === code) ?? c.calls[16];
@@ -175,6 +194,9 @@ export function summary(sym: string): SymbolSummary {
     iv_history_days: 252, iv_hv_ratio: 0.523 / s.hv20!, call_volume: null, put_volume: null, pc_volume_ratio: null, total_oi: null, ideas: [], options_asof: null };
 }
 
+/** IV/HV 1.24× against a year averaging 1.06× (std 0.10): rich, +1.8σ. */
+const IVHV_Z: IvHvZ = { ratio: 1.24, z: 1.8, mean: 1.06, std: 0.1, n: 240, window: 252, min_obs: 60, reason: null };
+
 function baseSummary(sym: string): SymbolSummary {
   const b = bars(sym, "1y");
   reseed(13);
@@ -184,7 +206,7 @@ function baseSummary(sym: string): SymbolSummary {
     market: "US", exchange: null, currency: "USD",
     sector: "Technology", industry: "Consumer Electronics", market_cap: 3.48e12, optionable: true, in_universe: true, quote: quote(sym),
     avg_volume_30d: 52_100_000, rel_volume: 0.93, high_52w: 248.1, low_52w: 168.3, high_3y: 248.1, low_3y: 124.2, beta_1y: 1.12, corr_spy_1y: 0.71,
-    iv30: 0.274, iv30_asof: TODAY_NY, iv_rank: null, iv_percentile: null, iv_history_days: 12, hv20: 0.221, iv_hv_ratio: 1.24,
+    iv30: 0.274, iv30_asof: TODAY_NY, iv_rank: null, iv_percentile: null, iv_history_days: 12, hv20: 0.221, iv_hv_ratio: 1.24, iv_hv_z: IVHV_Z,
     call_volume: 412_300, put_volume: 288_100, avg_option_volume_20d: null, avg_option_volume_days: 0, rel_option_volume: null, pc_volume_ratio: 0.7, total_oi: 5_500_000,
     returns: { d1: 0.0126, d5: -0.018, m1: 0.041, m3: 0.083, m6: 0.12, ytd: 0.19, y1: 0.24, y3: null },
     next_earnings: { date: "2027-01-28", timing: "amc", days: 70, implied_move_pct: null, avg_abs_move_pct: 0.038, source: "nasdaq" }, next_earnings_missing: null,
@@ -223,6 +245,7 @@ function baseVolatility(sym: string): Volatility {
   const term = (shift: number) => expiries().map((e) => ({ expiry: e.expiry, dte: e.dte, atm_iv: e.atm_iv === null ? null : round(e.atm_iv + shift, 4) }));
   return {
     symbol: sym, asof: NOW, iv30: 0.274, iv30_asof: TODAY_NY, iv_rank: null, iv_percentile: null, history_days: 12, iv_high_52w: null, iv_low_52w: null,
+    iv_hv_ratio: 1.24, iv_hv_z: IVHV_Z,
     constant_maturity: ([30, 60, 90, 120, 180, 360] as const).map((t, i) => ({ tenor: t, iv: round(0.274 + i * 0.004, 4), chg_1d: round((rnd() - 0.5) * 0.02, 4), chg_1w: null })),
     term_today: term(0), term_1w: term(0.012), term_1m: null,
     hv: ([10, 20, 30, 60, 90, 252] as const).map((w) => ({ window: w, value: round(0.2 + w / 3000, 4) })), parkinson20: 0.198,

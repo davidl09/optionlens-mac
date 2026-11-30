@@ -101,6 +101,11 @@ def delta(S, K, T, r, q, sigma, right):
     return greeks(S, K, T, r, q, sigma, right)["delta"]
 
 
+def gamma(S, K, T, r, q, sigma):
+    """Gamma per $1, per share (the same for a call and a put)."""
+    return greeks(S, K, T, r, q, sigma, "C")["gamma"]
+
+
 def no_arb_bounds(S: float, K: float, T: float, r: float, q: float, right) -> tuple[float, float]:
     """(lower, upper) European no-arbitrage price bounds."""
     dfq, dfr = math.exp(-q * T), math.exp(-r * T)

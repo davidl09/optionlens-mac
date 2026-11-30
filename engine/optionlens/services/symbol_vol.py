@@ -45,6 +45,13 @@ def _past_term(symbol: str, days_back: int) -> list[dict] | None:
     return cm.term_structure(ca) if ca is not None else None
 
 
+def iv_hv(symbol: str, a: stats.BarArrays) -> dict:
+    """vol.iv_hv_zscore of the symbol's stored IV30 history (context.iv_history) over the HV20 of its daily bars `a`:
+    the IV / HV ratio every symbol page shows, and how rich it is against its last year."""
+    h = ctx.iv_history(symbol, ["iv30"])
+    return vol.iv_hv_zscore(h["date"], h["iv30"], a.dates, a.close)
+
+
 def volatility(symbol: str) -> dict:
     """Works without listed options too (realized vol only; IV fields null)."""
     sym = ctx.refresh(symbol)["symbol"]
@@ -55,6 +62,7 @@ def volatility(symbol: str) -> dict:
     ivs = ctx.metrics_series(sym, ["iv30", "iv60", "iv90"])
     hv10, hv20, hv60 = (vol.hv_series(a.close, n) for n in (10, 20, 60))
     fwd = vol.realized_forward(a.close, 21)
+    ivhv = iv_hv(sym, a)
     history = [{"date": d, "iv30": ivs["iv30"].get(d), "iv60": ivs["iv60"].get(d), "iv90": ivs["iv90"].get(d),
                 "hv10": ctx.num(hv10[i]), "hv20": ctx.num(hv20[i]), "hv60": ctx.num(hv60[i])}
                for i, d in enumerate(a.dates)]
@@ -65,6 +73,7 @@ def volatility(symbol: str) -> dict:
         "symbol": sym, "asof": ca.asof if ca else None,
         "iv30": rank["iv30"], "iv30_asof": rank["iv30_asof"], "iv_rank": rank["iv_rank"], "iv_percentile": rank["iv_percentile"],
         "history_days": rank["history_days"], "iv_high_52w": rank["iv_high_52w"], "iv_low_52w": rank["iv_low_52w"],
+        "iv_hv_ratio": ivhv["ratio"], "iv_hv_z": ivhv,
         "constant_maturity": _constant_maturity(sym),
         "term_today": ctx.derived(ca, "term", cm.term_structure) if ca else [],
         "term_1w": _past_term(sym, WEEK), "term_1m": _past_term(sym, MONTH),

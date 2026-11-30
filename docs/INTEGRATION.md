@@ -240,6 +240,10 @@ Unchanged from the API contract in optionlens-mac `src/api/types.ts` (same paths
   the latest value of the merged IV history (§6 "IV history semantics") and its date. IV rank / percentile are
   of that same value, and only when it is from the last session of the symbol's market — the latest date of that
   market's IV history — (else null: stale, never shown as today's).
+- IV / HV (`SymbolSummary.iv_hv_ratio`, `Volatility.iv_hv_ratio`): that IV30 over the HV20 of the stored daily bars.
+  Its richness `iv_hv_z` (also the reports' `ivhv_z` column, fmt `zscore`): (ratio − mean) / sample std of the daily
+  IV30 / HV20 over the last 252 bar sessions with both values (analytics `vol.iv_hv_zscore`); null with `reason`
+  below 60 such days.
 
 ## 6. Ingest API (written by the IBKR bridge; all POST except `wants`, Bearer auth, JSON, idempotent)
 

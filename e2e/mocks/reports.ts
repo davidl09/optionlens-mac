@@ -46,7 +46,7 @@ export const REPORT_DEFS: ReportDef[] = [
   {
     id: "iv-rankings", title: "IV rankings", category: "Options", description: "Implied volatility level, rank and percentile across the universe.",
     params: [{ key: "sort", label: "Sort by", type: "select", default: "iv_rank", options: [{ value: "iv_rank", label: "IV rank" }, { value: "iv30", label: "IV30" }] }],
-    columns: [C("symbol", "Symbol", "symbol"), C("iv30", "IV30", "vol"), C("iv_rank", "IV rank", "pct"), C("iv_pct", "IV pct", "pct"), C("iv30_chg_1d", "1d chg (pts)", "vol"), C("hv20", "HV20", "vol"), C("iv_hv", "IV/HV", "ratio"), C("term_slope", "Term slope", "vol")],
+    columns: [C("symbol", "Symbol", "symbol"), C("iv30", "IV30", "vol"), C("iv_rank", "IV rank", "pct"), C("iv_pct", "IV pct", "pct"), C("iv30_chg_1d", "1d chg (pts)", "vol"), C("hv20", "HV20", "vol"), C("iv_hv", "IV/HV", "ratio"), C("term_slope", "Term slope", "vol"), C("ivhv_z", "IV/HV z (1y)", "zscore", { description: "How expensive premium is against its own last year" })],
   },
   {
     id: "oi-changes", title: "Open interest changes", category: "Options", description: "Contracts with the largest day-over-day OI change.",

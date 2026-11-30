@@ -206,3 +206,23 @@ def test_earnings_history_takes_the_implied_move_from_calendar_snapshots(client)
                           [{"symbol": "AAPL", "date": ev["date"], "implied_move": 0.0331}])
     got = client.get("/api/symbol/AAPL/earnings").json()["events"][0]
     assert got["implied_move_pct"] == pytest.approx(0.0331) and got["timing_label"] == "AMC"
+
+
+def test_gex_on_the_fixture_chain(client):
+    g = get(client, f"{S}/gex")
+    assert g["symbol"] == "AAPL" and g["expiries_filter"] == "all" and g["range"] == "15"
+    assert g["selected_expiries"] == [e["expiry"] for e in g["expiries"]]
+    rows = g["strikes"]
+    assert rows and all(abs(r["strike"] / g["spot"] - 1) <= 0.15 for r in rows)
+    assert all(r["call_gex"] >= 0 >= r["put_gex"] for r in rows)                      # dealer signs
+    assert all(r["net_gex"] == pytest.approx(r["call_gex"] + r["put_gex"]) for r in rows)
+    assert g["call_wall"]["gex"] == max(r["call_gex"] for r in get(client, f"{S}/gex?range=all")["strikes"])
+    assert g["total_net_gex"] == pytest.approx(g["total_call_gex"] + g["total_put_gex"])
+    assert g["regime"] in ("long_gamma", "short_gamma")
+    assert (g["flip"] is None) == (g["flip_reason"] is not None)
+    near = get(client, f"{S}/gex?expiries=near&range=25")
+    assert near["selected_expiries"] == ["2026-11-20"] and near["range"] == "25"      # as of Thursday 2026-11-19
+    one = get(client, f"{S}/gex?expiries=2026-12-18")
+    assert one["selected_expiries"] == ["2026-12-18"]
+    assert "not a listed expiry" in get(client, f"{S}/gex?expiries=2020-01-17", 422)["detail"]
+    get(client, f"{S}/gex?range=10", 422)

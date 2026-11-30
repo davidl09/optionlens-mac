@@ -36,7 +36,7 @@ function clean(p: Problems) {
 
 const SYMBOL_TABS: [string, string | RegExp][] = [
   ["summary", "Key stats"], ["chart", "Price chart"], ["price-action", "Daily history"], ["dividends", "Dividend profile"],
-  ["chain", "Calls"], ["activity", "Volume by expiry"], ["open-interest", "Max pain by expiry"], ["calculator", "Legs"],
+  ["chain", "Calls"], ["activity", "Volume by expiry"], ["open-interest", "Max pain by expiry"], ["gex", "Dealer gamma exposure"], ["calculator", "Legs"],
   ["ideas", "Ranked by edge"], ["straddle", "ATM straddle by expiry"], ["volatility", "Constant-maturity IV"], ["skew", "IV smile"],
   ["implied-moves", "Implied move by expiry"], ["vol-seasonality", "Average volatility by calendar month"], ["earnings", "Earnings history"],
   ["seasonality", "Monthly returns by year"], ["events", "Upcoming"], ["fundamentals", "Financial statements"], ["insiders", "Transactions"],
@@ -341,7 +341,7 @@ test("trade ideas: an EV(HV) that includes the implied earnings move says so on 
 
 test("a symbol without a stored chain (no bridge): options tabs show a neutral notice, not an error", async ({ page }) => {
   const p = await setup(page, [/404/]);
-  for (const tab of ["chain", "calculator", "skew", "ideas"]) {
+  for (const tab of ["chain", "calculator", "skew", "ideas", "gex"]) {
     await page.goto(`/s/DELL/${tab}`);
     await expect(page.locator(".chain-notice")).toContainText("No option chain stored for DELL yet.");
     await expect(page.locator(".error-box")).toHaveCount(0);
@@ -518,5 +518,61 @@ test("compare straddles: a symbol without a stored chain is named, with when cha
   await page.goto("/compare/straddle?symbols=SPY,DELL&dte=30");
   await expect(page.locator(".info-box", { hasText: "No stored option chain for DELL yet" })).toContainText("Option chains are collected from your connected sources");
   await expect(page.locator("td", { hasText: "DELL" })).toBeVisible();
+  clean(p);
+});
+
+test("IV/HV z-score: a Key stats card coloured when rich, with its basis; a report column", async ({ page }) => {
+  const p = await setup(page);
+  await page.goto("/s/AAPL/summary");
+  const card = page.locator(".stat", { hasText: "IV/HV z (1y)" });
+  await expect(card.getByTestId("ivhv-z")).toHaveText("+1.8σ");
+  await expect(card.getByTestId("ivhv-z")).toHaveClass(/warn-text/);
+  await expect(card).toHaveAttribute("title", /mean 1\.06×, std 0\.10/);
+  await page.goto("/s/AAPL/volatility");
+  await expect(page.locator(".stat", { hasText: "IV/HV z (1y)" }).getByTestId("ivhv-z")).toHaveText("+1.8σ");
+  await page.goto("/reports/iv-rankings");
+  await expect(page.locator("th", { hasText: "IV/HV z (1y)" })).toBeVisible();
+  await expect(page.locator("td").filter({ hasText: /^[+-]?\d\.\dσ$/ }).first()).toBeVisible();
+  clean(p);
+});
+
+test("gamma exposure: bars, walls and flip; expiry and strike filters refetch", async ({ page }) => {
+  const p = await setup(page);
+  const asked: string[] = [];
+  page.on("request", (r) => { if (r.url().includes("/gex")) asked.push(new URL(r.url()).search); });
+  await page.goto("/s/AAPL/gex");
+  await expect(page.getByRole("img", { name: "Gamma exposure by strike" })).toBeVisible();
+  await expect(page.locator(".stat", { hasText: "Call wall" }).locator("dd")).toContainText("$250.00");
+  await expect(page.locator(".stat", { hasText: "Put wall" }).locator("dd")).toContainText("$215.00");
+  await expect(page.getByTestId("gex-flip")).toHaveText("$226.10");
+  await expect(page.locator(".stat", { hasText: "Gamma flip" })).toContainText("-2.30% from spot");
+  await expect(page.getByTestId("gex-regime")).toHaveText(/^Spot is above the gamma flip: .*dampen moves\.$/);
+  await expect(page.getByText(/^Estimate: assumes customers are net long puts/)).toBeVisible();
+  await expect(page.getByText(/^Open interest updates once a day/)).toBeVisible();
+  const net = page.locator(".stat", { hasText: "Net GEX" }).locator("dd");
+  const before = await net.textContent();
+  const chart = page.getByRole("img", { name: "Gamma exposure by strike" });
+  const box = (await chart.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await expect(page.getByText("Call OI / put OI")).toBeVisible();
+  await page.screenshot({ path: `${SHOTS}/gex.png`, fullPage: true });
+
+  await page.getByRole("radio", { name: "0–1 DTE" }).click();
+  await expect(page).toHaveURL(/expiries=near/);
+  await expect(net).not.toHaveText(before ?? "");
+  await expect(page.getByText(/^1 expiry · /)).toBeVisible();
+  const got = (search: string) => page.waitForResponse((r) => r.url().endsWith(`/gex${search}`));
+  await Promise.all([got("?expiries=near&range=25"), page.getByRole("radio", { name: "±25%" }).click()]);
+  await expect(page).toHaveURL(/range=25/);
+  await Promise.all([got("?expiries=2026-12-18&range=25"), page.getByLabel("Single expiry").selectOption("2026-12-18")]);
+  await expect(page).toHaveURL(/expiries=2026-12-18/);
+  await expect(page.getByRole("radio", { name: "0–1 DTE" })).toHaveAttribute("aria-checked", "false");
+  expect(asked).toEqual(expect.arrayContaining(["?expiries=all&range=15", "?expiries=near&range=15", "?expiries=near&range=25",
+    "?expiries=2026-12-18&range=25"]));
+  await page.getByRole("button", { name: /Switch to light theme/ }).click();
+  await page.goto("/s/AAPL/gex");
+  await expect(page.getByRole("img", { name: "Gamma exposure by strike" })).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  await page.screenshot({ path: `${SHOTS}/gex-light.png`, fullPage: true });
   clean(p);
 });

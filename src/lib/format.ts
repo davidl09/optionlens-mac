@@ -92,6 +92,7 @@ const formatters: Record<ColumnFmt, (v: unknown) => string> = {
   pct_signed: (v) => { const n = toNum(v); return n === null ? NULL_TEXT : pctText(n, true); },
   vol: (v) => { const n = toNum(v); return n === null ? NULL_TEXT : NF1.format(n * 100); },
   ratio: (v) => { const n = toNum(v); return n === null ? NULL_TEXT : `${NF2.format(n)}×`; },
+  zscore: (v) => { const n = toNum(v); if (n === null) return NULL_TEXT; const t = NF1.format(n); return `${n > 0 && t !== "0.0" ? "+" : ""}${t === "-0.0" ? "0.0" : t}σ`; },
   date: (v) => String(v).slice(0, 10),
   datetime: (v) => fmtDateTime(String(v)),
   bool: (v) => (v === true || v === "true" || v === 1 ? "Yes" : v === false || v === "false" || v === 0 ? "No" : String(v)),
@@ -119,7 +120,7 @@ export function displayScale(kind: ColumnFmt): number {
 }
 
 export function isNumericFmt(kind: ColumnFmt): boolean {
-  return ["int", "num", "num2", "num4", "money", "bigmoney", "pct", "pct_signed", "vol", "ratio"].includes(kind);
+  return ["int", "num", "num2", "num4", "money", "bigmoney", "pct", "pct_signed", "vol", "ratio", "zscore"].includes(kind);
 }
 
 /** "pos" | "neg" | "" for colouring signed values. */

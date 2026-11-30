@@ -56,8 +56,9 @@ U_GREEKS = ("Greeks per share: delta and gamma per $1 of the underlying, theta $
             "point.")
 U_PROV = ("Provenance on rows: source, delayed, after_hours; iv_source/greeks_source 'computed*' = engine-computed. "
           "null = unknown (never 0). See describe_units.")
-U_TABLE = ("ReportResult: columns[] (key, label, fmt: pct/vol = fractions, money = $/share, bigmoney = $) and "
-           "rows[]; notes explain coverage and proxies.")
+U_TABLE = ("ReportResult: columns[] (key, label, fmt: pct/vol = fractions, money = $/share, bigmoney = $, zscore = "
+           "standard deviations, e.g. ivhv_z = today's IV30/HV20 vs its 1-year mean) and rows[]; notes explain coverage "
+           "and proxies.")
 PAGING = "Long arrays are paginated (limit/offset; offset < 0 counts from the end); `_page` says what was cut."
 
 
@@ -108,7 +109,9 @@ CURATED: dict[str, Curated] = {
     "GET /api/symbol/{sym}/refresh": Curated("symbol_refresh_status", "State of the latest on-demand chain refresh "
                                              "round of a symbol (per source: pending/ok/no_options/unavailable/failed)."),
     "GET /api/symbol/{sym}/summary": Curated("symbol_summary", "One symbol at a glance: name, kind, sector, quote, "
-                                             "52w/3y range, beta, IV30 with IV rank/percentile, HV20, option volume, "
+                                             "52w/3y range, beta, IV30 with IV rank/percentile, HV20, IV/HV with its "
+                                             "1-year z-score (iv_hv_z: z = (IV30/HV20 − 1y mean) / std in σ, null with "
+                                             "a reason below 60 days of IV history), option volume, "
                                              f"next earnings / dividend, optionable (true/false/null=unknown). {U_PRICE} "
                                              f"{U_FRAC} {U_PROV}"),
     "GET /api/symbol/{sym}/key-stats": Curated("symbol_key_stats", "Fundamental key stats at the current price: P/E "
@@ -135,12 +138,21 @@ CURATED: dict[str, Curated] = {
                                               f"in $), moneyness split, daily history. {U_FRAC}"),
     "GET /api/symbol/{sym}/open-interest": Curated("symbol_open_interest", "Open interest by strike, max pain per "
                                                    "expiry, biggest OI increases / decreases since the prior session."),
+    "GET /api/symbol/{sym}/gex": Curated(
+        "symbol_gamma_exposure", "Estimated dealer gamma exposure (GEX) of the stored chain, in $ per 1% move of the "
+        "underlying (the symbol's currency): per contract gamma × OI × 100 × spot² × 0.01, calls + / puts − (dealers "
+        "assumed long calls, short puts). strikes[] (call_gex, put_gex, net_gex, call_oi, put_oi) within spot ±range "
+        "(15|25|all %); totals, call_wall / put_wall (largest call / put GEX strike), flip = spot level where total "
+        "net GEX recomputed with Black-Scholes gamma crosses zero (±20% search; null + flip_reason), regime "
+        "long_gamma (moves dampened) / short_gamma (amplified). expiries=all|near (0-1 DTE)|week|30d|YYYY-MM-DD. "
+        f"OI is once a day; only stored expiries / strikes. {U_FRAC}"),
     "GET /api/symbol/{sym}/contract/{osi}": Curated("symbol_contract", "One option contract: latest quote and its "
                                                     f"daily history (bid/ask/mid, iv, volume, oi, delta, underlying). "
                                                     f"{U_PRICE} {U_FRAC}"),
     "GET /api/symbol/{sym}/volatility": Curated("symbol_volatility", "Volatility: IV30 with rank/percentile, 52w IV "
                                                 "range, constant-maturity IVs (30-360d), term structure (today, 1w, 1m "
-                                                f"ago), HV windows, Parkinson, IV/HV history. {U_FRAC} {PAGING}"),
+                                                "ago), HV windows, Parkinson, IV/HV history, IV/HV ratio and its 1-year "
+                                                f"z-score (iv_hv_z). {U_FRAC} {PAGING}"),
     "GET /api/symbol/{sym}/skew": Curated("symbol_skew", f"IV skew of one expiry by strike and by delta, skew history. "
                                           f"{U_FRAC}"),
     "GET /api/symbol/{sym}/iv-surface": Curated(

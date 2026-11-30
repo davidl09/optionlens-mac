@@ -117,6 +117,8 @@ def iv_rank_current(dates: Sequence, iv30: Sequence[float | None], session) -> d
 
 # ----------------------------------------------------------------------------- IV / HV
 IV_HV_DAYS = 20          # the HV of the IV / HV ratio: HV20 (the key stats' "IV / HV")
+IV_HV_Z_WINDOW = 252     # sessions (one year) of the IV/HV z-score's history
+IV_HV_Z_MIN_OBS = 60     # paired IV30 / HV20 days the z-score needs
 
 
 def iv_over_hv(iv, hv):
@@ -128,6 +130,41 @@ def iv_over_hv(iv, hv):
     if r.ndim == 0:
         return float(r) if np.isfinite(r) else None
     return r
+
+
+def iv_hv_zscore(iv_dates, iv30, bar_dates, closes, window: int = IV_HV_Z_WINDOW,
+                 min_obs: int = IV_HV_Z_MIN_OBS) -> dict:
+    """How rich premium is against its own history: z = (IV30/HV20 now − mean) / std of the daily IV30/HV20 ratios
+    of the last ``window`` bar sessions (sample std; only sessions with both a stored IV30 and an HV20).
+
+    ``iv_dates`` / ``iv30``: the stored daily IV30 history (ascending, NaN/None = missing); ``bar_dates`` /
+    ``closes``: daily bars (ascending), HV20 from their closes. "Now" is the latest stored IV30 over the latest bar's
+    HV20 (iv_over_hv). Returns {ratio, z, mean, std, n (paired days in the window), window, min_obs, reason};
+    z None with a reason when there are fewer than ``min_obs`` paired days, no current ratio, or a flat history."""
+    iv = np.asarray(iv30, dtype=float)   # None -> NaN
+    ivd = np.asarray(iv_dates, dtype="datetime64[D]")
+    bd = np.asarray(bar_dates, dtype="datetime64[D]")
+    hv = hv_series(closes, IV_HV_DAYS)
+    has_iv = np.isfinite(iv)
+    ratio = iv_over_hv(iv[has_iv][-1] if has_iv.any() else None, hv[-1] if len(hv) else None)
+    off = max(0, len(bd) - window)
+    _, bi, ii = np.intersect1d(bd[off:], ivd, assume_unique=True, return_indices=True)
+    hist = iv_over_hv(iv[ii], hv[off + bi])
+    hist = hist[np.isfinite(hist)]
+    out = {"ratio": ratio, "z": None, "mean": None, "std": None, "n": int(len(hist)), "window": window,
+           "min_obs": min_obs, "reason": None}
+    if len(hist) < min_obs:
+        out["reason"] = f"needs {min_obs} days of IV history, has {len(hist)}"
+        return out
+    mean, std = float(hist.mean()), float(hist.std(ddof=1))
+    out.update(mean=mean, std=std)
+    if ratio is None:
+        out["reason"] = "needs today's IV30 and HV20"
+    elif std <= 1e-12:
+        out["reason"] = "IV/HV has not varied over the window"
+    else:
+        out["z"] = (ratio - mean) / std
+    return out
 
 
 # ----------------------------------------------------------------------------- implied vol

@@ -10,7 +10,8 @@ import { StatGrid } from "../../components/StatGrid";
 import { AsOf, Async, Card, InfoBox, Segmented } from "../../components/ui";
 import { MONTHS } from "../../lib/format";
 import { NoChainNotice } from "./ChainRefresh";
-import { ExpiryPills, ivAsOf, shortDate, useQueryValue, useSym } from "./shared";
+import { ExpiryPills, ivAsOf, IvHvZValue, shortDate, useQueryValue, useSym } from "./shared";
+import { ivhvZTitle } from "../../lib/ivhv";
 import { ivHistoryHint } from "./SummaryTab";
 import { IvSurfacePanel } from "./IvSurfacePanel";
 import { MoneyText } from "../../components/Money";
@@ -62,6 +63,8 @@ function VolatilityBody({ v }: { v: Volatility }) {
           { label: "IV history", value: v.history_days, fmt: "int", sub: "days collected" },
           { label: "52w IV high", value: v.iv_high_52w, fmt: "vol", hint },
           { label: "52w IV low", value: v.iv_low_52w, fmt: "vol", hint },
+          { label: "IV / HV", value: v.iv_hv_ratio, fmt: "ratio", hint: "Needs both IV30 (latest session) and HV20." },
+          { label: "IV/HV z (1y)", node: <IvHvZValue z={v.iv_hv_z} />, title: ivhvZTitle(v.iv_hv_z) },
           ...v.hv.map((h) => ({ label: `HV${h.window}`, value: h.value, fmt: "vol" as const })),
           { label: "Parkinson HV20", value: v.parkinson20, fmt: "vol" },
         ]} />

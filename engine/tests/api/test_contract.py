@@ -13,7 +13,7 @@ OSI = "AAPL261218C00350000"
 GETS = [
     (f"{S}/summary", "SymbolSummary"), (f"{S}/bars?range=1y", "Bar[]"), (f"{S}/price-action", "PriceAction"),
     (f"{S}/chain", "Chain"), (f"{S}/activity", "Activity"), (f"{S}/activity?expiry=all", "Activity"),
-    (f"{S}/open-interest", "OpenInterest"), (f"{S}/contract/{OSI}", "ContractHistory"),
+    (f"{S}/open-interest", "OpenInterest"), (f"{S}/gex", "Gex"), (f"{S}/contract/{OSI}", "ContractHistory"),
     (f"{S}/volatility", "Volatility"), (f"{S}/skew", "Skew"),
     (f"{S}/iv-surface", "IvSurface"), (f"{S}/iv-surface?rows=strike&mode=chg_1d", "IvSurface"), (f"{S}/implied-moves", "ImpliedMoves"),
     (f"{S}/vol-seasonality", "VolSeasonality"), (f"{S}/earnings", "Earnings"),

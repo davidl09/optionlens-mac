@@ -287,6 +287,24 @@ spread of at most 40% of the mid and open interest feed the surface; cells they 
 in the tooltip. The first expiry after the next earnings is marked **E**. Clicking a cell adds its contract to the
 calculator (at the live mid); contracts already there are outlined.
 
+## Gamma exposure
+
+Symbol → Gamma exposure (Options group) estimates the dealers' gamma exposure of the stored chain, in $ per 1% move
+of the underlying (the symbol's currency): per contract gamma × open interest × 100 × spot² × 1%, calls positive and
+puts negative (the usual convention: customers net long puts and short calls). Horizontal bars by strike (call GEX
+right, put GEX left, a net marker) with the spot line, the **call wall** (largest call GEX) and **put wall** (largest
+put GEX) labelled; stats give the total net GEX and the **gamma flip**: the spot level within ±20% where the total net
+GEX, recomputed with each contract's Black-Scholes gamma (its IV and time to expiry) at that price, crosses zero.
+Filters: all expiries, 0–1 DTE, this week, ≤ 30 DTE or one expiry; strikes within ±15%, ±25% or all stored. Open
+interest updates once a day (intraday 0DTE flow is not in it), and only the stored expiries and strikes count.
+`GET /api/symbol/{sym}/gex?expiries=all|near|week|30d|YYYY-MM-DD&range=15|25|all`.
+
+## IV/HV z-score
+
+Key stats, the Volatility page and the IV rankings / IV vs HV reports show **IV/HV z (1y)**: today's IV30 / HV20 (the
+key stats' "IV / HV") against the same daily ratio over the last 252 sessions, (today − mean) ÷ standard deviation.
+It needs 60 days with both a stored IV30 and an HV20; until then it is blank with the reason.
+
 ## Strategy calculator
 
 Symbol → Calculator prices a position of up to 8 option / stock legs on the stored chain (live mid / IV while quotes

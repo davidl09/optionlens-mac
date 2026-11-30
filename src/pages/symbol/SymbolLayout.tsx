@@ -17,6 +17,7 @@ import ChainTab from "./ChainTab";
 import { AboutTab, FundamentalsTab, InsidersTab, NewsTab } from "./CompanyTabs";
 import ContractPage from "./ContractPage";
 import EarningsTab from "./EarningsTab";
+import { GexTab } from "./GexTab";
 import { ActivityTab, OpenInterestTab } from "./FlowTabs";
 import { ivAsOf, useSym } from "./shared";
 import { ChartTab, DividendsTab, PriceActionTab } from "./StockTabs";
@@ -40,6 +41,7 @@ export const TAB_GROUPS: { group: string; tabs: TabDef[] }[] = [
     { path: "chain", label: "Chain", component: ChainTab },
     { path: "activity", label: "Activity", component: ActivityTab },
     { path: "open-interest", label: "Open interest", component: OpenInterestTab },
+    { path: "gex", label: "Gamma exposure", component: GexTab },
     { path: "calculator", label: "Calculator", component: CalculatorTab },
     { path: "ideas", label: "Trade ideas", component: IdeasTab },
     { path: "straddle", label: "Straddle", component: StraddleTab },

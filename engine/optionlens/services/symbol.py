@@ -16,7 +16,7 @@ from ..repo import earnings as earn_repo
 from ..repo import metrics as metrics_repo
 from . import context as ctx
 from . import fundamentals as fundamentals_svc
-from . import symbol_earnings, symbol_options
+from . import symbol_earnings, symbol_options, symbol_vol
 from .errors import BadRequest
 
 RANGES = {"1m": 31, "3m": 92, "6m": 183, "1y": 366, "3y": 365 * 3 + 1, "5y": 365 * 5 + 2,
@@ -178,7 +178,8 @@ def summary(symbol: str) -> dict:
     ca = ctx.load_chain_arrays(sym, ensure_fresh=False)
     rank = ctx.iv_rank_info(sym)
     iv30 = rank["iv30"]
-    hv20 = vol.hv(a.close, 20)
+    hv20 = vol.hv(a.close, vol.IV_HV_DAYS)
+    ivhv = symbol_vol.iv_hv(sym, a)
     h52, l52 = stats.high_low(a.high, a.low, a.close, 252)
     h3, l3 = stats.high_low(a.high, a.low, a.close, 756)
     beta, corr = _beta_corr(sym, a)
@@ -203,7 +204,7 @@ def summary(symbol: str) -> dict:
         "beta_1y": beta, "corr_spy_1y": corr,
         "iv30": iv30, "iv30_asof": rank["iv30_asof"], "iv_rank": rank["iv_rank"], "iv_percentile": rank["iv_percentile"],
         "iv_history_days": rank["history_days"],
-        "hv20": hv20, "iv_hv_ratio": vol.iv_over_hv(iv30, hv20),
+        "hv20": hv20, "iv_hv_ratio": ivhv["ratio"], "iv_hv_z": ivhv,
         **_option_volume(sym),
         "returns": stats.returns_row(a.dates, a.close) if len(a) else dict.fromkeys(
             ("d1", "d5", "m1", "m3", "m6", "ytd", "y1", "y3")),

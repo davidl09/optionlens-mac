@@ -1,10 +1,12 @@
 // Pieces shared by several symbol tabs.
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import type { ColumnDef, ExpiryInfo, Leg, ReportRow, TradeIdea } from "../../api/types";
+import type { ColumnDef, ExpiryInfo, IvHvZ, Leg, ReportRow, TradeIdea } from "../../api/types";
 import { MoneyText } from "../../components/Money";
 import { describeLeg } from "../../state/legs";
 import { todayNY } from "../../lib/dates";
 import { fmt, MONTHS } from "../../lib/format";
+import { ivhvZClass, ivhvZHint } from "../../lib/ivhv";
+import { NullValue } from "../../components/ui";
 
 export function useSym(): string {
   const { sym = "" } = useParams();
@@ -81,4 +83,10 @@ export function LegToast({ sym, change, count, onDismiss }: { sym: string; chang
       <button className="btn btn-sm btn-ghost" onClick={onDismiss} aria-label="Dismiss">×</button>
     </div>
   );
+}
+
+/** The IV/HV z-score as a stat value: coloured when rich / cheap, the reason as the hint when there is none. */
+export function IvHvZValue({ z }: { z: IvHvZ }) {
+  if (z.z === null) return <NullValue hint={ivhvZHint(z)} />;
+  return <span className={ivhvZClass(z.z)} data-testid="ivhv-z">{fmt(z.z, "zscore")}</span>;
 }

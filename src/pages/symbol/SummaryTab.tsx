@@ -13,7 +13,8 @@ import { nextEarningsSub, noNextEarningsText } from "../../lib/earnings";
 import { fmt, plural } from "../../lib/format";
 import { atPrice } from "../../lib/keyStats";
 import { isFlowing, useLiveQuote, useLiveStatus } from "../../live";
-import { IDEA_COLUMNS, ideasAsRows, ivAsOf, useSym } from "./shared";
+import { IDEA_COLUMNS, ideasAsRows, ivAsOf, IvHvZValue, useSym } from "./shared";
+import { ivhvZTitle } from "../../lib/ivhv";
 import { MoneyText } from "../../components/Money";
 
 export const MIN_IV_HISTORY = 20;
@@ -92,6 +93,7 @@ function SummaryBody({ s }: { s: SymbolSummary }) {
             { label: "IV percentile", value: s.iv_percentile, fmt: "pct", hint: ivHint },
             { label: "HV20", value: s.hv20, fmt: "vol" },
             { label: "IV / HV", value: s.iv_hv_ratio, fmt: "ratio", hint: "Needs both IV30 (latest session) and HV20." },
+            { label: "IV/HV z (1y)", node: <IvHvZValue z={s.iv_hv_z} />, title: ivhvZTitle(s.iv_hv_z) },
             { label: "Call / put vol", node: <span><StatValue value={s.call_volume} kind="int" hint={OPT_HINT} /> / <StatValue value={s.put_volume} kind="int" hint={OPT_HINT} /></span> },
             { label: "Opt vol vs 20d", value: s.rel_option_volume, fmt: "ratio", sub: s.avg_option_volume_20d !== null ? `avg ${fmt(s.avg_option_volume_20d, "int")} · ${s.avg_option_volume_days}d` : undefined, hint: "Needs at least one prior day of collected option volume.", title: s.avg_option_volume_days < 20 ? `Average over ${s.avg_option_volume_days} prior collected day(s) (target 20)` : undefined },
             { label: "P/C volume", value: s.pc_volume_ratio, fmt: "ratio", hint: OPT_HINT, title: "Put/call ratio: put volume ÷ call volume" },

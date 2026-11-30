@@ -6,7 +6,8 @@ from typing import Literal, get_args
 from fastapi import APIRouter, Depends, Query
 
 from ..analytics.surface import Mode, RowKind
-from ..services import intraday, refresh, symbol, symbol_company, symbol_earnings, symbol_options, symbol_vol
+from ..services import (intraday, refresh, symbol, symbol_company, symbol_earnings, symbol_gex, symbol_options,
+                        symbol_vol)
 from ..services.errors import BadRequest
 from .deps import respond, symbol_param
 from .json import ApiJSON
@@ -75,6 +76,14 @@ async def activity(sym: str = Sym, expiry: str | None = None):
 @router.get("/open-interest")
 async def open_interest(sym: str = Sym, expiry: str | None = None):
     return await respond(symbol_options.open_interest, sym, expiry)
+
+
+@router.get("/gex")
+async def gex(sym: str = Sym, expiries: str = "all", range: Literal["15", "25", "all"] = "15"):
+    """Gex: dealer gamma exposure of the stored chain by strike, call / put walls and the gamma flip. `expiries`:
+    all | near (0DTE + 1DTE) | week | 30d | one listed expiry (YYYY-MM-DD); `range`: strike rows within spot ±15% /
+    ±25% / all stored strikes (totals, walls and the flip always use every strike of the chosen expiries)."""
+    return await respond(symbol_gex.exposure, sym, expiries, range)
 
 
 @router.get("/contract/{osi}")
