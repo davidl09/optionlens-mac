@@ -137,7 +137,7 @@ def test_stock_tabs(client):
     d = get(client, f"{S}/dividends")
     assert d["frequency"] == 4 and d["history"][0]["ex_date"] >= d["history"][-1]["ex_date"]
     se = get(client, f"{S}/seasonality")
-    assert len(se["by_month"]) == 12 and se["current_month"] == date.today().month
+    assert len(se["by_month"]) == 12 and se["current_month"] == ctx.today().month   # New York's date, not the machine's
     pa = get(client, f"{S}/price-action?range=3m")
     assert pa["rows"][0]["date"] > pa["rows"][-1]["date"] and pa["intraday_overnight"]["series"]
     ev = get(client, f"{S}/events")

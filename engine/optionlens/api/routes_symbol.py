@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, Query
 
 from ..analytics.surface import Mode, RowKind
 from ..services import (intraday, refresh, symbol, symbol_company, symbol_earnings, symbol_gex, symbol_options,
-                        symbol_vol)
+                        symbol_vol, volume_profile)
 from ..services.errors import BadRequest
 from .deps import respond, symbol_param
 from .json import ApiJSON
@@ -50,6 +50,16 @@ async def bars(sym: str = Sym, range: BarsRange = "1y", interval: Interval | Non
     if interval is not None:
         return ApiJSON(await intraday.bars(sym, interval, _literal(range, IntradayRange), extended))
     return await respond(symbol.bars, sym, _literal(range, Range))
+
+
+@router.get("/volume-profile")
+async def volume_profile_(sym: str = Sym, range: BarsRange = "1d", extended: bool = False,
+                          bins: int = volume_profile.DEFAULT_BINS):
+    """Volume at price (VolumeProfile) over `range` in `bins` (10..200) equal price bins: volume per bin (each bar's
+    volume spread evenly over its low-high range), the point of control and the 70% value area. 1d/5d from 1m bars,
+    1m from 5m, 3m from 15m (regular hours unless `extended`, live-built bars included); 6m and longer from daily bars
+    (`approximate`)."""
+    return ApiJSON(await volume_profile.profile(sym, range, extended, bins))
 
 
 def _literal(value: str, allowed) -> str:

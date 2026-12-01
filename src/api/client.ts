@@ -3,7 +3,7 @@
 // mutations invalidate the affected URL prefixes.
 // In the desktop app the engine's base URL and per-launch token come from the preload (memory only,
 // never persisted); in a plain browser requests are same-origin without a token.
-import type { Activity, Alert, AlertKind, BacktestResult, BacktestTrade, Bar, CalcRequest, CalcResult, Chain, CompareVolatility, ContractHistory, Dividends, Earnings, EarningsStrategyResult, Events, Fundamentals, Gex, GexRange, ImpliedMoves, Insiders, IvSurface, IntradayBars, IntradayInterval, IntradayRange, KeyStats, LiveMode, LiveModeSetting, LiveStatusReport, MarketOverview, McpStatus, NewsItem, Notification, OpenInterest, OptionsBacktestRequest, Preset, PresetPayload, Portfolio, PortfolioRisk, PortfolioSettings, PriceAction, Profile, QuestradeStatus, RefreshStatus, ReportDef, ReportResult, Seasonality, Skew, Status, StockBacktestRequest, StraddleInfo, StrategyTemplate, SurfaceMode, SurfaceRows, SymbolRef, SymbolSummary, TradeIdeas, VolSeasonality, Volatility, Watchlist } from "./types";
+import type { Activity, Alert, AlertKind, BacktestResult, BacktestTrade, Bar, CalcRequest, CalcResult, Chain, CompareVolatility, ContractHistory, Dividends, Earnings, EarningsStrategyResult, Events, Fundamentals, Gex, GexRange, ImpliedMoves, Insiders, IvSurface, IntradayBars, IntradayInterval, IntradayRange, KeyStats, LiveMode, LiveModeSetting, LiveStatusReport, MarketOverview, McpStatus, NewsItem, Notification, OpenInterest, OptionsBacktestRequest, Preset, PresetPayload, Portfolio, PortfolioRisk, PortfolioSettings, PriceAction, Profile, QuestradeStatus, RefreshStatus, ReportDef, ReportResult, Seasonality, Skew, Status, StockBacktestRequest, StraddleInfo, StrategyTemplate, SurfaceMode, SurfaceRows, SymbolRef, SymbolSummary, TradeIdeas, VolSeasonality, Volatility, VolumeProfile, Watchlist } from "./types";
 import type { CurrentView, DataRequest } from "../state/view";
 
 export class ApiError extends Error {
@@ -217,6 +217,9 @@ export const api = {
   /** Not cached: the engine fetches the missing spans and serves the newest bars on every call. */
   intradayBars: (s: string, interval: IntradayInterval, range: IntradayRange, extended: boolean) =>
     get<IntradayBars>(`${sym(s)}/bars${qs({ interval, range, extended: extended ? 1 : 0 })}`, 0),
+  /** Not cached, like intradayBars (live-built bars included). */
+  volumeProfile: (s: string, range: string, extended: boolean) =>
+    get<VolumeProfile>(`${sym(s)}/volume-profile${qs({ range, extended: extended ? 1 : 0 })}`, 0),
   priceAction: (s: string, range = "1y") => get<PriceAction>(`${sym(s)}/price-action${qs({ range })}`),
   chain: (s: string, expiry?: string | null) => get<Chain>(`${sym(s)}/chain${qs({ expiry })}`),
   activity: (s: string, expiry?: string | null) => get<Activity>(`${sym(s)}/activity${qs({ expiry })}`),

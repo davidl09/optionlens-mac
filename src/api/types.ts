@@ -70,6 +70,25 @@ export interface IntradayBars {
   gaps?: IntradayGap[];
 }
 
+/** GET /volume-profile (INTEGRATION.md §5 "Volume profile"): volume at price over a chart range. Each bar's volume is
+ * spread evenly over its low–high range into equal price bins; up/down split by the bar's close ≥ open (a buy/sell-side
+ * proxy, not aggressor data). */
+export interface VolumeProfileBin { low: number; high: number; volume: number; up_volume: number; down_volume: number }
+export interface VolumeProfile {
+  symbol: string; range: string; extended: boolean;
+  /** The bars it is built from: 1m for 1d/5d, 5m for 1m, 15m for 3m, "1d" daily from 6m on: then `approximate`. */
+  interval: IntradayInterval | "1d"; approximate: boolean;
+  bars: number; start: ISODateTime | ISODate | null; end: ISODateTime | ISODate | null;
+  sources: DataSource[];
+  missing: TimeSpan[];              // intraday spans no engine-side source could fill (the desktop app asks the bridge)
+  problem: string | null;
+  bins: VolumeProfileBin[];         // ascending price; empty without volume
+  total_volume: number; bin_size: number | null;
+  poc: number | null;               // point of control: the middle of the bin with the most volume
+  value_area_high: number | null; value_area_low: number | null; value_area_volume: number | null;
+  value_area_share: number;         // 0.7
+}
+
 // ---------------- status ----------------
 export interface JobRun { job: string; started_at: ISODateTime; finished_at: ISODateTime | null; ok: boolean | null; detail: string | null }
 export interface Status {

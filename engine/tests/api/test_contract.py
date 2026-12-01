@@ -20,7 +20,7 @@ GETS = [
     (f"{S}/earnings/strategies?lookback=4&entry=-1&exit=1", "EarningsStrategyResult"),
     (f"{S}/earnings/strategies/long-straddle/trades?lookback=4&entry=-1&exit=1", "BacktestTrade[]"),
     (f"{S}/dividends", "Dividends"), (f"{S}/seasonality", "Seasonality"), (f"{S}/events", "Events"),
-    (f"{S}/straddle", "StraddleInfo"), (f"{S}/ideas", "TradeIdeas"),
+    (f"{S}/straddle", "StraddleInfo"), (f"{S}/ideas", "TradeIdeas"), (f"{S}/volume-profile?range=1y", "VolumeProfile"),
     (f"{S}/fundamentals?period=annual", "Fundamentals"), (f"{S}/fundamentals?period=quarterly", "Fundamentals"),
     (f"{S}/peers", "ReportResult"), (f"{S}/insiders", "Insiders"), (f"{S}/news", "NewsItem[]"),
     (f"{S}/profile", "Profile"), ("/api/strategy-templates", "StrategyTemplate[]"), ("/api/status", "Status"),

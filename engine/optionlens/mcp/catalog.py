@@ -127,6 +127,18 @@ CURATED: dict[str, Curated] = {
                                           "extended=true every bar from the pre-market on), `vwap_source` "
                                           "'computed' when from typical prices). "
                                           f"{U_PRICE} {PAGING}"),
+    "GET /api/symbol/{sym}/volume-profile": Curated("symbol_volume_profile", "Volume at price over a chart range "
+                                                    "(range=1d|5d|1m|3m|6m|1y|3y|5y|10y|max, default 1d; bins=10..200, "
+                                                    "default 60; extended=true adds pre-market/after-hours): `poc` "
+                                                    "(point of control: price with the most volume), "
+                                                    "`value_area_low`/`value_area_high` (the band around the POC "
+                                                    "holding 70% of the volume) — support/resistance levels — and "
+                                                    "bins[] {low, high, volume, up_volume, down_volume} (each bar's "
+                                                    "volume spread evenly over its low-high; up/down = bar closed "
+                                                    "at/above vs below its open, a buy/sell proxy). Built from 1m bars "
+                                                    "(1d, 5d), 5m (1m), 15m (3m), live-built bars included; daily bars "
+                                                    "from 6m on, `approximate` true. `missing` = intraday spans not "
+                                                    f"stored. {U_PRICE}"),
     "GET /api/symbol/{sym}/price-action": Curated("symbol_price_action", f"Daily moves (newest first), gap and "
                                                   f"intraday vs overnight statistics. {U_PRICE} {U_FRAC}"),
     "GET /api/symbol/{sym}/chain": Curated("symbol_chain", "Option chain of one expiry (default: nearest): underlying "
