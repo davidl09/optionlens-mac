@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import Counter
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Protocol
 
@@ -103,21 +104,30 @@ async def _fill(symbol: str, interval: str, gaps: list[Span], now: datetime) -> 
     return [], None
 
 
-def _summary(rows: list[dict]) -> tuple[list[str], bool | None]:
+def source_summary(rows: list[dict]) -> tuple[list[str], bool | None]:
     """Sources of the bars (most bars first) and whether they are delayed (null: unknown or mixed)."""
     sources = [s for s, _ in Counter(r["source"] for r in rows).most_common()]
     flags = {r["delayed"] for r in rows}
     return sources, flags.pop() if len(flags) == 1 else None
 
 
-async def bars(symbol: str, interval: str, rng: str, extended: bool, now: datetime | None = None) -> dict:
-    """IntradayBars (types.ts) of `symbol`: bars of `rng` at `interval`, regular hours unless `extended`."""
-    try:
-        intraday.check(interval, rng)
-    except ValueError as e:
-        raise BadRequest(str(e)) from e
+@dataclass(frozen=True)
+class Series:
+    """The bars of one series for a window: what bars() and the volume profile build on."""
+    symbol: str
+    want: Span
+    source: list[dict]          # the candle source's bars (ascending)
+    rows: list[dict]            # `source` followed by the live-built bars (intraday.with_live), every hour
+    shown: list[dict]           # `rows` of the hours asked for (regular hours unless extended)
+    missing: list[Span]         # spans no engine-side source could fill
+    problem: str | None
+    has_extended: bool
+
+
+async def load(symbol: str, interval: str, rng: str, extended: bool, now: datetime) -> Series:
+    """The bars of `rng` at `interval` (any stored interval, not only the ones the chart offers for `rng`): the spans
+    not stored yet fetched first, the live-built bars after the source's newest one."""
     sym = (await asyncio.to_thread(ctx.ensure_known, symbol))["symbol"]
-    now = now or datetime.now(timezone.utc)
     cal = markets.calendar_for(sym)
     want = intraday.window(rng, now, extended, cal)
     lock = _locks.setdefault((sym, interval), asyncio.Lock())
@@ -128,22 +138,35 @@ async def bars(symbol: str, interval: str, rng: str, extended: bool, now: dateti
     source = [r for r in stored if r["source"] != repo.LIVE]
     live_rows = await asyncio.to_thread(_live_rows, sym, want, live.pending_bars(sym))
     rows = intraday.with_live(source, live_rows, interval)
-    has_extended = any(not intraday.is_regular(r["ts"], cal) for r in rows)
     shown = rows if extended else [r for r in rows if intraday.is_regular(r["ts"], cal)]
-    sources, delayed = _summary(shown)
+    return Series(sym, want, source, rows, shown, missing, problem,
+                  any(not intraday.is_regular(r["ts"], cal) for r in rows))
+
+
+async def bars(symbol: str, interval: str, rng: str, extended: bool, now: datetime | None = None) -> dict:
+    """IntradayBars (types.ts) of `symbol`: bars of `rng` at `interval`, regular hours unless `extended`."""
+    try:
+        intraday.check(interval, rng)
+    except ValueError as e:
+        raise BadRequest(str(e)) from e
+    now = now or datetime.now(timezone.utc)
+    se = await load(symbol, interval, rng, extended, now)
+    sym, want, source, rows, shown, missing = se.symbol, se.want, se.source, se.rows, se.shown, se.missing
+    cal = markets.calendar_for(sym)
+    sources, delayed = source_summary(shown)
     first_live = rows[len(source)]["ts"] if len(rows) > len(source) else None
     gaps = intraday.chart_gaps([r["ts"] for r in shown], source[-1]["ts"] if source else None, first_live, missing,
                                interval, now, extended, cal)
     vwap, vwap_how = intraday.day_vwap(shown, extended, cal)
     return {
         "symbol": sym, "interval": interval, "range": rng, "extended": extended,
-        "start": want[0], "end": want[1], "has_extended": has_extended,
+        "start": want[0], "end": want[1], "has_extended": se.has_extended,
         "bars": [{**{k: r[k] for k in ("ts", "open", "high", "low", "close", "volume")}, "vwap": v}
                  for r, v in zip(shown, vwap)],
         # the day VWAP from the candles' own VWAPs carries their source; from typical prices it is 'computed'
         "vwap_source": "computed" if vwap_how == "computed" else (sources[0] if vwap_how and sources else None),
         "sources": sources, "delayed": delayed,
-        "missing": [{"start": a, "end": b} for a, b in missing], "problem": problem,
+        "missing": [{"start": a, "end": b} for a, b in missing], "problem": se.problem,
         "gaps": [{"start": a, "end": b, "kind": k} for k, (a, b) in gaps],
         "lag_s": _lag_s(source, interval, now),
     }
