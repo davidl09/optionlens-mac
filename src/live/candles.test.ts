@@ -115,6 +115,8 @@ describe("chart ranges", () => {
   it("a live quote counts for a regular-hours chart only in the regular session (the engine's tag)", () => {
     expect(tickCounts("regular", false)).toBe(true);
     expect(tickCounts("extended", false)).toBe(false);
+    expect(tickCounts("overnight", false)).toBe(false);
+    expect(tickCounts("overnight", true)).toBe(true);
     expect(tickCounts("closed", false)).toBe(false);
     expect(tickCounts(undefined, false)).toBe(false);
     expect(tickCounts("extended", true)).toBe(true);

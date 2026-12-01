@@ -21,6 +21,20 @@ test("header indicator: LIVE · Questrade, DELAYED, MARKET CLOSED", async ({ pag
   expect(live.errors).toEqual([]);
 });
 
+test("header indicator with US 23/5 trading: LIVE in the overnight session, MARKET CLOSED in the 20:00–21:00 pause", async ({ page }) => {
+  const live = await setup(page);
+  live.serve(sse("status", STATUS.pause));
+  await page.goto("/s/AAPL/summary");
+  await expect(indicator(page)).toHaveText("MARKET CLOSED");
+  await expect(indicator(page)).toHaveAttribute("title", /resume Mon 21:00 ET/);
+  live.serve(sse("status", STATUS.overnight) + sse("patch", { quotes: { AAPL: { price: 236.25, change: 4.83, change_pct: 0.0209, source: "questrade", session: "overnight", ts: "2026-11-20T02:30:00Z" } } }));
+  await expect(indicator(page)).toHaveText("LIVE · Questrade");
+  await expect(indicator(page)).toHaveAttribute("title", /Overnight session: stock quotes only/);
+  await expect(page.locator(".qh-last")).toContainText("236.25");             // the header price follows overnight quotes
+  await expect(page.locator(".qh-chg")).toContainText("+4.83");
+  expect(live.errors).toEqual([]);
+});
+
 test("header indicator: NOT CONNECTED when the live channel fails", async ({ page }) => {
   const live = await setup(page, { failStream: true });
   await page.goto("/");

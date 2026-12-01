@@ -57,7 +57,9 @@ export interface IntradayBars {
   symbol: string; interval: IntradayInterval; range: IntradayRange; extended: boolean;
   start: ISODateTime; end: ISODateTime;
   bars: IntradayBar[];              // regular hours only unless `extended`
-  has_extended: boolean;            // the stored bars include pre-market / after-hours ones (the toggle is offered)
+  has_extended: boolean;            // the stored bars include extended-hours ones (the toggle is offered)
+  /** The bars shown include overnight-session ones (US 23/5 trading: 21:00 the evening before to 04:00 ET). */
+  has_overnight: boolean;
   sources: DataSource[];            // of the bars shown, most bars first
   delayed: boolean | null;          // null: unknown or mixed
   missing: TimeSpan[];              // spans no engine-side source could fill (the desktop app asks the IBKR bridge)
@@ -158,7 +160,7 @@ export interface QuestradeLiveDiagnostics {
 /** GET /api/live/status: the live status (as on the live channel) plus the Questrade driver's details (null without Questrade). */
 export interface LiveStatusReport {
   state: "live" | "delayed" | "connecting" | "stale" | "market_closed" | "not_connected" | "idle";
-  source: "questrade" | "ibkr" | null; session: "regular" | "extended" | "closed"; mode: "poll" | "stream" | "snapshots" | null;
+  source: "questrade" | "ibkr" | null; session: "regular" | "extended" | "overnight" | "closed"; mode: "poll" | "stream" | "snapshots" | null;
   interval_s: number | null; fallback: string | null; symbols: number; contracts: number; detail: string | null;
   /** Followed symbols (portfolio, watchlists, recently opened) no window shows, kept live for their 1-minute bars
    * (INTEGRATION.md §9 "Background symbols"). Absent from older engines. */

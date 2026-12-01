@@ -13,7 +13,7 @@ from datetime import date
 import numpy as np
 
 from ...analytics import sessions
-from ...analytics.calendar import NY
+from ...analytics.calendar import NY, NYSE
 from ...jobs import extended as extended_job
 from ...jobs import ondemand
 from ...repo import bars as bars_repo
@@ -349,10 +349,15 @@ EXT_BASE_KEYS = ("name", "market_cap", "sector", "price", "change_pct", "iv30", 
 def questrade_extended(market: str) -> dict[str, dict]:
     """{symbol: report fields} of the newest session's stored extended-hours quotes (jobs.extended) that show a trade in
     the window: the last trade's time inside it, or (no time sent) a last price that differs from the last
-    regular-hours trade."""
+    regular-hours trade. The extended change is measured against the last regular-hours trade; in the overnight session
+    (part of the next trade date) against the stored close of the session that closed before it, where stored."""
     out = {}
-    for r in extended_repo.latest_session(market):
+    rows = extended_repo.latest_session(market)
+    closes = bars_repo.bars_on(NYSE.prev_trading_day(rows[0]["session_date"])) if rows and market == "overnight" else {}
+    for r in rows:
         px, reg = r["price"], r["regular_price"]
+        if (b := closes.get(r["symbol"])) is not None and b.close:
+            reg = float(b.close)
         w = sessions.window(r["session_date"], market, "US")
         t = r["last_trade_at"]
         if px is None or reg is None or w is None or not (t in w if t is not None else px != reg):
@@ -386,14 +391,17 @@ def _extended(market: str):
         f = await asyncio.to_thread(frame)
         wl = set(await asyncio.to_thread(user_repo.watchlist_symbols))
         qt = await asyncio.to_thread(questrade_extended, market)
+        nasdaq = market in NASDAQ_EXTENDED   # Nasdaq's extended-hours quotes cover pre-market and after-hours only
         if p.scope is not None:
             wanted = list(p.scope)
+        elif not nasdaq:
+            wanted = sorted(qt)
         else:   # every symbol Questrade has; Nasdaq for the watchlists and the most active ones it lacks
             m = f["in_universe"] & (f["kind"] != "index") & np.isfinite(f["volume"])
             idx = np.nonzero(m)[0]
             idx = idx[np.argsort(-f["volume"][idx], kind="stable")][: p["top_n"]]
             wanted = list(dict.fromkeys([*sorted(qt), *sorted(wl), *f["symbol"][idx]]))
-        fallback = [s for s in wanted if s not in qt]
+        fallback = [s for s in wanted if s not in qt] if nasdaq else []
         nq = await _nasdaq_extended(market, fallback) if fallback else {}
         pos = f.index()
         rows = []
@@ -406,14 +414,18 @@ def _extended(market: str):
                          **(f.rows([i], EXT_BASE_KEYS)[0] if i is not None else {}), **d, "in_watchlist": s in wl})
         n_qt = sum(1 for s in wanted if s in qt)
         notes = [f"{n_qt} symbols from Questrade's extended-hours quotes (the whole universe, collected every "
-                 f"{extended_job.COLLECT_EVERY_MIN} minutes during {market}-market hours); "
-                 f"{len(rows) - n_qt} from Nasdaq (watchlists ∪ top {p['top_n']} by volume without a Questrade quote, "
-                 "5-minute cache)."]
+                 f"{extended_job.COLLECT_EVERY_MIN} minutes during the {EXT_LABEL[market]} session); "
+                 + (f"{len(rows) - n_qt} from Nasdaq (watchlists ∪ top {p['top_n']} by volume without a Questrade "
+                    "quote, 5-minute cache)." if nasdaq else
+                    "Ext. change: against the close of the session before (the overnight session is part of the next "
+                    "trade date).")]
         rows.sort(key=lambda r: -abs(r["ext_change_pct"] or 0))
         return Output(rows, notes, asof=f.asof, presorted=True)
     return run
 
 
+NASDAQ_EXTENDED = ("pre", "post")   # sources/nasdaq.py extended-trading markettype values
+EXT_LABEL = {"overnight": "overnight", "pre": "pre-market", "post": "after-hours"}
 EXT_PARAMS = (p_int("top_n", "Nasdaq fallback: top N by volume", 50, 0, 200,
                     help="Only for symbols without a Questrade extended-hours quote; plus every watchlist symbol"), *SCOPE)
 PREMARKET = ReportDef("premarket-movers", "Pre-market movers", "Stocks",
@@ -422,6 +434,9 @@ PREMARKET = ReportDef("premarket-movers", "Pre-market movers", "Stocks",
 AFTERHOURS = ReportDef("afterhours-movers", "After-hours movers", "Stocks",
                        "After-hours moves of every symbol with an after-hours trade.", EXT_PARAMS, EXT_COLS,
                        _extended("post"), None)
+OVERNIGHT = ReportDef("overnight-movers", "Overnight movers", "Stocks",
+                      "Overnight-session moves (21:00-04:00 ET, US 23/5 trading) of every symbol with an overnight "
+                      "trade.", SCOPE, EXT_COLS, _extended("overnight"), None)
 
 # ============================================================================ event-driven
 EVENT_COLS = (*C.DESC_SHORT, Col("event", "Event", "badge"), Col("event_date", "Date", "date"),
@@ -467,4 +482,4 @@ EVENT_DRIVEN = ReportDef(
 REPORTS = (STOCK_SCREENER, ETF_SCREENER, MARKET_MOVERS, GAINERS_HV, LOSERS_HV, HIGHS_LOWS, UNUSUAL_STOCK_VOLUME,
            VOLUME_BURST, GAP_AND_GO, OUTPERFORMERS, replace(PERF_SECTOR, markets="one"),
            replace(PERF_INDUSTRY, markets="one"), SEASONALITY, *(replace(d, markets="us") for d in
-                                                                  (PREMARKET, AFTERHOURS, EVENT_DRIVEN)))
+                                                                  (PREMARKET, AFTERHOURS, OVERNIGHT, EVENT_DRIVEN)))

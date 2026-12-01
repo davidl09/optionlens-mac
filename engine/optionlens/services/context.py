@@ -25,7 +25,7 @@ import numpy as np
 
 from ..analytics import earnings as earn_a
 from ..analytics import stats as stats_a
-from ..analytics import markets, vol
+from ..analytics import markets, sessions, vol
 from ..analytics.calendar import now_ny
 from ..analytics.chain import ChainArrays
 from ..analytics.stats import bar_arrays_from_columns
@@ -271,13 +271,34 @@ def load_bars(symbol: str, start: date | None = None, live: bool = True) -> list
         c["close"].tolist(), vols)]
     if live:
         q = quotes_repo.get_quote(sym)
-        d = quote_session(q) if q else None
+        d = quote_session(q) if q and not overnight_quote(q) else None   # an overnight price is no session's close
         if q and q.price and d and (not out or out[-1].date < d) and (start is None or d >= start):
             out.append(Bar(sym, d, q.open, q.high, q.low, float(q.price), q.volume))
     return out
 
 
 # ============================================================================ quote / metrics
+def overnight_quote(q: Quote) -> bool:
+    """Whether a stored quote was taken in its market's overnight session (live data of the next trade date)."""
+    return q.ts is not None and sessions.kind_at(q.ts, markets.market_of(q.symbol).code) == "overnight"
+
+
+def overnight_basis(symbols: Iterable[str], at: datetime) -> dict[str, float]:
+    """The change basis of quotes taken at `at` for those of `symbols` whose market is in its overnight session then:
+    the stored regular-session close (daily bars) of sessions.change_basis, the session that closed before it (the
+    trade date is the next day). Symbols without such a close are left out (their source's previous close stands)."""
+    want: dict[date, list[str]] = {}
+    for s in symbols:
+        m = markets.market_of(s).code
+        if sessions.kind_at(at, m) == "overnight":
+            want.setdefault(sessions.change_basis(at, m), []).append(s)
+    out: dict[str, float] = {}
+    for day, syms in want.items():
+        bars = bars_repo.bars_on(day)
+        out |= {s: float(bars[s].close) for s in syms if s in bars and bars[s].close}
+    return out
+
+
 def quote_session(q: Quote) -> date | None:
     """The trading session a stored quote belongs to (its live daily bar's date): the session of its
     time stamp, so a quote fetched on a weekend or before the open is the previous session's, never a
@@ -335,7 +356,9 @@ def quote_dict(symbol: str, bars: Sequence[Bar] | None = None) -> dict | None:
             if out[k] is None:
                 out[k] = from_bars.get(k)
         halt = halt_flags([sym]).get(sym)
-        return {**out, "delayed": bool(q.delayed), "after_hours": after_session(q.ts, markets.calendar_for(sym)),
+        # an overnight quote is live data of the next trade date, not the session's frozen close
+        after_hours = after_session(q.ts, markets.calendar_for(sym)) and not overnight_quote(q)
+        return {**out, "delayed": bool(q.delayed), "after_hours": after_hours,
                 "source": quotes_repo.source_of(sym), "halted": halt["halted"] if halt else None}
     if not from_bars or from_bars["price"] is None:
         return None

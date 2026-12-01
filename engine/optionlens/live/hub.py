@@ -13,6 +13,10 @@
   option_latest rows' market fields) by the injected `persist`, so non-live views stay consistent; never archives;
 - the symbols' quotes are aggregated into 1-minute bars (live/bars.py): closed ones are handed to the injected
   `store_bars` every PERSIST_S, the rest are served by `pending_bars` (the intraday charts' latest minutes);
+- overnight change basis: in the overnight session (the US 23/5 trading, analytics/sessions.py) a quote belongs to the
+  next trade date, so its change is measured against the regular close of the session that just closed. The injected
+  `basis` reads those stored closes (in a thread, once per symbol and basis session); until it has answered for a
+  symbol its overnight patches carry no change, and where no close is stored the source's own change stands;
 - background symbols (live/background.py, read from the injected `background` every background.REFRESH_S): while
   Questrade is usable the driver also keeps the followed symbols live that no window shows (equity quotes only, in
   their market's session, on the same one stream), so their 1-minute bars exist before a chart opens. They never
@@ -28,12 +32,13 @@ import json
 import logging
 import time
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Any, AsyncIterator, Awaitable, Callable, Iterable, Literal, Mapping, Protocol
 
 from ..models import IntradayBar
 from . import background as bg
 from .bars import MinuteBars
+from ..analytics import sessions
 from ..analytics.markets import MARKETS, market_of
 from .session import Session, next_live_start, options_trade, session_at
 from .subscriptions import EMPTY, Registry, Wanted, diff, for_sessions
@@ -85,6 +90,13 @@ class Driver(Protocol):
         ...
 
 
+def rebased(fields: Mapping[str, Any], basis: float) -> dict[str, Any]:
+    """A quote's fields with its change measured against `basis` (the previous close it is compared with)."""
+    p = fields.get("price")
+    ch = p - basis if p is not None else None
+    return {**fields, "prev_close": basis, "change": ch, "change_pct": ch / basis if ch is not None else None}
+
+
 def iso(ts: float | None) -> str | None:
     return None if ts is None else datetime.fromtimestamp(ts, timezone.utc).isoformat(timespec="milliseconds")
 
@@ -110,7 +122,7 @@ def _merge(into: dict[str, Fields], key: str, fields: Fields) -> None:
     into[key] = fields if cur is None else {**cur, **fields}
 
 
-_SESSION_RANK: tuple[Session, ...] = ("closed", "extended", "regular")
+_SESSION_RANK: tuple[Session, ...] = ("closed", "overnight", "extended", "regular")
 
 
 class LiveHub:
@@ -118,13 +130,17 @@ class LiveHub:
                  persist: Callable[[list[Fields], list[Fields]], Awaitable[None]] | None = None,
                  clock: Callable[[], float] = time.time, session: Callable[[datetime, str], Session] = session_at,
                  store_bars: Callable[[dict[str, list[IntradayBar]]], Awaitable[None]] | None = None,
-                 background: Callable[[], Iterable[str]] | None = None):
+                 background: Callable[[], Iterable[str]] | None = None,
+                 basis: Callable[[list[str], datetime], Mapping[str, float]] | None = None):
         self._questrade_factory, self._bridge_connected = questrade, bridge_connected
         self._persist, self.clock, self._session_at = persist, clock, session
         self._store_bars = store_bars
         self._read_background = background
         self._background: frozenset[str] = frozenset()   # the followed symbols (background.compose)
         self._bg_read: asyncio.Future | None = None       # the background read in progress (a thread)
+        self._read_basis = basis
+        self._basis: dict[tuple[str, date], float | None] = {}   # (symbol, basis session) -> its stored close
+        self._basis_read: asyncio.Future | None = None             # the basis read in progress (a thread)
         self.bars = MinuteBars()
         self._questrade: Driver | None = None
         self._qtask: asyncio.Task | None = None
@@ -171,9 +187,10 @@ class LiveHub:
         for t in tasks:
             t.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
-        if self._bg_read is not None:
-            await asyncio.gather(self._bg_read, return_exceptions=True)
-            self._bg_read = None
+        for read in (self._bg_read, self._basis_read):
+            if read is not None:
+                await asyncio.gather(read, return_exceptions=True)
+        self._bg_read = self._basis_read = None
         await self.flush()
         self._loop = None
 
@@ -266,6 +283,8 @@ class LiveHub:
                                               (self._latest_o, self._pending_o, self._dirty_o, options)):
             for k, f in items.items():
                 f = {k2: v for k2, v in f.items() if v is not None}
+                if latest is self._latest_q:
+                    f = self._overnight_change(k, f, now)
                 shown = {**f, "session": s} if latest is self._latest_q and (s := self._session_of(k)) else f
                 old = latest.get(k)
                 entry = {**(old or {}), **shown, "source": source, "_at": now}
@@ -306,6 +325,46 @@ class LiveHub:
         return {"symbols": syms[:MAX_BRIDGE_SYMBOLS], "interval_s": BRIDGE_INTERVAL_S,
                 "options_open": {m: options_trade(s) for m, s in self.sessions.items()}}
 
+    def _basis_key(self, symbol: str, now: float) -> tuple[str, date]:
+        market = market_of(symbol).code
+        return symbol, sessions.change_basis(datetime.fromtimestamp(now, timezone.utc), market)
+
+    def _overnight_change(self, symbol: str, f: Fields, now: float) -> Fields:
+        """`f` with its change against the overnight basis (module doc) while the symbol's market is overnight."""
+        if self._read_basis is None or self._session_of(symbol) != "overnight" or "price" not in f:
+            return f
+        key = self._basis_key(symbol, now)
+        if key not in self._basis:                        # not read yet: no change rather than a wrong one
+            return {k: v for k, v in f.items() if k not in ("change", "change_pct", "prev_close")}
+        basis = self._basis[key]
+        return rebased(f, basis) if basis else f
+
+    def _read_overnight_basis(self, symbols: Iterable[str], now: float) -> None:
+        """Start reading the overnight basis of the symbols in an overnight session that have none yet (one read at a
+        time, in a thread; a failed read leaves the sources' own change)."""
+        if self._read_basis is None or self._loop is None or self._basis_read is not None:
+            return
+        need = sorted(s for s in symbols
+                      if self._session_of(s) == "overnight" and self._basis_key(s, now) not in self._basis)
+        if not need:
+            return
+        keys = {s: self._basis_key(s, now) for s in need}
+        at = datetime.fromtimestamp(now, timezone.utc)
+        self._basis_read = fut = asyncio.ensure_future(asyncio.to_thread(self._read_basis, need, at))
+
+        def done(f: asyncio.Future) -> None:
+            self._basis_read = None
+            try:
+                got = {} if f.cancelled() else f.result()
+            except Exception:  # noqa: BLE001 - e.g. no database: the sources' own change stands
+                log.exception("live: reading the overnight change basis failed")
+                got = {}
+            days = {d for _, d in keys.values()}
+            self._basis = {k: v for k, v in self._basis.items() if k[1] in days}   # older basis sessions: done
+            self._basis.update({keys[s]: got.get(s) for s in need})
+            self._wake.set()
+        fut.add_done_callback(done)
+
     def _session_of(self, symbol: str) -> Session | None:
         """The current session of the symbol's market (None before the first reconcile)."""
         return self.sessions.get(market_of(symbol).code)
@@ -344,6 +403,7 @@ class LiveHub:
         want = for_sessions(self.registry.union(), self.sessions)
         kept = self._kept_live(want)
         self.bars.forget(set(kept.symbols))
+        self._read_overnight_basis(kept.symbols | want.symbols, now)
         q = self._driver()
         q_reason = q.usable() if q is not None else "not configured"
         active: Source | None = None
@@ -454,7 +514,8 @@ class LiveHub:
         partial = not options_trade(self.session)
         state: State = "delayed" if self._delayed.get(self.active) else "live"
         if partial and st["detail"] is None:
-            st["detail"] = "Extended hours: stock quotes only."
+            st["detail"] = ("Overnight session" if self.session == "overnight" else "Extended hours") + \
+                ": stock quotes only."
         return {**st, "state": state}
 
     def _markets_shown(self) -> list[str]:

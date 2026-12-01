@@ -247,3 +247,23 @@ def test_day_vwap_with_extended_hours_runs_from_the_pre_market_through_after_hou
     assert intraday.day_vwap(bars)[0] == [None, 10.0, None, None]                                   # regular hours only
     vals, how = intraday.day_vwap(bars, extended=True)
     assert vals == [8.0, 9.0, pytest.approx((800 + 1000 + 2600) / 400), 20.0] and how == "candles"  # next day restarts
+
+
+async def test_after_the_switch_the_extended_view_includes_the_overnight_session(tmpdb, questrade, monkeypatch):
+    """US 23/5 (analytics/sessions.py): Tuesday's trade date starts Monday 21:00 ET; its bars are asked for, shown in
+    the extended view only, and carry Tuesday's VWAP from 21:00."""
+    fake, src = questrade
+    fake.candle_hours = (0, 24)                                                  # a source with overnight candles
+    monkeypatch.setattr(chain_source, "REGISTRY", {"questrade": lambda: src})
+    now = ny(2026, 12, 15, 1, 0)                                                 # Tuesday 01:00 ET
+    ext = await service.bars("AAPL", "15m", "1d", True, now=now)
+    assert ext["start"] == ny(2026, 12, 14, 21, 0) and ext["has_overnight"] is True
+    assert ext["bars"][0]["ts"] == ny(2026, 12, 14, 21, 0) and ext["bars"][-1]["ts"] <= now
+    assert ext["gaps"] == [] and ext["missing"] == []
+    first = ext["bars"][0]
+    assert first["vwap"] == pytest.approx((first["high"] + first["low"] + first["close"]) / 3)   # restarts at 21:00
+    assert any(c.url.params["startTime"] == "2026-12-14T21:00:00-05:00" for c in candle_calls(fake))
+    reg = await service.bars("AAPL", "15m", "1d", False, now=now)
+    assert reg["has_overnight"] is False and reg["bars"]                         # Monday's regular session
+    assert all(intraday.is_regular(b["ts"]) for b in reg["bars"])
+    assert reg["bars"][0]["ts"] == ny(2026, 12, 14, 9, 30)

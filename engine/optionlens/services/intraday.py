@@ -21,7 +21,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Protocol
 
 from .. import live
-from ..analytics import intraday, markets
+from ..analytics import intraday, markets, sessions
 from ..models import IntradayBar, normalize_symbol
 from ..net import FetchError
 from ..repo import intraday as repo
@@ -161,6 +161,8 @@ async def bars(symbol: str, interval: str, rng: str, extended: bool, now: dateti
     return {
         "symbol": sym, "interval": interval, "range": rng, "extended": extended,
         "start": want[0], "end": want[1], "has_extended": se.has_extended,
+        # the shown bars include overnight-session ones (the chart's note names the sessions shown)
+        "has_overnight": any(sessions.kind_at(r["ts"], market) == "overnight" for r in shown),
         "bars": [{**{k: r[k] for k in ("ts", "open", "high", "low", "close", "volume")}, "vwap": v}
                  for r, v in zip(shown, vwap)],
         # the day VWAP from the candles' own VWAPs carries their source; from typical prices it is 'computed'

@@ -178,16 +178,20 @@ Unchanged from the API contract in optionlens-mac `src/api/types.ts` (same paths
 - **Intraday bars**: `GET /api/symbol/{sym}/bars?interval=1m|5m|15m|1h&range=1d|5d|1m|3m&extended=0|1` →
   `IntradayBars` (types.ts); without `interval` the endpoint is the daily one, unchanged (`Bar[]`, ranges
   1m…10y|max). Offered combinations (else 422): 1d: 1m/5m/15m; 5d: 5m/15m/1h; 1m: 15m/1h; 3m: 1h. A range is 1 or
-  5 sessions, or 1 or 3 calendar months, ending now (the latest session is today once it started: 09:30 ET, 04:00 ET
-  with `extended`). `bars[].ts` is the bar's start (UTC, the UI shows New York time); regular hours (09:30 to the
-  close) unless `extended=1`; `has_extended` says whether pre-market / after-hours bars are stored (the UI offers the
-  toggle only then). Bars are stored per (symbol, interval) in `intraday_bars` with the spans already fetched
+  5 trade dates, or 1 or 3 calendar months, ending now (the latest trade date is the newest one whose first session
+  has started: its 09:30 ET open, or with `extended` its first extended-hours session — 04:00 ET, or from US 23/5
+  trading its overnight session at 21:00 ET the evening before; the window starts at its first trade date's first
+  session). Session hours: `analytics/sessions.py` (§9 "Sessions"). `bars[].ts` is the bar's start (UTC, the UI shows
+  New York time); regular hours (09:30 to the close) unless `extended=1`; `has_extended` says whether extended-hours
+  bars are stored (the UI offers the toggle only then), `has_overnight` whether the bars shown include overnight-session
+  ones (the chart's note names the sessions shown). Bars are stored per (symbol, interval) in `intraday_bars` with the spans already fetched
   (`intraday_spans`), kept 10 days (1m), 60 days (5m) or a year (15m, 1h); a request fetches only the missing spans.
-  Sources are asked for every hour they have (04:00–20:00 ET), so one series serves both views; the last 20 minutes
+  Sources are asked for every session of the symbol's market (US: the overnight, pre-market, regular and after-hours
+  sessions; Canada: the regular session), so one series serves both views; the last 20 minutes
   are never recorded as fetched (the current bar is still forming, delayed feeds deliver late) and are asked for
   again. Source order: Questrade candles (`GET v1/markets/candles/:id?startTime&endTime&interval=OneMinute|
   FiveMinutes|FifteenMinutes|OneHour`, "limited to returning 2,000 candlesticks in a single response", a Market Data
-  call under the §8 rate gate): request windows group the spans' session hours (trading days 04:00–20:00 ET) into at
+  call under the §8 rate gate): request windows group the spans' session hours into at
   most 2,000 bars each, and a response of 2,000 candles is continued after its last candle. Spans no engine-side
   source could fill come back as `missing` (with `problem`, e.g. "questrade: not connected"): the desktop app then
   asks the IBKR bridge once per series (`DesktopApi.intradayBars`), which requests TRADES bars with useRTH 0 (all
@@ -208,8 +212,9 @@ Unchanged from the API contract in optionlens-mac `src/api/types.ts` (same paths
   where live bars alone cover it, so those minutes are asked for again until the source has them. `lag_s`: seconds
   from the end of the source's newest bar to now (null without source bars); the chart notes "latest minutes built
   from live quotes" when it exceeds 2 minutes while live-built bars are shown, and reloads the bars every 60 s while
-  visible. `gaps: [{start, end, kind}]`: the holes inside the hours shown (regular sessions, or 04:00–20:00 ET with
-  `extended`; nights, weekends and holidays never) that hold no bar and that the chart marks instead of collapsing,
+  visible. `gaps: [{start, end, kind}]`: the holes inside the hours shown (regular sessions, or every session with
+  `extended`; the hours between sessions — nights before 23/5 trading, the 20:00–21:00 ET pause, weekends and
+  holidays — never) that hold no bar and that the chart marks instead of collapsing,
   each at least one bar long: `lag` — from the end of the source's newest bar to the first live-built bar after it (or
   the bar forming now), when it starts within 45 minutes of now (a symbol that was not live before its chart opened:
   its candles have not arrived yet; it fills in as they do); `missing` — the parts of `missing` without bars, from 5
@@ -220,7 +225,8 @@ Unchanged from the API contract in optionlens-mac `src/api/types.ts` (same paths
   reload or remount of the chart keeps them: merged with the loaded bars by start (a loaded bar replaces a closed live
   one; the forming one replaces the loaded bar of its start). **VWAP**: `bars[].vwap` is the day's VWAP after each bar:
   without `extended`, over the regular-hours bars from 09:30 (null in extended hours); with `extended=true`, over
-  every bar from the first pre-market bar through after-hours. Σ(price × volume) / Σ volume, with price = the bar's
+  every bar of the trade date from its first session's first bar through after-hours (with US 23/5 trading it restarts
+  at 21:00 ET, the overnight session of the next trade date). Σ(price × volume) / Σ volume, with price = the bar's
   own VWAP when its source sent one (Questrade candles' `VWAP`, stored in `intraday_bars.vwap`), else the typical
   price (high + low + close) / 3; `vwap_source` is the bars' source, or `"computed"` when any bar used the typical
   price (the chart labels the line "VWAP (computed)"). While quotes flow, the live bars take the live quote's VWAP
@@ -823,14 +829,17 @@ model (source `questrade`). `dividend` is ONE payment, not the annual rate: the 
 0.47 and yield 1.84 at prevDayClosePrice 102.5, and 4 × 0.47 / 102.5 = 1.83%; `exDate` is its ex-date, `dividendDate`
 its pay date. The snapshot is the single source of those figures (§5 "Key stats").
 
-**Extended hours** (`jobs/extended.py`): during a NYSE trading day's pre-market (04:00–09:30 ET) and after-hours
-(close–20:00 ET) the `extended_quotes` job asks every 5 min for the universe and watchlist US listings' Level 1 quotes
+**Extended hours** (`jobs/extended.py`): during the US extended-hours sessions (§9 "Sessions": the overnight session
+21:00–04:00 ET once US 23/5 trading starts, pre-market 04:00–09:30 ET, after-hours close–20:00 ET) the
+`extended_quotes` job asks every 5 min for the universe and watchlist US listings' Level 1 quotes
 (Canadian ones have no extended-hours trading)
 (`markets/quotes?ids=`, 100 ids per call, ids the sweeps cached — no searches: ~12 calls a round) and stores the latest
-per symbol and market (`lastTradePrice`, `lastTradePriceTrHrs`, `volume` as reported for the day, `lastTradeTime`)
-plus the halt flags. The pre-market / after-hours movers reports show every symbol whose last trade falls in the window
-(change = lastTradePrice − lastTradePriceTrHrs), `source` per row; Nasdaq's extended-hours quotes remain the fallback for
-the watchlist and most active symbols Questrade has no quote for (not connected, no cached id).
+per symbol and session kind (`market`: overnight / pre / post) of its trade date (an overnight session's is the next
+day) (`lastTradePrice`, `lastTradePriceTrHrs`, `volume` as reported for the day, `lastTradeTime`)
+plus the halt flags. The pre-market / after-hours / overnight movers reports show every symbol whose last trade falls
+in the window (change = lastTradePrice − lastTradePriceTrHrs; overnight: − the stored close of the session that just
+closed, where stored), `source` per row; Nasdaq's extended-hours quotes (pre-market and after-hours only) remain the
+fallback for the watchlist and most active symbols Questrade has no quote for (not connected, no cached id).
 
 **Quotes**: `VWAP` is read when Questrade sends it (it is not in the documented quote sample; null otherwise),
 `isHalted` as is (halt_status keeps the state and when it changed).
@@ -906,12 +915,35 @@ when it is connected (§7).
   source, ts}}}` with only changed fields (`session`: the symbol's market's session when the quote arrived, so the
   renderer keeps no session hours of its own: a regular-hours chart takes live ticks of the regular session only); a `: keep-alive` comment every 15 s. A window without an open stream for 30 s is dropped.
   `GET /api/live/status` is the current status.
+- **Sessions** (`analytics/sessions.py`, the one definition of session hours; America/New_York). Each session belongs
+  to a trade date (a trading day of the market's calendar). US listings: `pre` 04:00–09:30, `regular` 09:30 to the
+  close (13:00 on early-close days), `post` the close to 20:00, and with **US 23/5 trading** `overnight` 21:00 the
+  evening before to 04:00 — Nasdaq ("23/5", https://www.nasdaq.com/23-5-trading) and NYSE Arca (overnight session,
+  https://www.nyse.com/trade/equities/extended-hours-trading) are scheduled to trade US equities Sunday 21:00 to
+  Friday 20:00 ET from Sunday 2026-12-06 21:00 ET, pending SIP readiness. The overnight session belongs to the NEXT
+  trade date (Sunday 21:00 is Monday's), so there is none on a Friday evening or the evening before a holiday (there
+  is one on a holiday's evening before a trading day); 20:00–21:00 is a pause. `US_OVERNIGHT_FROM` (trade date
+  2026-12-07) is the one place to move if the launch slips: before it the 04:00–20:00 schedule applies. Canadian
+  listings: the regular session only. Listed options (OPRA, Montréal Exchange) trade in the regular session only; US
+  options and Canadian markets are not changed by 23/5 trading. The live status' `session` is `regular`, `extended`
+  (pre / post), `overnight` or `closed`; quote patches carry it per market; the bridge gets `options_open` (§6
+  `live-wants`).
 - `state`: `live` (data flowing, real-time) · `delayed` (flowing, `delay` set) · `connecting` · `stale` (no success for
-  max(10 s, 3 × the poll interval), detail = the last error) · `market_closed` (outside 04:00–20:00 ET on NYSE trading
-  days, or only options wanted outside 09:30–close; nothing is fetched; Canadian symbols: outside 09:30–close on TSX
-  trading days — the TSX has no pre-market trading and its 16:15–17:00 session trades at the close only; each symbol
-  follows its own market, `session` is the most open session of the markets shown) · `not_connected` (no usable source) · `idle`
-  (nothing subscribed). Extended hours (04:00–09:30, close–20:00) keep underlyings live, never options.
+  max(10 s, 3 × the poll interval), detail = the last error) · `market_closed` (outside every session of the markets
+  shown — before 23/5 trading outside 04:00–20:00 ET on NYSE trading days, after it in the 20:00–21:00 pause and from
+  Friday 20:00 to Sunday 21:00 —, or only options wanted outside 09:30–close; nothing is fetched; the detail says when
+  live quotes resume; Canadian symbols: outside 09:30–close on TSX trading days — the TSX has no pre-market trading and
+  its 16:15–17:00 session trades at the close only; each symbol follows its own market, `session` is the most open
+  session of the markets shown) · `not_connected` (no usable source) · `idle` (nothing subscribed). The extended-hours
+  sessions (pre-market, after-hours and overnight) keep underlyings live, never options (detail "Extended hours: stock
+  quotes only." / "Overnight session: stock quotes only.").
+- **Change in the overnight session**: an overnight quote belongs to the next trade date, so its `change` /
+  `change_pct` / `prev_close` are against the regular close of the session that just closed (Monday 22:00: Monday's
+  close), read from the stored daily bars (`context.overnight_basis`), whatever previous close the source sends: the
+  hub rebases Questrade's and the bridge's live values, `POST /api/ingest/quotes` the stored ones (until the hub has
+  read the close, an overnight patch carries no change; without a stored close the source's own change stands). An
+  overnight quote changes no daily bar (neither the session that closed nor the next one) and is not an after-hours
+  fill (`after_hours` false).
 - Source: Questrade while it is usable (connected, not needing attention); when it is unavailable, or failing for 30 s,
   and the IBKR bridge is connected, the bridge snapshots the visible symbols (`live-wants`, §6; option cells keep the
   stored chain) — the Questrade driver keeps retrying and takes over again on its first success.

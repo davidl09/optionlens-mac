@@ -245,7 +245,7 @@ and Settings → Data sources says what to fix.
 Questrade also fills data the free sources lack: once a day each symbol's P/E, EPS, market cap, shares outstanding,
 52-week range, average volumes, sector and current dividend (one value per figure on every page; P/E and market cap
 follow the live price), VWAP and trading halts in quotes (HALTED badge, `halted` / `resumed` alerts), and
-extended-hours quotes of the whole universe for the pre-market / after-hours movers. Dividends cover every US listing:
+extended-hours quotes of the whole universe for the pre-market / after-hours / overnight movers. Dividends cover every US listing:
 Nasdaq's history where it has one, else dividends derived from IBKR's dividend-adjusted daily closes (the IBKR bridge
 backfills ten years per symbol, a few hours on the first connection), else Questrade's current dividend — each with
 its source, and amounts that disagree between sources flagged.
@@ -274,7 +274,7 @@ today's shares (adjusted for later splits) and only payments in Canadian dollars
 dollars says so instead of showing TMX's history (§12.2); the IBKR-derived dividends and Questrade's current
 dividend stay as the fallbacks. Not
 available for Canadian listings (no free source): financial statements — the Fundamentals tab says so under the key
-figures. Pre-market / after-hours
+figures. Pre-market / after-hours / overnight
 quotes are US-only (the TSX has no extended-hours trading). The IBKR bridge covers Canadian listings too (see
 "Canadian listings on IBKR" under Connect IB Gateway).
 
@@ -363,6 +363,15 @@ holdings, watchlists, recently opened; at most 40) are also kept live in the bac
 their 1-minute chart is already up to date when you open it (Questrade's own candles arrive ~15 minutes late). A hidden or minimized window stops
 live updates. Questrade's Level 1 streaming (tick-by-tick) can be turned on instead of polling in Settings → Data sources →
 Questrade ("Stream live quotes"; it falls back to polling on its own when streaming fails), but Questrade says it freezes the market data of any other Questrade platform you have open at the same time.
+
+**US 23/5 trading.** Nasdaq and NYSE Arca are scheduled to trade US stocks 23 hours a day, five days a week, from
+Sunday 2026-12-06 21:00 ET (pending SIP readiness): an overnight session 21:00–04:00 ET before each US trading day,
+then pre-market, regular hours and after-hours as before, and a pause 20:00–21:00. OptionLens follows it: US stock
+quotes stay live overnight (the header says **LIVE** with "Overnight session: stock quotes only"; **MARKET CLOSED**
+in the pause and from Friday 20:00 to Sunday 21:00), the chart's **Extended hours** view and the session VWAP start
+at 21:00 the evening before, and the **Overnight movers** report lists the overnight moves. An overnight session
+belongs to the next trading day, so its change is against the close that just happened. Options and Canadian markets
+keep their hours. The start date is one constant (`US_OVERNIGHT_FROM`, `engine/optionlens/analytics/sessions.py`).
 
 ## AI agents (MCP)
 

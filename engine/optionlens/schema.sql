@@ -253,7 +253,8 @@ CREATE TABLE IF NOT EXISTS fundamentals_snapshot (
     PRIMARY KEY (symbol, date)
 );
 
--- The latest extended-hours quote per symbol and market ('pre' 04:00-09:30, 'post' close-20:00 ET) of session_date.
+-- The latest extended-hours quote per symbol and market (the session kind, analytics/sessions.py: 'overnight' 21:00 the
+-- evening before to 04:00 with US 23/5 trading, 'pre' 04:00-09:30, 'post' close-20:00 ET) of trade date session_date.
 CREATE TABLE IF NOT EXISTS extended_quotes (
     symbol VARCHAR NOT NULL, market VARCHAR NOT NULL, session_date DATE NOT NULL, ts TIMESTAMP NOT NULL,
     price DOUBLE, regular_price DOUBLE, volume BIGINT, last_trade_at TIMESTAMP, source VARCHAR NOT NULL,

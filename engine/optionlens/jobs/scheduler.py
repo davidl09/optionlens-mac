@@ -108,7 +108,7 @@ def extended_hours(interval_min: int) -> Schedule:
                         out.append(a.time())
                     a += step
         return sorted(out)
-    return Schedule(times, f"trading days every {interval_min}m in pre-market and after-hours")
+    return Schedule(times, f"every {interval_min}m in the overnight, pre-market and after-hours sessions")
 
 
 def manual() -> Schedule:

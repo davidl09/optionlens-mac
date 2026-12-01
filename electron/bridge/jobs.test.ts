@@ -539,6 +539,19 @@ describe("no OPRA subscription (US options delayed only)", () => {
     expect(ctx.ingest.calls.chain).toHaveLength(2);
   });
 
+  it("options closed by the engine's sessions (a holiday, the US overnight session): delayed-only option quotes are not requested", async () => {
+    const store = memoryStore();
+    store.write({ mode: "delayed_only", since: "2026-11-21T17:00:00.000Z", probedDay: null, refusedDay: null });
+    const s = new FakeSession(delayedMarket());
+    let open = false;
+    const ctx = ctxFor(s, { optionsFeed: new OptionsFeed(store, () => open), now: () => MONDAY_10AM });   // the clock alone says open
+    await expect(pushChain(ctx, req)).rejects.toBeInstanceOf(OptionQuotesClosed);
+    expect(s.streams.filter((x) => x.contract.secType === "OPT")).toHaveLength(0);
+    open = true;                                                                                         // the engine: options trade now
+    await pushChain(ctx, req);
+    expect(s.streams.filter((x) => x.contract.secType === "OPT").length).toBeGreaterThan(0);
+  });
+
   it("a refused probe in market hours is retried at once as delayed data; real-time option quotes end the mode", async () => {
     const store = memoryStore();
     store.write({ mode: "delayed_only", since: null, probedDay: null, refusedDay: null });

@@ -6,7 +6,7 @@ import type { LiveCandle } from "./candles";
 
 export type LiveState = "live" | "delayed" | "connecting" | "stale" | "market_closed" | "not_connected" | "idle";
 
-export type LiveSession = "regular" | "extended" | "closed";
+export type LiveSession = "regular" | "extended" | "overnight" | "closed";
 
 export interface LiveStatus {
   state: LiveState;

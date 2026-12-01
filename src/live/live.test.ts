@@ -86,6 +86,13 @@ describe("merge", () => {
       .toEqual({ date: "2026-11-24", open: 10.6, high: 11, low: 10.5, close: 10.8, volume: 5 });
     expect(withLiveBar(bars, null, "2026-11-24")).toBe(bars);
   });
+
+  it("an overnight-session quote (US 23/5) changes no daily bar: neither the session that closed nor the next one", () => {
+    const bars: Bar[] = [{ date: "2026-12-14", open: 10, high: 11, low: 9, close: 10.5, volume: 100 }];
+    expect(withLiveBar(bars, { price: 12, session: "overnight" }, "2026-12-14")).toBe(bars);   // Monday 22:00 ET
+    expect(withLiveBar(bars, { price: 12, session: "overnight" }, "2026-12-15")).toBe(bars);   // Tuesday 01:00 ET
+    expect(withLiveBar(bars, { price: 12, session: "extended" }, "2026-12-15")).toHaveLength(2); // pre-market: as before
+  });
 });
 
 // ---------------- connection

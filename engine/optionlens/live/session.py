@@ -1,5 +1,6 @@
 """The live-quote view of a market's session (analytics/sessions.py is the one definition of the hours):
-"regular" (stocks and options live), "extended" (pre-market / after-hours: stock quotes only), else "closed"."""
+"regular" (stocks and options live), "extended" (pre-market / after-hours: stock quotes only), "overnight" (the US
+overnight session: stock quotes only), else "closed"."""
 from __future__ import annotations
 
 from datetime import datetime
@@ -8,14 +9,14 @@ from typing import Literal
 from ..analytics import sessions
 from ..analytics.calendar import NY
 
-Session = Literal["regular", "extended", "closed"]
+Session = Literal["regular", "extended", "overnight", "closed"]
 
 
 def session_at(ts: datetime, market: str = "US") -> Session:
     kind = sessions.kind_at(ts, market)
     if kind is None:
         return "closed"
-    return "regular" if kind == "regular" else "extended"
+    return "extended" if kind in ("pre", "post") else kind
 
 
 def options_trade(session: Session) -> bool:

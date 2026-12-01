@@ -41,6 +41,31 @@ test("range and interval selector: intraday ranges offer their intervals and loa
   expect(live.errors).toEqual([]);
 });
 
+test("US 23/5: the extended 1D chart starts with the overnight session; overnight ticks reach only the extended chart", async ({ page }) => {
+  const live = await setup(page);
+  live.serve(sse("status", STATUS.overnight));
+  const day = intradayBars("AAPL", "15m", "1d", true);
+  // the engine's 1D extended window from 21:00 ET the evening before (Wed 21:00 = Thu 02:00Z): 28 bars to 04:00
+  const night = Array.from({ length: 28 }, (_, i) => ({ ...day.bars[0], ts: new Date(Date.parse("2026-11-19T02:00:00Z") + i * 900_000).toISOString(), vwap: null }));
+  await page.route((u) => u.pathname === "/api/symbol/AAPL/bars" && u.searchParams.get("extended") === "1", (route) =>
+    route.fulfill({ json: { ...day, start: "2026-11-19T02:00:00Z", bars: [...night, ...day.bars], has_overnight: true } }));
+  await page.goto("/s/AAPL/chart?range=1d&interval=15m&ext=1");
+  await expect(summary(page)).toHaveAttribute("data-bars", String(28 + 47));         // 21:00..03:45, 04:00..15:30
+  await expect(page.locator(".legend-note")).toContainText("including the overnight session, pre-market and after-hours");
+  await expect(page.locator(".legend-note")).toContainText("closed hours and weekend gaps collapsed");
+  const tick = (price: number, ts: string) => sse("status", STATUS.overnight) + sse("patch", { quotes: { AAPL: { price, volume: 100, ts, source: "questrade", session: "overnight" } } });
+  live.serve(tick(240.5, "2026-11-20T02:05:00Z"));                                    // Thu 21:05 ET: Friday's overnight
+  await expect(summary(page)).toHaveAttribute("data-bars", String(28 + 47 + 1));
+  await expect(summary(page)).toContainText("21:00 ET: open 240.50");
+  await page.goto("/s/AAPL/chart?range=1d&interval=15m");                              // regular hours: no overnight ticks
+  await expect(summary(page)).toHaveAttribute("data-bars", String(6 * 4 + 1));
+  live.serve(tick(241.0, "2026-11-20T02:20:00Z"));
+  await page.waitForTimeout(1500);
+  await expect(summary(page)).toHaveAttribute("data-bars", String(6 * 4 + 1));
+  await expect(page.locator(".legend-note")).toContainText("regular hours · overnight and weekend gaps collapsed");
+  expect(live.errors).toEqual([]);
+});
+
 test("live candle: streamed quotes update the last bar and roll to a new one at the interval boundary", async ({ page }) => {
   const live = await setup(page);
   live.serve(sse("status", STATUS.live));

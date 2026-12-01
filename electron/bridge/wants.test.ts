@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { durationFor, EOD_RETRY_MS, ledgerKey, parseWants, planWants, WantsError, type PlanContext } from "./wants";
+import { durationFor, EOD_RETRY_MS, ledgerKey, parseLiveWants, parseWants, planWants, WantsError, type PlanContext } from "./wants";
 
 const RAW = {
   iv_history: [{ symbol: "AAPL", from: "2016-01-01" }, { symbol: "msft", from: "2026-11-01" }],
@@ -124,5 +124,15 @@ describe("durationFor", () => {
   });
   it("counts days to the New York date, not the UTC one", () => {
     expect(durationFor("2026-11-01", new Date("2026-11-21T02:00:00Z"))).toBe("20 D");   // 21:00 ET on the 20th
+  });
+});
+
+describe("parseLiveWants", () => {
+  it("reads per market whether options trade now (the engine's sessions; a market not named: closed)", () => {
+    const w = parseLiveWants({ symbols: ["aapl"], interval_s: 5, positions: true, options_open: { US: false, CA: true } });
+    expect(w).toEqual({ symbols: ["AAPL"], intervalMs: 5000, positions: true, optionsOpen: { US: false, CA: true } });
+    expect(parseLiveWants({ symbols: [], interval_s: 5 }).optionsOpen).toEqual({});              // an older engine
+    expect(() => parseLiveWants({ symbols: [], interval_s: 5, options_open: { US: "yes" } })).toThrow(WantsError);
+    expect(() => parseLiveWants({ symbols: [], interval_s: 5, options_open: [] })).toThrow(WantsError);
   });
 });

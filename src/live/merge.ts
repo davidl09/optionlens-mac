@@ -57,9 +57,11 @@ export function rowKeys(rows: ReportRow[]): { symbols: string[]; contracts: stri
   return { symbols: [...symbols], contracts: [...contracts] };
 }
 
-/** Daily bars with today's bar updated from the live quote (or appended when the last bar is an earlier session). */
+/** Daily bars with today's bar updated from the live quote (or appended when the last bar is an earlier session). An
+ * overnight-session quote changes no daily bar: it belongs to the next trade date, whose regular session has no bar
+ * yet, and is no close of the session before. */
 export function withLiveBar(bars: Bar[], f: LiveFields | null, today: string): Bar[] {
-  if (!f || !has(f, "price") || !bars.length) return bars;
+  if (!f || !has(f, "price") || !bars.length || f.session === "overnight") return bars;
   const price = f.price as number;
   const last = bars[bars.length - 1];
   if (last.date > today) return bars;

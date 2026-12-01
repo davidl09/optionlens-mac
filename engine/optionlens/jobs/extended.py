@@ -68,5 +68,6 @@ async def collect(now: datetime | None = None) -> str:
         n, changed = await asyncio.to_thread(store, market, w.day, quotes, src.name)
         if changed:
             await hooks.fire(hooks.on_halt_change, now.date(), changed)
-        details.append(f"{src.name}: {n} {market}-market quotes of {len(syms)} symbols")
+        label = market if market == "overnight" else f"{market}-market"
+        details.append(f"{src.name}: {n} {label} quotes of {len(syms)} symbols")
     return "; ".join(details) or "no source offers extended-hours quotes"

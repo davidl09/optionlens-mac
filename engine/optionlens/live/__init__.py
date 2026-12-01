@@ -3,7 +3,7 @@ snapshots, or Level 1 streams when enabled), from IBKR bridge snapshots when Que
 the windows as coalesced patches over Server-Sent Events.
 
 - subscriptions: Wanted / Registry / union / diff (pure);
-- session: regular / extended / closed (pure);
+- session: regular / extended / overnight / closed (pure; the hours: analytics/sessions.py);
 - hub: LiveHub, the subsystem's contract (subscribe, events, publish, bridge_wants, status);
 - background: the followed symbols kept live while no window shows them (pure; read here by `_followed`);
 - questrade: the Questrade driver (polling cadence from the rate gate, or streams);
@@ -100,7 +100,9 @@ def instance() -> LiveHub:
     global _hub
     if _hub is None:
         from .persist import persist, store_bars
-        _hub = LiveHub(_questrade_driver, _BridgeCheck(), persist, store_bars=store_bars, background=_followed)
+        from ..services.context import overnight_basis
+        _hub = LiveHub(_questrade_driver, _BridgeCheck(), persist, store_bars=store_bars, background=_followed,
+                       basis=overnight_basis)
     return _hub
 
 

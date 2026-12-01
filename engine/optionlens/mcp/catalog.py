@@ -92,7 +92,7 @@ CURATED: dict[str, Curated] = {
     "GET /api/sources/questrade": Curated("source_questrade_status", "Questrade connection state (never the token): "
                                           "state, real-time vs delayed, calls this hour, last sweep, top failures."),
     "GET /api/live/status": Curated("live_status", "Live-quote status: state (live/delayed/stale/market_closed/...), "
-                                    "source, session, mode (stream/poll), what is kept live (symbols / contracts on "
+                                    "source, session (regular/extended/overnight/closed), mode (stream/poll), what is kept live (symbols / contracts on "
                                     "screen, background: followed symbols kept live off screen)."),
     "GET /api/live/mode": Curated("live_mode", "Questrade live mode setting: {mode: stream|poll, default, saved}."),
     "GET /api/live/quotes": Curated("live_quotes", "Snapshot of the latest live values in memory (what is on the "
@@ -123,13 +123,16 @@ CURATED: dict[str, Curated] = {
     "GET /api/symbol/{sym}/bars": Curated("symbol_bars", "Daily OHLCV bars (oldest first) with SMA20/50/200; with "
                                           "interval=1m|5m|15m|1h and range=1d|5d|1m|3m, intraday bars instead (ts = bar "
                                           "start, regular hours unless extended=true; `missing` = spans not stored; "
-                                          "`vwap` = the day's VWAP after each bar (regular-hours bars only; with "
-                                          "extended=true every bar from the pre-market on), `vwap_source` "
+                                          "`vwap` = the trade date's VWAP after each bar (regular-hours bars only; "
+                                          "with extended=true every bar from its first session on: the overnight "
+                                          "session from 21:00 ET the evening before with US 23/5 trading, else the "
+                                          "pre-market), `has_overnight`, `vwap_source` "
                                           "'computed' when from typical prices). "
                                           f"{U_PRICE} {PAGING}"),
     "GET /api/symbol/{sym}/volume-profile": Curated("symbol_volume_profile", "Volume at price over a chart range "
                                                     "(range=1d|5d|1m|3m|6m|1y|3y|5y|10y|max, default 1d; bins=10..200, "
-                                                    "default 60; extended=true adds pre-market/after-hours): `poc` "
+                                                    "default 60; extended=true adds the extended-hours sessions: "
+                                                    "pre-market, after-hours, overnight): `poc` "
                                                     "(point of control: price with the most volume), "
                                                     "`value_area_low`/`value_area_high` (the band around the POC "
                                                     "holding 70% of the volume) — support/resistance levels — and "

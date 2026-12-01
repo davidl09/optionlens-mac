@@ -157,7 +157,7 @@ function IntradayBody({ sym, d, smas, fill, profile }: { sym: string; d: Intrada
       {d.bars.length > 0 ? <CandlesVolume series={series} live profile={profile} key={`${d.range}|${d.interval}|${d.extended}`} />
         : <EmptyNotice>{bridge ?? `No ${d.interval} bars stored for ${sym} in this range yet${d.problem ? ` (${d.problem})` : ""}. They come from Questrade (Settings → Data sources) or, in the desktop app, from the IBKR bridge.`}</EmptyNotice>}
       <div className="legend-note small muted">
-        Times in New York (ET) · {d.extended ? "including pre-market and after-hours" : "regular hours"} · overnight and weekend gaps collapsed
+        Times in New York (ET) · {!d.extended ? "regular hours" : d.has_overnight ? "including the overnight session, pre-market and after-hours" : "including pre-market and after-hours"} · {d.extended && d.has_overnight ? "closed hours and weekend gaps collapsed" : "overnight and weekend gaps collapsed"}
         {d.sources.length > 0 && <> · Source {d.sources.map((s) => <SourceBadge key={s} source={s} />)}{d.delayed && <SourceBadge source={null} delayed />}</>}
         {layout.bands.map((b) => <span key={b.from}> · <span className="gap-note">{b.text}</span></span>)}
         {liveBuilt && <> · <span className="live-built" title={`The source's newest bar ended ${Math.round((d.lag_s ?? 0) / 60)} min ago; the minutes since are built from live quotes until its own bars arrive`}>latest minutes built from live quotes</span></>}
@@ -239,7 +239,7 @@ export function ChartTab() {
             options={offered.map((i) => ({ value: i, label: INTERVAL_LABEL[i], title: i === "1d" ? "Daily bars" : `${i} bars` }))} />
         )}
         {view.kind === "intraday" && (extAvailable || extended) && (
-          <label className={`chip ${extended ? "on" : ""}`} title="Show pre-market (from 04:00 ET) and after-hours (to 20:00 ET) bars where the source has them">
+          <label className={`chip ${extended ? "on" : ""}`} title="Show the extended-hours bars where the source has them: pre-market (from 04:00 ET), after-hours (to 20:00 ET) and, with US 23/5 trading, the overnight session (from 21:00 ET the evening before)">
             <input type="checkbox" checked={extended} onChange={() => setExt(extended ? null : "1")} />Extended hours
           </label>
         )}
