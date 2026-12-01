@@ -34,7 +34,7 @@ from ..analytics.dividends import (PARITY_BAND, PARITY_DTE, TRAILING_COVERAGE_DA
                                    implied_yield_from_chain, trailing_yield)
 from ..config import get_settings
 from ..jobs import hooks, ondemand, prices
-from ..jobs._util import after_session, session_close, session_date
+from ..jobs._util import after_session, quote_bar_session, session_close, session_date
 from ..jobs.bridge_plan import EOD_INDICES as INDEX_SYMBOLS
 from ..models import Bar, Dividend, EarningsEvent, OptionContract, Quote, normalize_symbol
 from ..repo import bars as bars_repo
@@ -271,8 +271,8 @@ def load_bars(symbol: str, start: date | None = None, live: bool = True) -> list
         c["close"].tolist(), vols)]
     if live:
         q = quotes_repo.get_quote(sym)
-        d = quote_session(q) if q and not overnight_quote(q) else None   # an overnight price is no session's close
-        if q and q.price and d and (not out or out[-1].date < d) and (start is None or d >= start):
+        d = quote_bar_session(q)
+        if q and d and (not out or out[-1].date < d) and (start is None or d >= start):
             out.append(Bar(sym, d, q.open, q.high, q.low, float(q.price), q.volume))
     return out
 

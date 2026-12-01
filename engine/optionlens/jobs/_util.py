@@ -8,7 +8,9 @@ from contextvars import ContextVar
 from datetime import date, datetime, time, timedelta
 from typing import Awaitable, Callable, Iterable, TypeVar
 
+from ..analytics import sessions
 from ..analytics.calendar import NY, NYSE, OPEN, TradingCalendar, now_ny
+from ..analytics.markets import market_of
 from ..repo import jobs as jobs_repo
 
 log = logging.getLogger("optionlens.jobs")
@@ -30,6 +32,18 @@ def session_date(now: datetime | None = None, cal: TradingCalendar = NYSE) -> da
     ts = (now or now_ny()).astimezone(NY)
     d = ts.date()
     return d if cal.is_trading_day(d) and ts.time() >= OPEN else cal.prev_trading_day(d)
+
+
+def quote_bar_session(q) -> date | None:
+    """The session whose daily bar a stored quote (models.Quote) stands for while that bar is not stored, or None: no
+    price, or a quote of the overnight session (analytics/sessions.py: it belongs to the next trade date, whose regular
+    session has not begun, and is no close of the one before). The one rule for every bar taken from a quote."""
+    if q is None or not q.price or q.ts is None:
+        return None
+    market = market_of(q.symbol)
+    if sessions.kind_at(q.ts, market.code) == "overnight":
+        return None
+    return session_date(q.ts, market.calendar)
 
 
 def session_close(day: date, cal: TradingCalendar = NYSE) -> datetime:
