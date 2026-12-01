@@ -347,6 +347,8 @@ class LiveHub:
         # the change of the last price: this tick's, else the one the hub holds, else the stale tick's own last trade
         # (a hub that holds none yet, e.g. after a restart, must not blank a change that is known)
         last = f.get("price", held if held is not None else own)
+        if last is None:   # no price at all (a bid/ask-only tick before any trade): leave the change on screen alone
+            return f, session
         change = overnight.rebased({"price": last}, basis)
         return {**f, **{k: change[k] for k in overnight.CHANGE_FIELDS}}, session
 

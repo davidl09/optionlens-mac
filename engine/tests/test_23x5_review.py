@@ -324,6 +324,19 @@ def test_R3_1_a_fresh_hub_keeps_the_change_of_a_stale_overnight_tick():
     assert (p["change"], p["prev_close"]) == (2.0, 195.0) and p["change_pct"] == pytest.approx(2.0 / 195.0)
 
 
+def test_R3_3_a_tick_without_any_price_leaves_the_change_alone():
+    """A bid/ask-only overnight tick for a symbol the hub holds no price of: nothing to measure, so the patch carries
+    no change fields (the value already on screen stays) rather than nulls that would blank it."""
+    closes = regular_closes.RegularCloses(read=lambda d: {"AAPL": 195.0})
+    clock = Clock(ny(2026, 12, 13, 22, 0).timestamp())
+    h = LiveHub(lambda: FakeDriver(), Bridge(), None, clock=clock, closes=closes)
+    h.subscribe("w", Wanted(frozenset({"AAPL"})))
+    h.reconcile()
+    h.publish("questrade", {"AAPL": {"bid": 196.9, "ask": 197.1}}, {})
+    p = h._pending_q["AAPL"]
+    assert p["bid"] == 196.9 and not {"change", "change_pct", "prev_close"} & set(p)
+
+
 def test_R3_2_a_fill_prefers_the_sessions_regular_close_over_its_own_post_market_price(tmpdb, monkeypatch):
     """A fill taken after the close but still in the session's bar window (post-market / weekend) has a post-market
     lastTradePrice; the session's noted regular close wins, the fill's own volume is kept."""
