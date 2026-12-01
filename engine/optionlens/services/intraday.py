@@ -163,6 +163,8 @@ async def bars(symbol: str, interval: str, rng: str, extended: bool, now: dateti
         "start": want[0], "end": want[1], "has_extended": se.has_extended,
         # the shown bars include overnight-session ones (the chart's note names the sessions shown)
         "has_overnight": any(sessions.kind_at(r["ts"], market) == "overnight" for r in shown),
+        # where the newest bar's trade date ends: live candles from then on start a new day VWAP
+        "trade_date_end": intraday.trade_date_end(shown[-1]["ts"], market) if shown else None,
         "bars": [{**{k: r[k] for k in ("ts", "open", "high", "low", "close", "volume")}, "vwap": v}
                  for r, v in zip(shown, vwap)],
         # the day VWAP from the candles' own VWAPs carries their source; from typical prices it is 'computed'

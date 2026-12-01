@@ -13,7 +13,7 @@ Session = Literal["regular", "extended", "overnight", "closed"]
 
 
 def session_at(ts: datetime, market: str = "US") -> Session:
-    kind = sessions.kind_at(ts, market)
+    kind = sessions.live_kind_at(ts, market)
     if kind is None:
         return "closed"
     return "extended" if kind in ("pre", "post") else kind

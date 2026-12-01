@@ -41,6 +41,8 @@ export interface IngestQuote {
   symbol: string; price: N; change: N; change_pct: N; ts: string;
   /** Session fields where TWS sent them (stock quotes of the underlying-stats pass); absent = not sent. */
   bid?: N; ask?: N; open?: N; high?: N; low?: N; prev_close?: N; volume?: N;
+  /** When the last trade happened (TWS tick 45 / 88), where TWS sent it. */
+  last_trade_at?: string;
 }
 export interface UnderlyingStat {
   symbol: string; price: N; change_pct: N; volume: N;

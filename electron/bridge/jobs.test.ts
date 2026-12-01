@@ -4,11 +4,11 @@ import type { IngestApi, IngestChain } from "./ingest";
 import { ContractCache } from "./contract-cache";
 import { ContractServer, SECDEF_PROBE_MS, type FarmState } from "./farms";
 import { OptionsFeed } from "./options-feed";
-import { collectQuotes, ContractsUnavailable, OPTION_PARAMS_RETRY_MS, OptionQuotesClosed, pacedHistorical, pushChain, pushDividendHistory, pushIndexBars, pushIndexQuotes, pushLiveQuotes, pushUnderlyingStats, pushVolHistory, type JobContext } from "./jobs";
+import { assembleQuote, collectQuotes, ContractsUnavailable, OPTION_PARAMS_RETRY_MS, OptionQuotesClosed, pacedHistorical, pushChain, pushDividendHistory, pushIndexBars, pushIndexQuotes, pushLiveQuotes, pushUnderlyingStats, pushVolHistory, type JobContext } from "./jobs";
 import { LineBudget } from "./line-budget";
 import { HistoricalPacer } from "./pacer";
 import { RetryLater } from "./scheduler";
-import { TICK } from "./ticks";
+import { emptySnapshot, TICK } from "./ticks";
 import { CODE, TwsRequestError, TwsTimeoutError, type TwsContract } from "./tws";
 
 function fakeIngest(): IngestApi & { calls: Record<string, unknown[]> } {
@@ -571,4 +571,12 @@ describe("no OPRA subscription (US options delayed only)", () => {
 
 it("contractId helper distinguishes options", () => {
   expect(contractId({ symbol: "A", secType: "OPT", exchange: "SMART", currency: "USD", lastTradeDateOrContractMonth: "20261127", strike: 5, right: "C" })).toBe("A:20261127:5:C");
+});
+
+describe("assembleQuote", () => {
+  it("passes the last trade's time on (the engine ignores an overnight quote whose last trade is older)", () => {
+    const q = { ...emptySnapshot(), last: 210, close: 200, lastTime: Date.parse("2026-12-15T00:50:00Z") };
+    expect(assembleQuote("AAPL", q, "2026-12-15T03:00:00.000Z")).toMatchObject({ price: 210, last_trade_at: "2026-12-15T00:50:00.000Z" });
+    expect(assembleQuote("AAPL", { ...q, lastTime: null }, "2026-12-15T03:00:00.000Z")?.last_trade_at).toBeUndefined();
+  });
 });

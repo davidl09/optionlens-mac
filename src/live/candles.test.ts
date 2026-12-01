@@ -149,4 +149,10 @@ describe("liveVwapFor", () => {
     expect(liveVwapFor([b(1.0), b(1.1), b(null)], true, 1.05)).toBe(1.1);
     expect(liveVwapFor([], true, 1.05)).toBeNull();
   });
+  it("starts no VWAP for live candles of the next trade date (the engine says where the loaded bars' day ends)", () => {
+    const end = "2026-12-15T01:00:00Z";                                          // Monday 20:00 ET
+    expect(liveVwapFor([b(1.1)], true, 1.05, Date.parse("2026-12-15T02:05:00Z"), end)).toBeNull();   // 21:05 ET
+    expect(liveVwapFor([b(1.1)], true, 1.05, Date.parse("2026-12-15T00:55:00Z"), end)).toBe(1.1);    // 19:55 ET
+    expect(liveVwapFor([b(1.1)], true, 1.05, Date.parse("2026-12-15T02:05:00Z"), null)).toBe(1.1);
+  });
 });

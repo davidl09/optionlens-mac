@@ -1,5 +1,5 @@
 """Overnight-session quotes (US 23/5, analytics/sessions.py) on the stored side: the change basis is the stored close of
-the session that just closed (context.overnight_basis), IBKR pushes are rebased on ingest, an overnight quote is not
+the session that just closed (analytics/overnight.py, repo/regular_closes.py), IBKR pushes are rebased where stored, an overnight quote is not
 "after hours" (frozen closing data) and never becomes a daily bar, and the overnight movers measure against that
 close."""
 from __future__ import annotations
@@ -38,13 +38,15 @@ def tmpdb(tmp_path):
     db.close()
 
 
-def test_overnight_basis_is_the_close_that_just_closed(tmpdb):
-    syms = ["AAPL", "MSFT", "RY.TO"]
-    assert ctx.overnight_basis(syms, ny(2026, 12, 14, 22, 0)) == {"AAPL": 200.0}   # MSFT: no Monday bar; Canada: no
-    assert ctx.overnight_basis(syms, ny(2026, 12, 15, 2, 0)) == {"AAPL": 200.0}    # after midnight: still Monday's
-    assert ctx.overnight_basis(syms, ny(2026, 12, 13, 22, 0)) == {"AAPL": 195.0, "MSFT": 400.0}   # Sunday: Friday's
-    assert ctx.overnight_basis(syms, ny(2026, 12, 14, 18, 0)) == {}                # post-market: not overnight
-    assert ctx.overnight_basis(syms, ny(2026, 11, 30, 22, 0)) == {}                # before the switch: closed
+def test_the_overnight_basis_is_the_close_that_just_closed(tmpdb):
+    from optionlens.analytics.overnight import basis_day
+    from optionlens.repo.regular_closes import CLOSES
+    assert basis_day(ny(2026, 12, 14, 22, 0), "US") == MON and basis_day(ny(2026, 12, 15, 2, 0), "US") == MON
+    assert basis_day(ny(2026, 12, 13, 22, 0), "US") == FRI                       # Sunday night: Friday's close
+    assert basis_day(ny(2026, 12, 14, 18, 0), "US") is None                      # post-market: not overnight
+    assert basis_day(ny(2026, 11, 30, 22, 0), "US") is None                      # before the switch: closed
+    assert basis_day(ny(2026, 12, 14, 22, 0), "CA") is None
+    assert CLOSES.lookup(MON, "AAPL") == 200.0 and CLOSES.lookup(MON, "MSFT") is None
 
 
 def test_ibkr_quotes_pushed_overnight_change_against_that_close(tmpdb):
@@ -56,7 +58,7 @@ def test_ibkr_quotes_pushed_overnight_change_against_that_close(tmpdb):
     ingest.quotes(body, now=ny(2026, 12, 14, 22, 0))
     a, m = quotes_repo.get_quote("AAPL"), quotes_repo.get_quote("MSFT")
     assert (a.change, a.prev_close) == (10.0, 200.0) and a.change_pct == pytest.approx(0.05)
-    assert (m.change, m.prev_close) == (10.0, 400.0)                                # no stored close: as pushed
+    assert (m.change, m.prev_close) == (None, None)                                 # no close known: unknown
 
 
 def test_an_overnight_quote_is_live_data_not_an_after_hours_close(tmpdb):

@@ -7,10 +7,12 @@ GET /api/ingest/live-wants) all ask it.
 
 A session window belongs to one trade date (`Window.day`, a trading day of the market's calendar, analytics/calendar):
 - US listings (NYSE trading days): "overnight" 21:00 the evening before to 04:00 (from trade date US_OVERNIGHT_FROM
-  on), "pre" 04:00-09:30, "regular" 09:30 to the close (13:00 on early-close days), "post" the close to 20:00 ET (on
-  early-close days too, as before). 20:00-21:00 is a pause (closed).
-- Canadian listings (TSX trading days): "regular" 09:30 to the close only (the TSX has no pre-market trading and its
-  16:15-17:00 extended session trades at the closing price only, so nothing moves outside the regular session).
+  on), "pre" 04:00-09:30, "regular" 09:30 to the close (13:00 on early-close days), "post" the close to 4 hours after
+  it (20:00; 17:00 after a 13:00 early close: Nasdaq ETA2025-99, NYSE Arca's late session). 20:00-21:00 is a pause.
+- Canadian listings (TSX trading days): prices move in the "regular" session (09:30 to the close) only: the TSX has no
+  pre-market trading and its 16:15-17:00 extended session trades at the closing price. Its "pre" (04:00-09:30) and
+  "post" (the close to 20:00) windows are data hours only: sources are asked for bars there (the closing auction's
+  16:00 bar, the closing-price trades), but no live session runs (`live_kind_at`).
 Listed options (OPRA, Montréal Exchange) trade in the regular session only.
 
 US 23/5 trading: Nasdaq ("23/5", https://www.nasdaq.com/23-5-trading) and NYSE Arca (overnight session,
@@ -35,8 +37,9 @@ EXTENDED_KINDS: tuple[Kind, ...] = ("overnight", "pre", "post")   # the sessions
 US_OVERNIGHT_FROM = date(2026, 12, 7)   # first trade date with a US overnight session (starts 2026-12-06 21:00 ET)
 OVERNIGHT_OPEN = time(21, 0)            # on the calendar day before the trade date
 PRE_OPEN = time(4, 0)
-POST_CLOSE = time(20, 0)
-_EXTENDED_MARKETS = frozenset({"US"})               # markets whose listings trade outside the regular session
+POST_LENGTH = timedelta(hours=4)        # US post-market: until 4 h after the close
+DATA_CLOSE = time(20, 0)                # Canada: the end of its data hours
+_LIVE_EXTENDED = frozenset({"US"})      # markets whose prices move outside the regular session
 
 
 @dataclass(frozen=True)
@@ -61,13 +64,13 @@ def windows(day: date, market: str = "US") -> list[Window]:
     if not cal.is_trading_day(day):
         return []
     open_, close = _at(day, OPEN), _at(day, cal.close_time(day))
-    regular = Window("regular", day, open_, close)
-    if market not in _EXTENDED_MARKETS:
-        return [regular]
+    if market not in _LIVE_EXTENDED:
+        return [Window("pre", day, _at(day, PRE_OPEN), open_), Window("regular", day, open_, close),
+                Window("post", day, close, _at(day, DATA_CLOSE))]
     out = [Window("overnight", day, _at(day - timedelta(days=1), OVERNIGHT_OPEN), _at(day, PRE_OPEN))] \
         if day >= US_OVERNIGHT_FROM else []
-    return [*out, Window("pre", day, _at(day, PRE_OPEN), open_), regular,
-            Window("post", day, close, _at(day, POST_CLOSE))]
+    return [*out, Window("pre", day, _at(day, PRE_OPEN), open_), Window("regular", day, open_, close),
+            Window("post", day, close, close + POST_LENGTH)]
 
 
 def window(day: date, kind: Kind, market: str = "US") -> Window | None:
@@ -91,6 +94,18 @@ def kind_at(ts: datetime, market: str = "US") -> Kind | None:
     return w.kind if w else None
 
 
+def live(w: Window, market: str = "US") -> bool:
+    """Whether prices move in session `w` (live quotes run): every session of a US listing, the regular one of a
+    Canadian listing."""
+    return w.kind == "regular" or market in _LIVE_EXTENDED
+
+
+def live_kind_at(ts: datetime, market: str = "US") -> Kind | None:
+    """The session holding `ts` when prices move in it (`live`), else None."""
+    w = window_at(ts, market)
+    return w.kind if w and live(w, market) else None
+
+
 def trade_date(ts: datetime, market: str = "US") -> date:
     """The trade date of `ts`: its session's, else (closed) its New York date."""
     w = window_at(ts, market)
@@ -111,11 +126,11 @@ def span(day: date, market: str = "US", extended: bool = True) -> tuple[datetime
 
 
 def next_start(ts: datetime, market: str = "US") -> datetime:
-    """The start of the market's first session after `ts`."""
+    """The start of the market's first live session (`live`) after `ts`."""
     d = ts.astimezone(NY).date()
     for _ in range(400):
         for w in windows(d, market):
-            if w.start > ts:
+            if w.start > ts and live(w, market):
                 return w.start
         d += timedelta(days=1)
     raise ValueError(f"no {market} session within a year after {ts}")

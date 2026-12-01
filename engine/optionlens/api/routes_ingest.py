@@ -127,6 +127,7 @@ class QuoteIn(_In):
     prev_close: Price | None = None
     volume: Count | None = None
     ts: AwareDatetime
+    last_trade_at: AwareDatetime | None = None   # when the last trade happened (where the source says)
 
 
 class QuotesIn(_In):

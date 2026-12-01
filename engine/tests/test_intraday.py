@@ -251,18 +251,19 @@ def test_day_vwap_with_extended_hours_runs_from_the_pre_market_through_after_hou
 
 async def test_after_the_switch_the_extended_view_includes_the_overnight_session(tmpdb, questrade, monkeypatch):
     """US 23/5 (analytics/sessions.py): Tuesday's trade date starts Monday 21:00 ET; its bars are asked for, shown in
-    the extended view only, and carry Tuesday's VWAP from 21:00."""
+    the extended view only (with Monday's, the trade date that just closed), and carry Tuesday's VWAP from 21:00."""
     fake, src = questrade
     fake.candle_hours = (0, 24)                                                  # a source with overnight candles
     monkeypatch.setattr(chain_source, "REGISTRY", {"questrade": lambda: src})
     now = ny(2026, 12, 15, 1, 0)                                                 # Tuesday 01:00 ET
     ext = await service.bars("AAPL", "15m", "1d", True, now=now)
-    assert ext["start"] == ny(2026, 12, 14, 21, 0) and ext["has_overnight"] is True
-    assert ext["bars"][0]["ts"] == ny(2026, 12, 14, 21, 0) and ext["bars"][-1]["ts"] <= now
+    assert ext["start"] == ny(2026, 12, 13, 21, 0) and ext["has_overnight"] is True    # Monday from its night on
+    assert ext["bars"][0]["ts"] == ny(2026, 12, 14, 0, 0) and ext["bars"][-1]["ts"] <= now   # the fake: no Sunday candles
     assert ext["gaps"] == [] and ext["missing"] == []
-    first = ext["bars"][0]
-    assert first["vwap"] == pytest.approx((first["high"] + first["low"] + first["close"]) / 3)   # restarts at 21:00
-    assert any(c.url.params["startTime"] == "2026-12-14T21:00:00-05:00" for c in candle_calls(fake))
+    tue = next(b for b in ext["bars"] if b["ts"] == ny(2026, 12, 14, 21, 0))
+    assert tue["vwap"] == pytest.approx((tue["high"] + tue["low"] + tue["close"]) / 3)   # restarts at 21:00
+    assert ext["trade_date_end"] == ny(2026, 12, 15, 20, 0)
+    assert candle_calls(fake)[0].url.params["startTime"] == "2026-12-13T21:00:00-05:00"     # overnight hours asked for
     reg = await service.bars("AAPL", "15m", "1d", False, now=now)
     assert reg["has_overnight"] is False and reg["bars"]                         # Monday's regular session
     assert all(intraday.is_regular(b["ts"]) for b in reg["bars"])

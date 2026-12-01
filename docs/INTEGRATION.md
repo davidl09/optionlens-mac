@@ -178,16 +178,19 @@ Unchanged from the API contract in optionlens-mac `src/api/types.ts` (same paths
 - **Intraday bars**: `GET /api/symbol/{sym}/bars?interval=1m|5m|15m|1h&range=1d|5d|1m|3m&extended=0|1` →
   `IntradayBars` (types.ts); without `interval` the endpoint is the daily one, unchanged (`Bar[]`, ranges
   1m…10y|max). Offered combinations (else 422): 1d: 1m/5m/15m; 5d: 5m/15m/1h; 1m: 15m/1h; 3m: 1h. A range is 1 or
-  5 trade dates, or 1 or 3 calendar months, ending now (the latest trade date is the newest one whose first session
+  5 trade dates (in the overnight session the extended view adds the trade date that just closed: 1D = that day and the
+  night so far, as the regular view still shows that day), or 1 or 3 calendar months, ending now (the latest trade date
+  is the newest one whose first session
   has started: its 09:30 ET open, or with `extended` its first extended-hours session — 04:00 ET, or from US 23/5
   trading its overnight session at 21:00 ET the evening before; the window starts at its first trade date's first
   session). Session hours: `analytics/sessions.py` (§9 "Sessions"). `bars[].ts` is the bar's start (UTC, the UI shows
   New York time); regular hours (09:30 to the close) unless `extended=1`; `has_extended` says whether extended-hours
-  bars are stored (the UI offers the toggle only then), `has_overnight` whether the bars shown include overnight-session
+  bars are stored (the UI offers the toggle only then), `trade_date_end` where the newest bar's trade date ends (live
+  candles after it start no VWAP of the old day), `has_overnight` whether the bars shown include overnight-session
   ones (the chart's note names the sessions shown). Bars are stored per (symbol, interval) in `intraday_bars` with the spans already fetched
   (`intraday_spans`), kept 10 days (1m), 60 days (5m) or a year (15m, 1h); a request fetches only the missing spans.
   Sources are asked for every session of the symbol's market (US: the overnight, pre-market, regular and after-hours
-  sessions; Canada: the regular session), so one series serves both views; the last 20 minutes
+  sessions; Canada: its data hours 04:00–20:00), so one series serves both views; the last 20 minutes
   are never recorded as fetched (the current bar is still forming, delayed feeds deliver late) and are asked for
   again. Source order: Questrade candles (`GET v1/markets/candles/:id?startTime&endTime&interval=OneMinute|
   FiveMinutes|FifteenMinutes|OneHour`, "limited to returning 2,000 candlesticks in a single response", a Market Data
@@ -830,7 +833,8 @@ model (source `questrade`). `dividend` is ONE payment, not the annual rate: the 
 its pay date. The snapshot is the single source of those figures (§5 "Key stats").
 
 **Extended hours** (`jobs/extended.py`): during the US extended-hours sessions (§9 "Sessions": the overnight session
-21:00–04:00 ET once US 23/5 trading starts, pre-market 04:00–09:30 ET, after-hours close–20:00 ET) the
+21:00–04:00 ET once US 23/5 trading starts, pre-market 04:00–09:30 ET, after-hours close–20:00 ET, to 17:00 after a
+13:00 early close) the
 `extended_quotes` job asks every 5 min for the universe and watchlist US listings' Level 1 quotes
 (Canadian ones have no extended-hours trading)
 (`markets/quotes?ids=`, 100 ids per call, ids the sweeps cached — no searches: ~12 calls a round) and stores the latest
@@ -838,7 +842,7 @@ per symbol and session kind (`market`: overnight / pre / post) of its trade date
 day) (`lastTradePrice`, `lastTradePriceTrHrs`, `volume` as reported for the day, `lastTradeTime`)
 plus the halt flags. The pre-market / after-hours / overnight movers reports show every symbol whose last trade falls
 in the window (change = lastTradePrice − lastTradePriceTrHrs; overnight: − the stored close of the session that just
-closed, where stored), `source` per row; Nasdaq's extended-hours quotes (pre-market and after-hours only) remain the
+closed, where stored; an overnight row needs its `lastTradeTime` inside the session), `source` per row; Nasdaq's extended-hours quotes (pre-market and after-hours only) remain the
 fallback for the watchlist and most active symbols Questrade has no quote for (not connected, no cached id).
 
 **Quotes**: `VWAP` is read when Questrade sends it (it is not in the documented quote sample; null otherwise),
@@ -917,17 +921,22 @@ when it is connected (§7).
   `GET /api/live/status` is the current status.
 - **Sessions** (`analytics/sessions.py`, the one definition of session hours; America/New_York). Each session belongs
   to a trade date (a trading day of the market's calendar). US listings: `pre` 04:00–09:30, `regular` 09:30 to the
-  close (13:00 on early-close days), `post` the close to 20:00, and with **US 23/5 trading** `overnight` 21:00 the
+  close (13:00 on early-close days), `post` the close to 4 h after it (20:00; 17:00 after a 13:00 early close: Nasdaq
+  ETA2025-99, NYSE Arca's late session), and with **US 23/5 trading** `overnight` 21:00 the
   evening before to 04:00 — Nasdaq ("23/5", https://www.nasdaq.com/23-5-trading) and NYSE Arca (overnight session,
   https://www.nyse.com/trade/equities/extended-hours-trading) are scheduled to trade US equities Sunday 21:00 to
   Friday 20:00 ET from Sunday 2026-12-06 21:00 ET, pending SIP readiness. The overnight session belongs to the NEXT
   trade date (Sunday 21:00 is Monday's), so there is none on a Friday evening or the evening before a holiday (there
-  is one on a holiday's evening before a trading day); 20:00–21:00 is a pause. `US_OVERNIGHT_FROM` (trade date
+  is one on a holiday's evening before a trading day; every NYSE early close is followed by a non-trading day, so none
+  follows an early close); 20:00–21:00 is a pause. `US_OVERNIGHT_FROM` (trade date
   2026-12-07) is the one place to move if the launch slips: before it the 04:00–20:00 schedule applies. Canadian
-  listings: the regular session only. Listed options (OPRA, Montréal Exchange) trade in the regular session only; US
+  listings: prices move in the regular session only (the only live session); their `pre` 04:00–09:30 and `post`
+  close–20:00 windows are data hours (bars are asked for there: the closing auction, the 16:15–17:00 closing-price
+  trades), unchanged. Listed options (OPRA, Montréal Exchange) trade in the regular session only; US
   options and Canadian markets are not changed by 23/5 trading. The live status' `session` is `regular`, `extended`
-  (pre / post), `overnight` or `closed`; quote patches carry it per market; the bridge gets `options_open` (§6
-  `live-wants`).
+  (pre / post), `overnight` or `closed`; quote patches carry it per market, from the moment each quote arrives; the
+  bridge gets `options_open` (§6 `live-wants`); `GET /api/status` has `market_session` (the US one; `market_open` is the
+  regular session), shown as the Status / Dashboard "Market" badge in the live indicator's words.
 - `state`: `live` (data flowing, real-time) · `delayed` (flowing, `delay` set) · `connecting` · `stale` (no success for
   max(10 s, 3 × the poll interval), detail = the last error) · `market_closed` (outside every session of the markets
   shown — before 23/5 trading outside 04:00–20:00 ET on NYSE trading days, after it in the 20:00–21:00 pause and from
@@ -937,13 +946,20 @@ when it is connected (§7).
   session of the markets shown) · `not_connected` (no usable source) · `idle` (nothing subscribed). The extended-hours
   sessions (pre-market, after-hours and overnight) keep underlyings live, never options (detail "Extended hours: stock
   quotes only." / "Overnight session: stock quotes only.").
-- **Change in the overnight session**: an overnight quote belongs to the next trade date, so its `change` /
-  `change_pct` / `prev_close` are against the regular close of the session that just closed (Monday 22:00: Monday's
-  close), read from the stored daily bars (`context.overnight_basis`), whatever previous close the source sends: the
-  hub rebases Questrade's and the bridge's live values, `POST /api/ingest/quotes` the stored ones (until the hub has
-  read the close, an overnight patch carries no change; without a stored close the source's own change stands). An
-  overnight quote changes no daily bar (neither the session that closed nor the next one) and is not an after-hours
-  fill (`after_hours` false).
+- **Overnight quotes** (`analytics/overnight.py`, the rules; `repo/regular_closes.py`, the closes): an overnight quote
+  belongs to the next trade date, so its `change` / `change_pct` / `prev_close` are against the regular close of the
+  session that just closed (Monday 22:00: Monday's close) — never the source's own previous close (Questrade's
+  `prevDayClosePrice` is cached per New York day and is Friday's until midnight; IBKR's close tick may not have rolled
+  yet). The basis is that session's stored daily close (read at most every 5 min per session: a close stored later is
+  found), else its regular-hours price as observed (the closing snapshot's price; Questrade's `lastTradePriceTrHrs`);
+  without either the change fields are explicitly null (the renderer clears a stale change). A quote whose last trade
+  (`lastTradeTime`; IBKR ticks 45 / 88, pushed as `last_trade_at`) is from before the overnight session carries no
+  trade fields (bid / ask only). The hub applies both rules to live patches; `quotes_repo.upsert_quotes` /
+  `merge_quotes` — where every stored quote passes (live persistence, `POST /api/ingest/quotes`, chain stores) — to the
+  stored ones. An overnight quote changes no daily bar (`jobs._util.quote_bar_session`, for `load_bars`, the report
+  frame and the EOD bars), is not an after-hours fill (`after_hours` false), and an after-hours fill (chain or stats)
+  takes close / change / volume only from the session's stored bar (none without one). The EOD job's daily bars take
+  the session's own metrics close (the closing snapshot) and never a later session's quote (a late EOD after 21:00).
 - Source: Questrade while it is usable (connected, not needing attention); when it is unavailable, or failing for 30 s,
   and the IBKR bridge is connected, the bridge snapshots the visible symbols (`live-wants`, §6; option cells keep the
   stored chain) — the Questrade driver keeps retrying and takes over again on its first success.

@@ -143,7 +143,8 @@ function IntradayBody({ sym, d, smas, fill, profile }: { sym: string; d: Intrada
   const live = useLiveCandle(sym, d.bars, INTERVAL_MS[d.interval], d.extended);
   const shown = live.bars;
   const liveBuilt = (d.lag_s ?? 0) > LAG_NOTE_S && (d.sources.includes("live") || shown.length > d.bars.length);
-  const liveVwap = liveVwapFor(d.bars, d.extended, live.vwap);
+  const newest = shown.length > d.bars.length ? Date.parse(shown[shown.length - 1].ts) : undefined;
+  const liveVwap = liveVwapFor(d.bars, d.extended, live.vwap, newest, d.trade_date_end);
   const layout = useMemo(() => {
     const ms = INTERVAL_MS[d.interval];
     return layoutGaps(shown, d.gaps ?? [], ms, (g) => gapText(g, d, ms));

@@ -64,14 +64,22 @@ def latest_trade_date(now: datetime, extended: bool, market: str = "US") -> date
 def window(rng: str, now: datetime, extended: bool, market: str = "US") -> Span:
     """[start, end] of `rng` as of `now`: from the first trade date's first session (extended hours included: one
     stored series serves both views) to now. The latest trade date is the newest one whose first session (in the view
-    asked for) has started."""
+    asked for) has started. In the overnight session the extended view keeps the trade date before it as well (1D:
+    the day that just closed plus the night so far), as the regular view still shows that day."""
     cal = MARKETS[market].calendar
     last = latest_trade_date(now, extended, market)
     if rng in ("1d", "5d"):
-        first = _sessions_back(last, int(rng[0]), cal)
+        n = int(rng[0]) + (extended and sessions.kind_at(now, market) == "overnight")
+        first = _sessions_back(last, n, cal)
     else:
         first = cal.add_trading_days(_months_back(last, int(rng[0])), 0)
     return sessions.span(first, market)[0], now.astimezone(timezone.utc)  # type: ignore[index]
+
+
+def trade_date_end(ts: datetime, market: str = "US") -> datetime:
+    """The end of the last session of `ts`'s trade date (where its day VWAP stops counting)."""
+    sp = sessions.span(sessions.trade_date(ts, market), market)
+    return sp[1] if sp else ts
 
 
 def is_regular(ts: datetime, market: str = "US") -> bool:

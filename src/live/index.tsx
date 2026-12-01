@@ -4,7 +4,8 @@
 import { ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { connection as apiConnection, engineFetch } from "../api/client";
 import { documentVisibility, LiveConnection } from "./connection";
-import { isFlowing, LiveStore, subscriptionKey, type Kind, type LiveFields, type LiveStatus, type LiveSubscription } from "./store";
+import { isFlowing, LiveStore, subscriptionKey, type Kind, type LiveFields, type LiveSession, type LiveStatus, type LiveSubscription } from "./store";
+import { SESSION_WORDS } from "./session";
 
 export { isFlowing, streamedWord } from "./store";
 export type { ChainView, LiveFields, LiveStatus, LiveSubscription } from "./store";
@@ -151,6 +152,11 @@ export function liveTitle(s: LiveStatus): string {
   const scope = s.symbols || s.contracts ? `${s.symbols ?? 0} symbols, ${s.contracts ?? 0} contracts on screen` : null;
   const fallback = s.source === "questrade" && s.fallback ? `polling fallback: ${s.fallback}` : null;
   return ["Live quotes", fallback, s.detail, cadence, scope].filter(Boolean).join(" · ");
+}
+
+/** The US market's live session in the live indicator's words (Status / Dashboard "Market"). */
+export function MarketSessionBadge({ session }: { session: LiveSession }) {
+  return <span className={`badge ${session === "closed" ? "neutral" : "pos"}`} data-session={session}>{SESSION_WORDS[session]}</span>;
 }
 
 /** Header indicator: LIVE · Questrade / DELAYED / MARKET CLOSED / NOT CONNECTED … (nothing while idle). */

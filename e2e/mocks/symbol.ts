@@ -40,7 +40,7 @@ export function intradayBars(sym: string, interval: IntradayInterval, range: Int
     return out;
   });
   return {
-    symbol: sym, interval, range, extended, start: `${days[0]}T09:00:00Z`, end: NOW, bars, has_extended: true, has_overnight: false,
+    symbol: sym, interval, range, extended, start: `${days[0]}T09:00:00Z`, end: NOW, bars, has_extended: true, has_overnight: false, trade_date_end: `${days[days.length - 1]}T20:00:00-05:00`,
     sources: ["questrade"], delayed: false, missing: [], problem: null, vwap_source: "computed",
   };
 }

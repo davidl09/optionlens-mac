@@ -74,10 +74,14 @@ export function vwapValues(bars: IntradayBar[], liveVwap: number | null | undefi
 
 /**
  * The VWAP for the live candles: the quote's (a regular-session VWAP) on a regular-hours chart; with extended hours
- * the newest loaded bar's, carried forward, since the quote's would leave out the extended-hours volume the line counts.
+ * the newest loaded bar's, carried forward, since the quote's would leave out the extended-hours volume the line counts
+ * — but none once the newest live candle (`candleStart`) is past the loaded bars' trade date (`tradeDateEnd`, from
+ * the engine): the next trade date's VWAP starts afresh, the chart's next reload brings it.
  */
-export function liveVwapFor(bars: IntradayBar[], extended: boolean, quoteVwap: number | null): number | null {
+export function liveVwapFor(bars: IntradayBar[], extended: boolean, quoteVwap: number | null, candleStart?: number,
+  tradeDateEnd?: string | null): number | null {
   if (!extended) return quoteVwap;
+  if (candleStart !== undefined && tradeDateEnd && candleStart >= Date.parse(tradeDateEnd)) return null;
   for (let i = bars.length - 1; i >= 0; i--) if (bars[i].vwap != null) return bars[i].vwap ?? null;
   return null;
 }

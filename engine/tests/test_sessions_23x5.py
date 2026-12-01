@@ -18,6 +18,7 @@ from optionlens.live.hub import LiveHub
 from optionlens.live.session import next_live_start, options_trade, session_at
 from optionlens.live.subscriptions import Wanted, for_sessions
 from optionlens.models import ExtendedQuote, IntradayBar
+from optionlens.repo.regular_closes import RegularCloses
 
 from .test_live import Bridge, Clock, FakeDriver
 
@@ -66,8 +67,9 @@ def test_a_week_after_the_switch(ts, expected):
 
 @pytest.mark.parametrize("ts, expected", [
     (ny(2026, 12, 24, 12, 59), ("regular", date(2026, 12, 24))),        # Christmas Eve: early close 13:00
-    (ny(2026, 12, 24, 13, 0), ("post", date(2026, 12, 24))),            # post-market as the calendar had it (to 20:00)
-    (ny(2026, 12, 24, 19, 59), ("post", date(2026, 12, 24))),
+    (ny(2026, 12, 24, 13, 0), ("post", date(2026, 12, 24))),            # post-market to 17:00
+    (ny(2026, 12, 24, 16, 59), ("post", date(2026, 12, 24))),
+    (ny(2026, 12, 24, 17, 0), None),                                    # post ends 4 h after the 13:00 close
     (ny(2026, 12, 24, 21, 0), None),                                    # no overnight session into Christmas
     (ny(2026, 12, 25, 22, 0), None),                                    # Christmas evening: Saturday next
     (ny(2026, 12, 27, 21, 0), ("overnight", date(2026, 12, 28))),
@@ -95,9 +97,9 @@ def test_before_the_switch_the_old_schedule_applies(ts, expected):
 
 def test_canada_and_options_do_not_change():
     assert kind(ny(2026, 12, 7, 22, 0), "CA") is None
-    assert kind(ny(2026, 12, 8, 5, 0), "CA") is None
+    assert sessions.live_kind_at(ny(2026, 12, 8, 5, 0), "CA") is None                # data hours only, no live session
     assert kind(ny(2026, 12, 8, 9, 30), "CA") == ("regular", date(2026, 12, 8))
-    assert [w.kind for w in sessions.windows(date(2026, 12, 8), "CA")] == ["regular"]
+    assert [w.kind for w in sessions.windows(date(2026, 12, 8), "CA")] == ["pre", "regular", "post"]
     assert options_trade("regular") and not options_trade("overnight") and not options_trade("extended")
 
 
@@ -127,9 +129,9 @@ def test_live_sessions():
 
 
 # ----------------------------------------------------------------------------- the hub
-def hub_at(ts: datetime, driver=None, basis=None):
+def hub_at(ts: datetime, driver=None, closes=None):
     clock = Clock(ts.timestamp())
-    h = LiveHub(lambda: driver, Bridge(), None, clock=clock, basis=basis)
+    h = LiveHub(lambda: driver, Bridge(), None, clock=clock, closes=closes)
     return h, clock
 
 
@@ -172,37 +174,34 @@ def test_hub_options_only_overnight_is_market_closed_and_background_runs():
 
 def test_patches_carry_the_session_and_overnight_change_is_against_the_close_that_just_closed():
     reads = []
-
-    def basis(symbols, at):
-        reads.append((symbols, at))
-        return {"AAPL": 200.0}
+    closes = RegularCloses(read=lambda day: reads.append(day) or {"AAPL": 200.0})
 
     async def go():
         d = FakeDriver()
-        h, clock = hub_at(ny(2026, 12, 7, 21, 30), d, basis)
+        h, clock = hub_at(ny(2026, 12, 7, 21, 30), d, closes)
         await h.start()
         try:
             h.subscribe("w", Wanted(frozenset({"AAPL", "MSFT"})))
-            # before the basis is read: no change rather than one against Friday's close
+            # before the closes are read: an explicit null change rather than one against Friday's close
             h.publish("questrade", {"AAPL": {"price": 210.0, "change": 15.0, "change_pct": 0.077, "prev_close": 195.0}}, {})
             first = h._pending_q["AAPL"]
-            assert first["session"] == "overnight" and "change" not in first and "prev_close" not in first
+            assert first["session"] == "overnight" and first["change"] is None and first["prev_close"] is None
             for _ in range(50):
-                if h._basis:
+                if not closes.stale(date(2026, 12, 7)):
                     break
                 await asyncio.sleep(0.01)
-            assert reads and reads[0][0] == ["AAPL", "MSFT"]
+            assert reads == [date(2026, 12, 7)]
             h.publish("questrade", {"AAPL": {"price": 211.0, "change": 16.0}, "MSFT": {"price": 400.0, "change": 3.0}}, {})
             a, m = h._pending_q["AAPL"], h._pending_q["MSFT"]
             assert (a["change"], a["prev_close"]) == (11.0, 200.0) and a["change_pct"] == pytest.approx(0.055)
-            assert m["change"] == 3.0                     # no stored close: the source's own change stands
+            assert m["change"] is None                    # no close known: unknown, never the source's own change
         finally:
             await h.stop()
     asyncio.run(go())
 
 
 def test_regular_session_patches_are_not_rebased():
-    h, _ = hub_at(ny(2026, 12, 8, 10, 0), FakeDriver(), lambda s, at: {"AAPL": 1.0})
+    h, _ = hub_at(ny(2026, 12, 8, 10, 0), FakeDriver(), RegularCloses(read=lambda day: {"AAPL": 1.0}))
     h.subscribe("w", Wanted(frozenset({"AAPL"})))
     h.publish("questrade", {"AAPL": {"price": 210.0, "change": 15.0}}, {})
     assert h._pending_q["AAPL"]["change"] == 15.0 and h._pending_q["AAPL"]["session"] == "regular"
@@ -211,7 +210,7 @@ def test_regular_session_patches_are_not_rebased():
 # ----------------------------------------------------------------------------- intraday
 def test_window_day_boundary_and_session_windows():
     sun = ny(2026, 12, 13, 22, 0)
-    assert intraday.window("1d", sun, True)[0] == ny(2026, 12, 13, 21, 0)          # Monday's trade date has started
+    assert intraday.window("1d", sun, True)[0] == ny(2026, 12, 10, 21, 0)          # Friday + Monday's night so far
     assert intraday.window("1d", sun, False)[0] == ny(2026, 12, 10, 21, 0)         # regular view: Friday (from its night)
     assert intraday.window("1d", ny(2026, 11, 29, 22, 0), True)[0] == ny(2026, 11, 27, 4, 0)   # before: Friday 04:00
     mon_noon, tue_noon = ny(2026, 12, 14, 12, 0), ny(2026, 12, 15, 12, 0)

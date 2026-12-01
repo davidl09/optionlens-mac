@@ -550,7 +550,9 @@ export function assembleQuote(symbol: string, q: QuoteSnapshot, ts: string): Ing
   if (price === null) return null;
   const ch = changeFromClose(q);
   return { symbol, price, change: ch?.change ?? null, change_pct: ch?.changePct ?? null, ts,
-    bid: q.bid, ask: q.ask, open: q.open, high: q.high, low: q.low, prev_close: q.close, volume: q.volume };
+    bid: q.bid, ask: q.ask, open: q.open, high: q.high, low: q.low, prev_close: q.close, volume: q.volume,
+    // the engine ignores an overnight quote whose last trade is from before the session (frozen post-market values)
+    ...(q.lastTime !== null ? { last_trade_at: new Date(q.lastTime).toISOString() } : {}) };
 }
 
 /** One batch of underlying stats (generic ticks 100/101/104/106 on the underlying), and the same streams' quotes. */

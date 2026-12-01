@@ -366,11 +366,13 @@ Questrade ("Stream live quotes"; it falls back to polling on its own when stream
 
 **US 23/5 trading.** Nasdaq and NYSE Arca are scheduled to trade US stocks 23 hours a day, five days a week, from
 Sunday 2026-12-06 21:00 ET (pending SIP readiness): an overnight session 21:00–04:00 ET before each US trading day,
-then pre-market, regular hours and after-hours as before, and a pause 20:00–21:00. OptionLens follows it: US stock
+then pre-market, regular hours and after-hours as before (after a 13:00 early close, after-hours ends at 17:00), and a
+pause 20:00–21:00. OptionLens follows it: US stock
 quotes stay live overnight (the header says **LIVE** with "Overnight session: stock quotes only"; **MARKET CLOSED**
 in the pause and from Friday 20:00 to Sunday 21:00), the chart's **Extended hours** view and the session VWAP start
 at 21:00 the evening before, and the **Overnight movers** report lists the overnight moves. An overnight session
-belongs to the next trading day, so its change is against the close that just happened. Options and Canadian markets
+belongs to the next trading day, so its change is against the close that just happened (blank until that close is
+known, never against an older one). The Status and Dashboard "Market" badge names the session. Options and Canadian markets
 keep their hours. The start date is one constant (`US_OVERNIGHT_FROM`, `engine/optionlens/analytics/sessions.py`).
 
 ## AI agents (MCP)

@@ -9,6 +9,7 @@ import { bridgeSummary } from "../components/Desktop";
 import { CHAIN_COLLECTION_TEXT, nextCollection } from "../components/Collection";
 import { AsOf, Async, Card, Progress } from "../components/ui";
 import { useBridgeStatus } from "../state/desktop";
+import { MarketSessionBadge } from "../live";
 import { fmt } from "../lib/format";
 import { farmsSummary, jobState, optionsSubscriptionText, readableDetail } from "../lib/status";
 
@@ -60,7 +61,7 @@ export function StatusPage() {
           <>
             <Card title="Collection">
               <StatGrid items={[
-                { label: "Market", node: <span className={`badge ${s.market_open ? "pos" : "neutral"}`}>{s.market_open ? "open" : "closed"}</span> },
+                { label: "Market", node: <MarketSessionBadge session={s.market_session} /> },
                 { label: "Last bridge push", value: s.bridge.last_push_at, fmt: "datetime", hint: "The IBKR bridge has not pushed data yet." },
                 { label: "Next collection", node: <span>{nextCollection(s)}</span>, title: CHAIN_COLLECTION_TEXT },
                 { label: "Last EOD", value: s.last_eod_date, fmt: "date", hint: "End-of-day job has not run yet." },

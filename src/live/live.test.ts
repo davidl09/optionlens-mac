@@ -62,6 +62,9 @@ describe("merge", () => {
     expect(r).toMatchObject({ bid: 10, ask: 10.4, mid: 10.2, iv: 0.27, iv_source: "questrade", greeks_source: "ibkr", itm: true, oi: 100 });
     expect(withLiveOption(row, null)).toBe(row);
     // the session VWAP and the halt flag follow the live quote (a false halt clears the badge)
+    // overnight with no known basis the engine sends explicit nulls: a stale post-market change must not stay
+    const o = withLiveQuote({ price: 1, change: 0.4, change_pct: 0.4, prev_close: 0.6 }, { price: 2, change: null, change_pct: null, prev_close: null } as never);
+    expect([o.price, o.change, o.change_pct, o.prev_close]).toEqual([2, null, null, null]);
     const h = withLiveQuote({ price: 1, vwap: 0.9, halted: true }, { vwap: 1.01, halted: false });
     expect(h).toMatchObject({ vwap: 1.01, halted: false });
   });

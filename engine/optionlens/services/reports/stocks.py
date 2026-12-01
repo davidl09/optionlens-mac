@@ -348,8 +348,8 @@ EXT_BASE_KEYS = ("name", "market_cap", "sector", "price", "change_pct", "iv30", 
 
 def questrade_extended(market: str) -> dict[str, dict]:
     """{symbol: report fields} of the newest session's stored extended-hours quotes (jobs.extended) that show a trade in
-    the window: the last trade's time inside it, or (no time sent) a last price that differs from the last
-    regular-hours trade. The extended change is measured against the last regular-hours trade; in the overnight session
+    the window: the last trade's time inside it, or (no time sent; not for the overnight session) a last price that
+    differs from the last regular-hours trade. The extended change is measured against the last regular-hours trade; in the overnight session
     (part of the next trade date) against the stored close of the session that closed before it, where stored."""
     out = {}
     rows = extended_repo.latest_session(market)
@@ -360,7 +360,9 @@ def questrade_extended(market: str) -> dict[str, dict]:
             reg = float(b.close)
         w = sessions.window(r["session_date"], market, "US")
         t = r["last_trade_at"]
-        if px is None or reg is None or w is None or not (t in w if t is not None else px != reg):
+        # without a trade time a changed price shows a trade only in pre / post (overnight it may be post-market's)
+        if px is None or reg is None or w is None or not (t in w if t is not None else
+                                                          market != "overnight" and px != reg):
             continue
         out[r["symbol"]] = {"ext_price": px, "ext_change": px - reg, "ext_change_pct": px / reg - 1.0,
                             "day_volume": r["volume"], "ext_updated": f"{(t or r['ts']).astimezone(NY):%H:%M} ET",

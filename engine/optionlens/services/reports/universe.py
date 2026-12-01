@@ -240,7 +240,7 @@ def with_live_bar(b: dict, q) -> tuple:
     dates = [d.astype("datetime64[D]").item() for d in b["date"]]
     o, h, lo, c, v = (np.asarray(b[k], float) for k in ("open", "high", "low", "close", "volume"))
     live = False
-    qd = context.quote_session(q) if q is not None and q.price else None
+    qd = context.live_bar_session(q)
     if qd is not None:
         if not dates or qd > dates[-1]:
             dates = dates + [qd]

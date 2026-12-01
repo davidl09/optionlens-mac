@@ -13,10 +13,10 @@
   option_latest rows' market fields) by the injected `persist`, so non-live views stay consistent; never archives;
 - the symbols' quotes are aggregated into 1-minute bars (live/bars.py): closed ones are handed to the injected
   `store_bars` every PERSIST_S, the rest are served by `pending_bars` (the intraday charts' latest minutes);
-- overnight change basis: in the overnight session (the US 23/5 trading, analytics/sessions.py) a quote belongs to the
-  next trade date, so its change is measured against the regular close of the session that just closed. The injected
-  `basis` reads those stored closes (in a thread, once per symbol and basis session); until it has answered for a
-  symbol its overnight patches carry no change, and where no close is stored the source's own change stands;
+- overnight session (US 23/5 trading): an underlying's patch follows analytics/overnight.py — its change is against
+  the close of the session that just closed (the injected `closes`, repo/regular_closes.py: stored closes read in a
+  thread when stale, else the regular-hours price a source reports, `regular_price`), explicitly null while none is
+  known, and a quote whose last trade (`last_trade_at`) is from before the session carries no trade fields;
 - background symbols (live/background.py, read from the injected `background` every background.REFRESH_S): while
   Questrade is usable the driver also keeps the followed symbols live that no window shows (equity quotes only, in
   their market's session, on the same one stream), so their 1-minute bars exist before a chart opens. They never
@@ -32,13 +32,14 @@ import json
 import logging
 import time
 from dataclasses import dataclass, field
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 from typing import Any, AsyncIterator, Awaitable, Callable, Iterable, Literal, Mapping, Protocol
 
 from ..models import IntradayBar
 from . import background as bg
 from .bars import MinuteBars
-from ..analytics import sessions
+from ..analytics import overnight
+from ..repo.regular_closes import RegularCloses
 from ..analytics.markets import MARKETS, market_of
 from .session import Session, next_live_start, options_trade, session_at
 from .subscriptions import EMPTY, Registry, Wanted, diff, for_sessions
@@ -90,11 +91,10 @@ class Driver(Protocol):
         ...
 
 
-def rebased(fields: Mapping[str, Any], basis: float) -> dict[str, Any]:
-    """A quote's fields with its change measured against `basis` (the previous close it is compared with)."""
-    p = fields.get("price")
-    ch = p - basis if p is not None else None
-    return {**fields, "prev_close": basis, "change": ch, "change_pct": ch / basis if ch is not None else None}
+def _when(v: Any) -> datetime | None:
+    if v is None or isinstance(v, datetime):
+        return v
+    return datetime.fromisoformat(str(v))
 
 
 def iso(ts: float | None) -> str | None:
@@ -131,16 +131,15 @@ class LiveHub:
                  clock: Callable[[], float] = time.time, session: Callable[[datetime, str], Session] = session_at,
                  store_bars: Callable[[dict[str, list[IntradayBar]]], Awaitable[None]] | None = None,
                  background: Callable[[], Iterable[str]] | None = None,
-                 basis: Callable[[list[str], datetime], Mapping[str, float]] | None = None):
+                 closes: RegularCloses | None = None):
         self._questrade_factory, self._bridge_connected = questrade, bridge_connected
         self._persist, self.clock, self._session_at = persist, clock, session
         self._store_bars = store_bars
         self._read_background = background
         self._background: frozenset[str] = frozenset()   # the followed symbols (background.compose)
         self._bg_read: asyncio.Future | None = None       # the background read in progress (a thread)
-        self._read_basis = basis
-        self._basis: dict[tuple[str, date], float | None] = {}   # (symbol, basis session) -> its stored close
-        self._basis_read: asyncio.Future | None = None             # the basis read in progress (a thread)
+        self._closes = closes
+        self._closes_read: asyncio.Future | None = None             # a stored-closes read in progress (a thread)
         self.bars = MinuteBars()
         self._questrade: Driver | None = None
         self._qtask: asyncio.Task | None = None
@@ -187,10 +186,10 @@ class LiveHub:
         for t in tasks:
             t.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
-        for read in (self._bg_read, self._basis_read):
+        for read in (self._bg_read, self._closes_read):
             if read is not None:
                 await asyncio.gather(read, return_exceptions=True)
-        self._bg_read = self._basis_read = None
+        self._bg_read = self._closes_read = None
         await self.flush()
         self._loop = None
 
@@ -274,7 +273,8 @@ class LiveHub:
     def publish(self, source: Source, quotes: Mapping[str, Fields], options: Mapping[str, Fields],
                 persist: bool = True) -> None:
         """A driver's quotes (event loop). Only changed values are passed on; every value counts as fresh data. An
-        underlying's values are tagged with its market's session (shown, not stored)."""
+        underlying's values follow the overnight rules (module doc) and are tagged with its market's session at this
+        moment (shown, not stored)."""
         now = self.clock()
         self._last_data[source] = now
         if quotes or options:
@@ -283,9 +283,10 @@ class LiveHub:
                                               (self._latest_o, self._pending_o, self._dirty_o, options)):
             for k, f in items.items():
                 f = {k2: v for k2, v in f.items() if v is not None}
+                shown = f
                 if latest is self._latest_q:
-                    f = self._overnight_change(k, f, now)
-                shown = {**f, "session": s} if latest is self._latest_q and (s := self._session_of(k)) else f
+                    f, session = self._quote_rules(k, f, now)
+                    shown = {**f, "session": session}
                 old = latest.get(k)
                 entry = {**(old or {}), **shown, "source": source, "_at": now}
                 latest[k] = entry
@@ -305,7 +306,7 @@ class LiveHub:
             return
         patches = {r["symbol"]: {k: r.get(k) for k in ("price", "change", "change_pct", "bid", "ask", "open", "high",
                                                      "low", "prev_close", "volume")} | {"delayed": bool(delayed)}
-                   for r in rows}
+                   | {"last_trade_at": r.get("last_trade_at")} for r in rows}
 
         def apply() -> None:
             if self.active == "ibkr":
@@ -325,51 +326,40 @@ class LiveHub:
         return {"symbols": syms[:MAX_BRIDGE_SYMBOLS], "interval_s": BRIDGE_INTERVAL_S,
                 "options_open": {m: options_trade(s) for m, s in self.sessions.items()}}
 
-    def _basis_key(self, symbol: str, now: float) -> tuple[str, date]:
-        market = market_of(symbol).code
-        return symbol, sessions.change_basis(datetime.fromtimestamp(now, timezone.utc), market)
-
-    def _overnight_change(self, symbol: str, f: Fields, now: float) -> Fields:
-        """`f` with its change against the overnight basis (module doc) while the symbol's market is overnight."""
-        if self._read_basis is None or self._session_of(symbol) != "overnight" or "price" not in f:
-            return f
-        key = self._basis_key(symbol, now)
-        if key not in self._basis:                        # not read yet: no change rather than a wrong one
-            return {k: v for k, v in f.items() if k not in ("change", "change_pct", "prev_close")}
-        basis = self._basis[key]
-        return rebased(f, basis) if basis else f
-
-    def _read_overnight_basis(self, symbols: Iterable[str], now: float) -> None:
-        """Start reading the overnight basis of the symbols in an overnight session that have none yet (one read at a
-        time, in a thread; a failed read leaves the sources' own change)."""
-        if self._read_basis is None or self._loop is None or self._basis_read is not None:
-            return
-        need = sorted(s for s in symbols
-                      if self._session_of(s) == "overnight" and self._basis_key(s, now) not in self._basis)
-        if not need:
-            return
-        keys = {s: self._basis_key(s, now) for s in need}
+    def _quote_rules(self, symbol: str, f: Fields, now: float) -> tuple[Fields, Session]:
+        """An underlying's fields after the overnight rules (analytics/overnight.py), and its market's session now."""
         at = datetime.fromtimestamp(now, timezone.utc)
-        self._basis_read = fut = asyncio.ensure_future(asyncio.to_thread(self._read_basis, need, at))
+        market = market_of(symbol).code
+        session = self._session_at(at, market)
+        last_trade, regular = _when(f.pop("last_trade_at", None)), f.pop("regular_price", None)
+        day = overnight.basis_day(at, market) if session == "overnight" else None
+        if day is None:
+            return f, session
+        if overnight.stale_trade(last_trade, at, market):
+            f = overnight.without_trade(f)
+        if self._closes is not None:
+            self._closes.note(day, symbol, regular)
+        if "price" in f:
+            f = overnight.rebased(f, self._closes.lookup(day, symbol, read=False) if self._closes else None)
+        return f, session
+
+    def _read_closes(self, at: datetime) -> None:
+        """While a market is in its overnight session, (re)read the stored closes its quotes change against when they
+        are stale (one read at a time, in a thread; a failed read is tried again on the next reconcile)."""
+        if self._closes is None or self._loop is None or self._closes_read is not None:
+            return
+        days = {d for m, s in self.sessions.items() if s == "overnight" and (d := overnight.basis_day(at, m))}
+        day = next((d for d in sorted(days) if self._closes.stale(d)), None)
+        if day is None:
+            return
+        self._closes_read = fut = asyncio.ensure_future(asyncio.to_thread(self._closes.load, day))
 
         def done(f: asyncio.Future) -> None:
-            self._basis_read = None
-            try:
-                got = {} if f.cancelled() else f.result()
-            except Exception:  # noqa: BLE001 - e.g. no database: the sources' own change stands
-                log.exception("live: reading the overnight change basis failed")
-                got = {}
-            days = {d for _, d in keys.values()}
-            self._basis = {k: v for k, v in self._basis.items() if k[1] in days}   # older basis sessions: done
-            self._basis.update({keys[s]: got.get(s) for s in need})
-            self._wake.set()
+            self._closes_read = None
+            if not f.cancelled() and f.exception() is not None:
+                log.error("live: reading the stored closes of %s failed: %s", day, f.exception())
         fut.add_done_callback(done)
 
-    def _session_of(self, symbol: str) -> Session | None:
-        """The current session of the symbol's market (None before the first reconcile)."""
-        return self.sessions.get(market_of(symbol).code)
-
-    # ------------------------------------------------------------------ control
     def _client(self, client_id: str) -> Client:
         c = self._clients.get(client_id)
         if c is None:
@@ -403,7 +393,7 @@ class LiveHub:
         want = for_sessions(self.registry.union(), self.sessions)
         kept = self._kept_live(want)
         self.bars.forget(set(kept.symbols))
-        self._read_overnight_basis(kept.symbols | want.symbols, now)
+        self._read_closes(at)
         q = self._driver()
         q_reason = q.usable() if q is not None else "not configured"
         active: Source | None = None

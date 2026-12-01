@@ -10,6 +10,7 @@ from importlib import metadata
 
 from ..analytics import markets
 from ..analytics.calendar import is_market_open, now_ny, prev_trading_day
+from ..live.session import session_at
 from ..config import Settings, get_settings
 from ..jobs import scheduler
 from ..jobs.calendars import CA_BACKFILL_JOB, ca_source_health, earnings_backfill_progress
@@ -143,7 +144,8 @@ def status() -> dict:
     seen = {r["id"] for r in latest}
     recent = [r for r in jobs_repo.recent_runs(50) if r["id"] not in seen]
     return {
-        "now": now, "market_open": is_market_open(now), "next_sweep_at": scheduler.next_run_at("sweep", now),
+        # market_open: the regular (options) session; market_session: the US live session, as the header pill has it
+        "now": now, "market_open": is_market_open(now), "market_session": session_at(now, "US"), "next_sweep_at": scheduler.next_run_at("sweep", now),
         "universe_size": counts["universe_size"],
         "optionable_count": options_repo.chain_coverage(_sessions_back(now.date(), COVERAGE_SESSIONS),
                                                         symbols_repo.universe_symbols(include_unoptionable=True)),

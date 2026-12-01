@@ -4,6 +4,7 @@ import pytest
 
 from optionlens.jobs import chains, ondemand, source_health
 from optionlens.net import FetchError
+from optionlens.repo.regular_closes import CLOSES
 from optionlens.services import refresh
 from optionlens.sources import cboe, chain_source, tmx, yahoo
 
@@ -50,6 +51,14 @@ def _offline_sources(monkeypatch):
     monkeypatch.setattr(yahoo, "_summary", no_yahoo)
     offline = OfflineSource()
     monkeypatch.setattr(chain_source, "REGISTRY", {"questrade": lambda: offline})
+
+
+@pytest.fixture(autouse=True)
+def _fresh_regular_closes():
+    """The overnight change basis cache is process memory: every test starts (and ends) without it."""
+    CLOSES.clear()
+    yield
+    CLOSES.clear()
 
 
 @pytest.fixture(autouse=True)

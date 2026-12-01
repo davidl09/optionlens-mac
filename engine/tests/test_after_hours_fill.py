@@ -158,7 +158,7 @@ def test_stats_fill_creates_flagged_rows_keeps_nulls_and_session_stats_replace_i
     assert m["after_hours"] is True and m["source"] == "ibkr:stats"
     assert m["close"] == 350.0 and m["volume"] == 9                   # the session's bar, not the frozen last
     assert m["call_volume"] == 300000 and m["call_oi"] is None and m["iv30"] is None      # unknown stays NULL
-    assert metrics_repo.get_metrics("F", FRI)["close"] == 12.0        # no bar stored: the pushed price
+    assert metrics_repo.get_metrics("F", FRI)["close"] is None        # no bar stored: never a later session's price
     assert vol_history_repo.last_dates("iv30", ["F"]) == {"F": FRI}
     chains.store_underlying_stats(FRI, [stat(call_volume=1)], "ibkr", after_hours=True)  # a fill refreshes a fill
     assert metrics_repo.get_metrics("AAPL", FRI)["call_volume"] == 1

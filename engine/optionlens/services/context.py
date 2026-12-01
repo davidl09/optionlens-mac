@@ -271,7 +271,7 @@ def load_bars(symbol: str, start: date | None = None, live: bool = True) -> list
         c["close"].tolist(), vols)]
     if live:
         q = quotes_repo.get_quote(sym)
-        d = quote_bar_session(q)
+        d = live_bar_session(q)
         if q and d and (not out or out[-1].date < d) and (start is None or d >= start):
             out.append(Bar(sym, d, q.open, q.high, q.low, float(q.price), q.volume))
     return out
@@ -283,20 +283,10 @@ def overnight_quote(q: Quote) -> bool:
     return q.ts is not None and sessions.kind_at(q.ts, markets.market_of(q.symbol).code) == "overnight"
 
 
-def overnight_basis(symbols: Iterable[str], at: datetime) -> dict[str, float]:
-    """The change basis of quotes taken at `at` for those of `symbols` whose market is in its overnight session then:
-    the stored regular-session close (daily bars) of sessions.change_basis, the session that closed before it (the
-    trade date is the next day). Symbols without such a close are left out (their source's previous close stands)."""
-    want: dict[date, list[str]] = {}
-    for s in symbols:
-        m = markets.market_of(s).code
-        if sessions.kind_at(at, m) == "overnight":
-            want.setdefault(sessions.change_basis(at, m), []).append(s)
-    out: dict[str, float] = {}
-    for day, syms in want.items():
-        bars = bars_repo.bars_on(day)
-        out |= {s: float(bars[s].close) for s in syms if s in bars and bars[s].close}
-    return out
+def live_bar_session(q: Quote | None) -> date | None:
+    """The session whose daily bar a stored quote stands in for (jobs._util.quote_bar_session: never an overnight
+    quote); load_bars and the report frame."""
+    return quote_bar_session(q)
 
 
 def quote_session(q: Quote) -> date | None:

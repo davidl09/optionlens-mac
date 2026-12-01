@@ -4,7 +4,7 @@ Nasdaq ("23/5", https://www.nasdaq.com/23-5-trading) and NYSE Arca (overnight se
 https://www.nyse.com/trade/equities/extended-hours-trading) are scheduled to trade US equities Sunday 21:00 to Friday
 20:00 ET from Sunday 2026-12-06 21:00 ET, pending SIP readiness. Overnight 21:00–04:00 belongs to the NEXT trade date;
 pre-market 04:00–09:30, regular 09:30–16:00 (13:00 on early-close days), post-market 16:00–20:00 (20:00 on early-close
-days too, as the calendar had it), pause 20:00–21:00. US options (OPRA) and Canadian markets (TSX / TSXV, Montréal
+days: to 17:00 after a 13:00 early close, Nasdaq ETA2025-99 / NYSE Arca's late session), pause 20:00–21:00. US options (OPRA) and Canadian markets (TSX / TSXV, Montréal
 Exchange) do not change.
 
 **The one definition**: `engine/optionlens/analytics/sessions.py`. `US_OVERNIGHT_FROM = date(2026, 12, 7)` (the trade
@@ -103,7 +103,7 @@ hours…"), pause 20:00–21:00 **MARKET CLOSED** ("resume Mon 21:00 ET"), Frida
 |---|---|---|---|
 | `engine/optionlens/analytics/intraday.py:56/64` `latest_trade_date`, `window` | 1D extended starts at 21:00 the evening before once that session started; regular view from the latest regular session; month ranges start on a trade date | C | |
 | `engine/optionlens/analytics/intraday.py:77` `is_regular` | | C (refactor) | |
-| `engine/optionlens/analytics/intraday.py:101/115` `session_windows`, `request_windows` | sources asked for every session incl. overnight (one span per trade date; the pause and weekends excluded) | C | Canadian listings: regular session only (the TSX has no other price-moving session) |
+| `engine/optionlens/analytics/intraday.py:101/115` `session_windows`, `request_windows` | sources asked for every session incl. overnight (one span per trade date; the pause and weekends excluded) | C | Canadian listings: their 04:00–20:00 data hours, as before (review item 5) |
 | `engine/optionlens/analytics/intraday.py:146` `in_sessions` | live-built 1m bars overnight | C | |
 | `engine/optionlens/analytics/intraday.py:201` `chart_gaps` | overnight hours are session hours (holes marked when unfilled), the pause and weekends never | C | via `session_windows` |
 | `engine/optionlens/analytics/intraday.py:225` `day_vwap` | VWAP per trade date: restarts at 21:00 | C | |
@@ -205,6 +205,34 @@ hours…"), pause 20:00–21:00 **MARKET CLOSED** ("resume Mon 21:00 ET"), Frida
 | `e2e/intraday.spec.ts` (extended 1D with overnight bars and overnight ticks; regular chart ignores them), `e2e/realtime.spec.ts` (pill overnight / pause), `e2e/mocks/*` | C | |
 | Existing tests dated 2026-11-17..24 (before the switch) | R | unchanged and passing: the old schedule applies before `US_OVERNIGHT_FROM` |
 
+## Review fixes (independent review of the first version)
+
+Each item has a test written first and seen failing on the reviewed head (`6b73595`; engine: 15 of the 16 tests in
+`engine/tests/test_23x5_review.py` failed there, the 16th confirms the calendar fact of item 6; renderer and bridge
+tests likewise). Commits: `R` = the refactor commit (one rule for the daily bar a stored quote stands for), `F` = the
+fix commit after it.
+
+| # | Finding | Fix | Commit | Test |
+|---|---|---|---|---|
+| 1 | `services/reports/universe.py` `with_live_bar` still made an overnight quote the day's bar | `jobs._util.quote_bar_session` (one rule; `context.live_bar_session` delegates) used by `load_bars`, `with_live_bar` and the EOD bars | R, F | `test_1_universe_reports_never_take_an_overnight_quote_as_the_days_bar` |
+| 2 | overnight change basis: missed stored closes cached all night, fallback = source's previous close (Friday's), stripped fields left a stale change in the renderer | `analytics/overnight.py` (the rules) + `repo/regular_closes.py` (stored closes re-read every 5 min, else the observed regular-hours price: closing snapshot, Questrade `lastTradePriceTrHrs`), explicit nulls without a basis; renderer `withLiveQuote` applies the nulls | F | `test_2_overnight_change_never_uses_the_sources_previous_close`, `test_2_stored_quotes_are_rebased_where_every_write_passes`; `test_sessions_23x5.py::test_patches_carry_the_session_and_overnight_change…` (the old "source's change stands" assertion corrected); `src/live/live.test.ts` (null change) |
+| 3 | a late EOD built the daily bar from the overnight quote; post-market prints as close | `jobs/chains.py` `store_quote_bars`: close = the session's own metrics close (closing snapshot), else the quote; never a later session's quote | F | `test_3_a_late_eod_builds_the_bar_from_the_closing_snapshot_not_an_overnight_quote` |
+| 4 | quote writes outside the hub stored unrebased overnight changes; fills took an overnight price as the close | the rules applied in `quotes_repo.upsert_quotes` / `merge_quotes` (every stored quote: chain stores, ingest, live persistence; ingest's own copy removed); `chain_metrics_row` / `stats_row` after-hours fills take close / change / volume only from the session bar | F | `test_2_stored_quotes_are_rebased_where_every_write_passes`, `test_4_an_after_hours_fill_never_takes_an_overnight_price_as_the_close`; `test_after_hours_fill.py` (a fill without a bar: no close) |
+| 5 | Canadian bar fetching narrowed to 09:30–16:00 | `sessions.windows` gives Canada `pre` / `post` data hours (04:00–20:00, as before); `sessions.live` / `live_kind_at` keep its live session regular-only | F | `test_5_canadian_bars_keep_the_04_to_20_window_and_the_live_session_stays_regular` |
+| 6 | post-market ran to 20:00 after an early close | `POST_LENGTH` 4 h after the close (17:00 after 13:00); no overnight session follows any early close 2026–2040 | F | `test_6_after_an_early_close_post_market_ends_at_17`, `test_6_no_overnight_session_follows_an_early_close` |
+| 7 | Status / Dashboard "Market" said closed overnight | `GET /api/status` `market_session`; `MarketSessionBadge` with `SESSION_WORDS` (`src/live/session.ts`) | F | `test_7_status_says_the_session_as_the_pill_does`, `src/live/session.test.ts` |
+| 8 | extended chart carried the old day's VWAP onto overnight live candles | bars carry `trade_date_end` (engine); `liveVwapFor` gives none past it | F | `test_8_bars_say_where_their_trade_date_ends`, `src/live/candles.test.ts` (next trade date) |
+| 9 | 1D extended dropped Monday at 21:00 | in the overnight session the extended 1D/5D add the trade date that just closed | F | `test_9_the_1d_extended_view_keeps_the_previous_trade_date_overnight`; `test_intraday.py` overnight test |
+| 10 | full-day `bars_on` per IBKR push | `RegularCloses` caches per basis session (TTL 5 min) | F | `test_10_the_basis_is_read_once_per_basis_date` |
+| 11 | session tag from the last reconcile | `LiveHub._quote_rules`: the injected session at the tick's own time | F | `test_11_a_tick_is_tagged_with_the_session_at_its_own_time` |
+| 12 | overnight movers without a trade time | an overnight row needs `last_trade_at` inside the session | F | `test_12_an_overnight_mover_needs_an_overnight_trade_time` |
+| 13 | stale `IntradayBar.vwap` comment | corrected | F | — |
+| 14 | stale last trades taken as overnight ticks | `overnight.stale_trade` in the hub and `merge_quotes`; Questrade patches carry `last_trade_at`, the bridge pushes TWS tick 45 / 88 | F | `test_14_a_quote_whose_last_trade_is_from_an_earlier_session_is_no_overnight_tick`, `electron/bridge/jobs.test.ts` `assembleQuote` |
+
+Remaining, noted: `repo/options.write_option_eod` still takes the archive's underlying price from `quotes_latest`, so an
+archive written by a late EOD (after 21:00) for chains not archived at their closing snapshot carries the overnight
+price as `underlying`; the closing snapshot path archives at once and is unaffected.
+
 ## Count
 
 Inventory rows: 59 changed (the 5 consolidated duplicates are among them) and 49 reviewed and left unchanged, each
@@ -216,4 +244,3 @@ with its reason above.
   session; whether IBKR's SMART snapshots include Nasdaq / Arca overnight quotes; how their day volume resets). Every
   path accepts overnight data when it comes and shows nothing wrong when it does not.
 - Whether a holiday's evening has an overnight session before the next trading day (modelled: yes, as on Sunday).
-- The post-market end on early-close days is kept at 20:00 as the calendar had it.

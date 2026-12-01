@@ -11,7 +11,7 @@ import { StatValue } from "../components/StatGrid";
 import { CollectionTimes, PopulationNote } from "../components/Collection";
 import { AfterHoursBadge, AsOf, Async, Card, EmptyNotice, Segmented } from "../components/ui";
 import { fmt, plural, shortSector, signClass } from "../lib/format";
-import { Flash, isFlowing, useLive, useLiveQuote, useLiveStatus } from "../live";
+import { Flash, isFlowing, MarketSessionBadge, useLive, useLiveQuote, useLiveStatus } from "../live";
 import { withLiveQuote } from "../live/merge";
 
 function Sparkline({ values, width = 96, height = 30 }: { values: number[]; width?: number; height?: number }) {
@@ -122,7 +122,7 @@ function Freshness({ m, status }: { m: MarketOverview; status: Status | null }) 
       <div className="fresh">
         <div><span className="muted">Overview</span> <AsOf ts={m.asof} /></div>
         {status && <>
-          <div><span className="muted">Market</span> <span className={`badge ${status.market_open ? "pos" : "neutral"}`}>{status.market_open ? "open" : "closed"}</span></div>
+          <div><span className="muted">Market</span> <MarketSessionBadge session={status.market_session} /></div>
           <div><span className="muted">Collection</span> <CollectionTimes /></div>
           <div><span className="muted">IV history</span> <b>{status.iv_history_days}</b> {plural(status.iv_history_days, "day")} · <span className="muted">EOD chains</span> <b>{status.option_eod_days}</b> {plural(status.option_eod_days, "day")}</div>
         </>}

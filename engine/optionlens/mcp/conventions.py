@@ -52,7 +52,7 @@ CONVENTIONS = """\
   value is not from the last session.
 
 ## Live vs stored
-- While a symbol's market is open (US stocks: 04:00-20:00 ET, and with US 23/5 trading from Sunday 2026-12-06 21:00 ET
+- While a symbol's market is open (US stocks: 04:00-20:00 ET (to 17:00 after a 13:00 early close), and with US 23/5 trading from Sunday 2026-12-06 21:00 ET
   also the overnight session 21:00-04:00 ET, which belongs to the NEXT trade date: its change is against the close that
   just happened; US options 09:30-close; Canada: 09:30-close), values on the user's screen update live (live_status,
   live_quotes). Other tools read the

@@ -311,9 +311,12 @@ OPTION_LIVE_FIELDS = ("bid", "ask", "mid", "last", "volume", "oi", "iv", "delta"
 
 def live_quote(q: Mapping, symbol: str, prev_close: float | None, at: datetime) -> dict:
     """An equity / index Level 1 quote -> the live patch of `symbol` ({QUOTE_LIVE_FIELDS..., delayed}); the same
-    reading as parse_quote (a live price is the last trade, else the mid)."""
+    reading as parse_quote (a live price is the last trade, else the mid). For the overnight rules
+    (analytics/overnight.py, applied by the live hub): `regular_price` (lastTradePriceTrHrs, the last regular-hours
+    trade) and `last_trade_at` (lastTradeTime)."""
     p = parse_quote(q, symbol, prev_close, at, final=False)
-    return {**{k: getattr(p, k) for k in QUOTE_LIVE_FIELDS}, "delayed": bool(p.delayed)}
+    return {**{k: getattr(p, k) for k in QUOTE_LIVE_FIELDS}, "delayed": bool(p.delayed),
+            "regular_price": _price(q.get("lastTradePriceTrHrs")), "last_trade_at": _ts(q.get("lastTradeTime"))}
 
 
 def live_option(symbol: str, c: Listed, q: Mapping) -> dict:

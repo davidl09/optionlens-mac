@@ -45,7 +45,8 @@ export type IntradayInterval = "1m" | "5m" | "15m" | "1h";
 export type IntradayRange = "1d" | "5d" | "1m" | "3m";
 export interface IntradayBar {
   ts: ISODateTime; open: number; high: number; low: number; close: number; volume: number | null;   // ts: the bar's start
-  /** The session VWAP after this bar (regular hours only; null in extended hours / without volume). */
+  /** The trade date's VWAP after this bar (regular-hours bars only unless the chart shows extended hours, then from the
+   * trade date's first session); null where it does not count and without volume. */
   vwap?: number | null;
 }
 export interface TimeSpan { start: ISODateTime; end: ISODateTime }
@@ -60,6 +61,9 @@ export interface IntradayBars {
   has_extended: boolean;            // the stored bars include extended-hours ones (the toggle is offered)
   /** The bars shown include overnight-session ones (US 23/5 trading: 21:00 the evening before to 04:00 ET). */
   has_overnight: boolean;
+  /** Where the newest bar's trade date ends (its last session's end): later live candles belong to the next trade
+   * date and its VWAP; null without bars. */
+  trade_date_end: ISODateTime | null;
   sources: DataSource[];            // of the bars shown, most bars first
   delayed: boolean | null;          // null: unknown or mixed
   missing: TimeSpan[];              // spans no engine-side source could fill (the desktop app asks the IBKR bridge)
@@ -92,9 +96,13 @@ export interface VolumeProfile {
 }
 
 // ---------------- status ----------------
+/** A market's live session (the engine's analytics/sessions.py): pre-market / after-hours are "extended". */
+export type LiveSession = "regular" | "extended" | "overnight" | "closed";
 export interface JobRun { job: string; started_at: ISODateTime; finished_at: ISODateTime | null; ok: boolean | null; detail: string | null }
 export interface Status {
   now: ISODateTime; market_open: boolean; next_sweep_at: ISODateTime | null;
+  /** The US live session now, as the header's live indicator has it (market_open: the regular session only). */
+  market_session: LiveSession;
   universe_size: number;
   optionable_count: number;           // universe symbols with a chain stored in the last 5 sessions
   options_listed_count?: number;      // universe symbols a chain source showed to list options (a chain was stored)
@@ -160,7 +168,7 @@ export interface QuestradeLiveDiagnostics {
 /** GET /api/live/status: the live status (as on the live channel) plus the Questrade driver's details (null without Questrade). */
 export interface LiveStatusReport {
   state: "live" | "delayed" | "connecting" | "stale" | "market_closed" | "not_connected" | "idle";
-  source: "questrade" | "ibkr" | null; session: "regular" | "extended" | "overnight" | "closed"; mode: "poll" | "stream" | "snapshots" | null;
+  source: "questrade" | "ibkr" | null; session: LiveSession; mode: "poll" | "stream" | "snapshots" | null;
   interval_s: number | null; fallback: string | null; symbols: number; contracts: number; detail: string | null;
   /** Followed symbols (portfolio, watchlists, recently opened) no window shows, kept live for their 1-minute bars
    * (INTEGRATION.md §9 "Background symbols"). Absent from older engines. */

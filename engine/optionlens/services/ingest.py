@@ -30,7 +30,6 @@ from ..repo import user as user_repo
 from ..repo import vol_history as vol_history_repo
 from ..sources.osi import format_osi
 from .. import live
-from ..live.hub import rebased
 from . import context as ctx
 from .errors import BadRequest, NotFound
 
@@ -190,12 +189,9 @@ def index_bars(body: dict, now: datetime | None = None) -> dict:
 
 def quotes(body: dict, now: datetime | None = None) -> dict:
     """Upsert quotes field-wise (quotes_repo.merge_quotes): pushed fields replace the stored quote's, others are
-    kept; a push older than the stored quote is ignored. Live subscribers get them too (live.hub). A quote of the
-    overnight session changes against the close of the session that just closed (context.overnight_basis), whatever
-    previous close the source sent."""
+    kept; a push older than the stored quote is ignored. Live subscribers get them too (live.hub). The overnight
+    rules (analytics/overnight.py: change basis, stale trades) apply where every quote is stored (repo/quotes.py)."""
     rows = [{**q, "symbol": normalize_symbol(q["symbol"])} for q in body["quotes"]]
-    basis = ctx.overnight_basis([r["symbol"] for r in rows], now or datetime.now(timezone.utc))
-    rows = [rebased(r, basis[r["symbol"]]) if r["symbol"] in basis and r.get("price") is not None else r for r in rows]
     n = quotes_repo.merge_quotes(rows, body["source"], body["delayed"])
     live.instance().ingested_quotes(body["source"], body["delayed"], rows)
     bridge_repo.record_push(now or datetime.now(timezone.utc))

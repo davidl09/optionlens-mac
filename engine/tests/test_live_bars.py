@@ -83,7 +83,7 @@ async def test_the_hub_builds_bars_from_published_quotes_and_hands_closed_ones_o
 
     async def store_bars(b):
         stored.append(b)
-    h = LiveHub(lambda: None, lambda: False, None, clock=lambda: t[0], session=lambda _ts: "regular",
+    h = LiveHub(lambda: None, lambda: False, None, clock=lambda: t[0], session=lambda _ts, _market="US": "regular",
                 store_bars=store_bars)
     for price, vol, dt in ((200.0, 5000, 10), (200.4, 5100, 30), (200.1, 5100, 35), (199.9, 5300, 55), (200.6, 5400, 61)):
         t[0] = at(11, 0, dt)

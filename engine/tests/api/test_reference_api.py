@@ -185,7 +185,7 @@ def test_extended_collection_only_in_the_windows(monkeypatch, seeded):
     monkeypatch.setattr(extended_job.hooks, "on_halt_change", [lambda d, s: fired.append(s)])
     day = cal.next_trading_day(date(2026, 11, 26))                                 # a trading day
     assert asyncio.run(extended_job.collect(datetime.combine(day, time(12, 0), NY))).startswith("skipped")
-    msg = asyncio.run(extended_job.collect(datetime.combine(day, time(17, 0), NY)))
+    msg = asyncio.run(extended_job.collect(datetime.combine(day, time(16, 30), NY)))   # an early close: post to 17:00
     assert msg == f"questrade: 1 post-market quotes of {len(calls[0])} symbols" and {"AAPL", "XYZ"} <= set(calls[0])
     assert fired == [["XYZ"]]                                                       # XYZ halted: alerts evaluate now
 

@@ -100,9 +100,9 @@ def instance() -> LiveHub:
     global _hub
     if _hub is None:
         from .persist import persist, store_bars
-        from ..services.context import overnight_basis
+        from ..repo.regular_closes import CLOSES
         _hub = LiveHub(_questrade_driver, _BridgeCheck(), persist, store_bars=store_bars, background=_followed,
-                       basis=overnight_basis)
+                       closes=CLOSES)
     return _hub
 
 

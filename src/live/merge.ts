@@ -9,6 +9,8 @@ export function withLiveQuote<T extends object>(q: T, f: LiveFields | null): T {
   if (!f) return q;
   const out = { ...q } as Record<string, unknown>;
   for (const k of ["price", "change", "change_pct", "bid", "ask", "open", "high", "low", "volume", "vwap", "halted"] as const) if (has(f, k)) out[k] = f[k];
+  // the change fields may be sent as null (overnight, no basis known yet): a stale change must not stay
+  for (const k of ["change", "change_pct", "prev_close"] as const) if (k in f && f[k] === null) out[k] = null;
   if (f.ts) out.ts = f.ts;
   if (f.source) out.source = f.source;
   if (f.delayed !== undefined) out.delayed = f.delayed;

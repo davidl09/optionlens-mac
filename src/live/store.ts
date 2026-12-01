@@ -2,11 +2,13 @@
 // the window's one subscription) and the latest live values per symbol / OSI, with per-key listeners so a patch
 // re-renders only the cells that show that key; and the intraday charts' live candles per series, kept for the
 // window's lifetime. Pure: the network side is connection.ts.
+import type { LiveSession } from "../api/types";
 import type { LiveCandle } from "./candles";
+
+export type { LiveSession };
 
 export type LiveState = "live" | "delayed" | "connecting" | "stale" | "market_closed" | "not_connected" | "idle";
 
-export type LiveSession = "regular" | "extended" | "overnight" | "closed";
 
 export interface LiveStatus {
   state: LiveState;
@@ -25,8 +27,9 @@ export interface LiveStatus {
 
 /** Fields of one live key as the engine patches them (only those it has), plus where / when they came from. */
 export interface LiveFields {
-  price?: number; change?: number; change_pct?: number; bid?: number; ask?: number; mid?: number; last?: number;
-  open?: number; high?: number; low?: number; prev_close?: number; volume?: number; oi?: number;
+  /** change / change_pct / prev_close: null when the engine knows none (an overnight quote before its basis is known). */
+  price?: number; change?: number | null; change_pct?: number | null; bid?: number; ask?: number; mid?: number; last?: number;
+  open?: number; high?: number; low?: number; prev_close?: number | null; volume?: number; oi?: number;
   iv?: number; delta?: number; gamma?: number; theta?: number; vega?: number;
   delayed?: boolean; source?: "questrade" | "ibkr"; ts?: string;
   /** Underlyings: the session VWAP and the halt flag as Questrade reports them. */

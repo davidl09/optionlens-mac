@@ -8,7 +8,7 @@ import { NO_CHAIN, SPOT } from "./symbol";
 
 export function status(): Status {
   return {
-    now: NOW, market_open: true, next_sweep_at: "2026-11-19T16:00:00-05:00", universe_size: 1124, optionable_count: 1098,
+    now: NOW, market_open: true, market_session: "regular", next_sweep_at: "2026-11-19T16:00:00-05:00", universe_size: 1124, optionable_count: 1098,
     options_listed_count: 1110, no_options_count: 14,
     last_sweep_at: NOW, last_eod_date: "2026-11-18", iv_history_days: 12, option_eod_days: 11, earnings_backfill_progress: 0.64, earnings_backfill_ca_progress: 0.3,
     row_counts: { symbols: 1124, daily_bars: 2_712_000, option_eod: 9_870_000, metrics_daily: 13_400, earnings: 41_200 },
