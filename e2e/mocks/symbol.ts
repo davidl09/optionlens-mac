@@ -2,7 +2,7 @@
 import type {
   Activity, BacktestResult, BacktestTrade, Bar, Chain, ContractHistory, Dividends, Earnings, EarningsStrategyResult, Events, ExpiryInfo,
   Fundamentals, Gex, GexRange, ImpliedMoves, Insiders, IntradayBars, IntradayInterval, IntradayRange, NewsItem, OpenInterest, OptionRow, PriceAction, Profile, Quote, ReportResult, Seasonality, Skew, IvSurface, SurfaceCell, SurfaceMode, SurfaceRows,
-  IvHvZ, KeyStats, StraddleInfo, SymbolSummary, TradeIdea, TradeIdeas, VolSeasonality, Volatility,
+  IvHvZ, KeyStats, StraddleInfo, SymbolSummary, TradeIdea, TradeIdeas, VolSeasonality, Volatility, VolumeProfile,
 } from "../../src/api/types";
 import { addDays, between, NOW, pick, reseed, rnd, round, rowsFor, SYMBOLS, TODAY, tradingDays, walk } from "./gen";
 
@@ -42,6 +42,47 @@ export function intradayBars(sym: string, interval: IntradayInterval, range: Int
   return {
     symbol: sym, interval, range, extended, start: `${days[0]}T09:00:00Z`, end: NOW, bars, has_extended: true,
     sources: ["questrade"], delayed: false, missing: [], problem: null, vwap_source: "computed",
+  };
+}
+
+/** Like the engine's /volume-profile: 60 bins, each bar's volume spread evenly over its low–high, daily bars from 6m
+ * on, POC and the 70% value area grown by pairs of bins. Intraday from the range's default chart interval (the engine
+ * uses its finest stored bars; here each interval is its own random walk, so the chart's bars keep the levels in
+ * view). */
+export function volumeProfile(sym: string, range: string, extended: boolean): VolumeProfile {
+  const intervals: Record<string, IntradayInterval> = { "1d": "1m", "5d": "5m", "1m": "15m", "3m": "1h" };
+  const interval = intervals[range];
+  const rows: { open: number; high: number; low: number; close: number; volume: number | null }[] = interval
+    ? intradayBars(sym, interval, range as IntradayRange, extended).bars : bars(sym, range);
+  const n = 60;
+  const lo = Math.min(...rows.map((r) => r.low));
+  const hi = Math.max(...rows.map((r) => r.high));
+  const size = (hi - lo) / n;
+  const up = new Array<number>(n).fill(0);
+  const down = new Array<number>(n).fill(0);
+  for (const r of rows) {
+    const into = r.close >= r.open ? up : down;
+    for (let i = 0; i < n; i++) {
+      const a = lo + i * size, b = a + size;
+      const share = r.high > r.low ? Math.max(0, Math.min(b, r.high) - Math.max(a, r.low)) / (r.high - r.low) : (r.low >= a && (r.low < b || i === n - 1) ? 1 : 0);
+      into[i] += share * (r.volume ?? 0);
+    }
+  }
+  const vol = up.map((u, i) => u + down[i]);
+  const total = vol.reduce((a, b) => a + b, 0);
+  const poc = vol.indexOf(Math.max(...vol));
+  let first = poc, last = poc, inside = vol[poc];
+  while (inside < 0.7 * total && (first > 0 || last < n - 1)) {
+    const above = last < n - 1 ? vol.slice(last + 1, last + 3).reduce((a, b) => a + b, 0) : -1;
+    const below = first > 0 ? vol.slice(Math.max(first - 2, 0), first).reduce((a, b) => a + b, 0) : -1;
+    if (above >= below) { last = Math.min(n - 1, last + 2); inside += above; } else { first = Math.max(0, first - 2); inside += below; }
+  }
+  return {
+    symbol: sym, range, extended: interval ? extended : false, interval: interval ?? "1d", approximate: !interval, bars: rows.length,
+    start: null, end: null, sources: interval ? ["questrade"] : [], missing: [], problem: null,
+    bins: vol.map((v, i) => ({ low: lo + i * size, high: lo + (i + 1) * size, volume: v, up_volume: up[i], down_volume: down[i] })),
+    total_volume: total, bin_size: size, poc: lo + (poc + 0.5) * size, value_area_high: lo + (last + 1) * size, value_area_low: lo + first * size,
+    value_area_volume: vol.slice(first, last + 1).reduce((a, b) => a + b, 0), value_area_share: 0.7,
   };
 }
 

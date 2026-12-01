@@ -299,6 +299,19 @@ Filters: all expiries, 0–1 DTE, this week, ≤ 30 DTE or one expiry; strikes w
 interest updates once a day (intraday 0DTE flow is not in it), and only the stored expiries and strikes count.
 `GET /api/symbol/{sym}/gex?expiries=all|near|week|30d|YYYY-MM-DD&range=15|25|all`.
 
+## Volume profile
+
+Symbol → Chart → **Volume profile** (a toggle chip beside the SMAs, off until you turn it on; the choice is remembered)
+draws the volume traded at each price over the range shown as horizontal bars on the price axis, anchored to the
+plot's right edge under the candles: the **POC** (point of control, the price with the most volume) as a solid line
+and the **value area** (VAL–VAH, the band around the POC holding 70% of the volume) as dashed lines, its bins drawn
+stronger. Each bar's volume is spread evenly over its low–high into 60 equal price bins; green/red splits it by bars
+closing up / down (a buy/sell proxy, not trades at the bid or ask). Hovering the profile adds the bin's price range,
+volume and share of the total to the tooltip. It is built from the finest bars stored for the whole range, whatever
+interval the chart shows: 1-minute bars for 1D and 5D, 5-minute for 1M, 15-minute for 3M (extended hours with the
+chart's toggle; the minutes built from live quotes included, refreshed every minute while live), and daily bars from
+6M on (approximate: a day's volume spread over its whole range). `GET /api/symbol/{sym}/volume-profile?range=…`.
+
 ## IV/HV z-score
 
 Key stats, the Volatility page and the IV rankings / IV vs HV reports show **IV/HV z (1y)**: today's IV30 / HV20 (the

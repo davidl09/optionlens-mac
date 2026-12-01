@@ -405,7 +405,7 @@ Tabs (left nav grouped like: Stock · Options · Volatility · Earnings · Tools
   implied move, days), next ex-div (date, amount, yield)), returns row (1d,5d,1m,3m,6m,YTD,1y,3y),
   support/resistance levels, mini charts: price 1y + IV30 vs HV20, top 3 trade ideas.
 - **chart**: candlestick + volume, ranges 1m/3m/6m/1y/3y/5y/10y, SMA 20/50/200 toggles, earnings
-  and ex-div markers.
+  and ex-div markers, a volume profile toggle (volume at price on the price axis, POC and value area).
 - **price-action** / **history**: daily table (date, O,H,L,C, %chg, gap%, range%, volume, rel vol),
   stats (avg daily |move|, up-day %, avg gap, largest moves), intraday vs overnight returns, CSV.
 - **dividends**: history table, yield, annual rate, frequency, growth (1y/3y/5y CAGR), next ex,
@@ -499,6 +499,7 @@ GET  /api/search?q=                               SymbolRef[] (max 20; prefix ma
 GET  /api/market/overview                         MarketOverview
 GET  /api/symbol/{sym}/summary                    SymbolSummary
 GET  /api/symbol/{sym}/bars?range=1m|3m|6m|1y|3y|5y|10y|max   Bar[]
+GET  /api/symbol/{sym}/volume-profile?range=1d&extended=0&bins=60   VolumeProfile (INTEGRATION.md §5)
 GET  /api/symbol/{sym}/price-action?range=1y      PriceAction
 GET  /api/symbol/{sym}/chain?expiry=              Chain (expiry default = nearest ≥ today)
 GET  /api/symbol/{sym}/activity?expiry=           Activity

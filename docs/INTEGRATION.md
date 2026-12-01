@@ -228,6 +228,29 @@ Unchanged from the API contract in optionlens-mac `src/api/types.ts` (same paths
   Intraday SMAs are over the loaded bars
   ("SMA 20 (bars)"); earnings / dividend markers are drawn on daily ranges only; the time axis has one slot per bar
   (nights and weekends collapsed).
+- **Volume profile**: `GET /api/symbol/{sym}/volume-profile?range=1d|5d|1m|3m|6m|1y|3y|5y|10y|max&extended=0|1&bins=N`
+  → `VolumeProfile` (types.ts): volume at price over the chart's range. A separate endpoint rather than an option of
+  `/bars` because it is built from other bars than the chart shows (the finest stored interval for the whole window,
+  so the profile does not change with the chart's interval) and answers a small aggregate instead of bars. 1d and 5d
+  from 1m bars (kept 10 days), 1m from 5m (60 days), 3m from 15m (a year), loaded exactly as `/bars?interval=…`
+  loads them (missing spans fetched, live-built bars after the source's newest one, regular hours unless `extended`;
+  spans no engine-side source could fill come back as `missing` and the desktop app asks the IBKR bridge for them as
+  for the chart, one shared request when both want the same spans); 6m and longer from the daily bars (today's from
+  the live quote), `interval: "1d"`, `approximate: true`, `extended` ignored. `bins` (default 60, 10–200; else 422)
+  equal-width bins from the bars' lowest low to highest high (a range that never moved: ±$0.005). Each bar's volume
+  is spread uniformly over its [low, high] (a bar with high = low puts it all in the bin holding its price; missing
+  volume counts as 0), so the bins sum to `total_volume`; `up_volume` / `down_volume` split it by the bar's close ≥ open
+  (a buy/sell-side proxy, not aggressor data). `poc` = the middle of the bin with the most volume (the lowest on a
+  tie); value area = the contiguous bins around the POC holding `value_area_share` (70%) of the volume, grown the
+  standard way: each step adds the two bins just above or the two just below, whichever pair holds more volume (above
+  on a tie; one side alone at an edge); `value_area_high` / `value_area_low` are its outer bin edges. Without bars or
+  volume: `bins` empty, levels null. Unknown symbol: 404, as `/bars`. The chart (toggle "Volume profile", remembered
+  in local storage) draws the bins as a custom series on a hidden 0–1 x axis of the price grid with an empty y
+  dimension, so it follows the price axis (zoom, live updates) without widening it or being filtered by the bars'
+  zoom: anchored to the plot's right edge under the candles, the longest bin a quarter of the plot wide, up volume next
+  to the edge and down volume beyond it, value-area bins stronger; POC solid and VAH / VAL dashed mark lines,
+  labelled; hovering the profile's area adds the bin under the pointer to the tooltip. It reloads with the intraday
+  bars (every 60 s while quotes flow).
 - **Markets** (SPEC §3 "Symbols and markets"): `SymbolRef`, `SymbolSummary` and profile peers carry `market` ("US" |
   "CA"), `exchange` ("TSX" | "TSXV" | null) and `currency` ("USD" | "CAD"); report and watchlist rows of a symbol carry
   `currency`. Universe reports take `market` (US default / CA / all; aggregates US / CA; US-only sources none, SPEC §7).

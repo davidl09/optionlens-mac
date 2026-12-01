@@ -142,6 +142,7 @@ export function AboutPage() {
         <ul className="prose-list">
           <li><b>“Large volume contracts”</b> lists contracts whose <i>total daily volume</i> is large. It cannot tell one big trade from many small ones.</li>
           <li><b>Net delta</b> is volume × delta summed across contracts. It does not know whether each trade was a buy or a sell, so it is not directional flow.</li>
+          <li>The chart's <b>volume profile</b> spreads each bar's volume evenly over its low–high, and splits it green/red by whether the bar closed up or down — not by trades at the bid or ask. From 6M on it is built from daily bars, so it is approximate.</li>
           <li><b>Unusual option volume</b> compares today's total volume with the symbol's recent average; it is not trade-level detection.</li>
           <li>Earnings strategy and option backtests mix real and model prices; check the real/model counts on each result.</li>
           <li>The calculator's <b>earnings IV crush</b> is a model: it splits the ATM term structure into a base IV and one earnings jump, and values each leg at its base IV after the reaction session. Skew changes and a crush larger or smaller than the term structure implies are not modelled; switch it off above the chart to compare.</li>

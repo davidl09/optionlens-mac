@@ -57,19 +57,27 @@ export interface EChartProps {
   ariaLabel?: string;
   /** Keep the user's zoom (dataZoom start/end, in %) when the option changes, e.g. on live updates. */
   keepZoom?: boolean;
+  /** The pointer moved over the chart (pixels from its top left; null: it left): called before the chart's own
+   * handlers (tooltip, axis pointer), so a tooltip formatter can read what it stored. */
+  onPointer?: (chart: echarts.ECharts, at: { x: number; y: number } | null) => void;
 }
 
-export function EChart({ option, height = 260, onClick, ariaLabel, keepZoom = false }: EChartProps) {
+export function EChart({ option, height = 260, onClick, ariaLabel, keepZoom = false, onPointer }: EChartProps) {
   const el = useRef<HTMLDivElement>(null);
   const chart = useRef<echarts.ECharts | null>(null);
   const clickRef = useRef(onClick);
   clickRef.current = onClick;
+  const pointerRef = useRef(onPointer);
+  pointerRef.current = onPointer;
 
   useEffect(() => {
     if (!el.current) return undefined;
     const c = echarts.init(el.current, undefined, { renderer: "canvas" });
     chart.current = c;
     c.on("click", (p) => clickRef.current?.(p as ChartClick));
+    // registered before the first setOption: ahead of the tooltip's and axis pointer's own listeners
+    c.getZr().on("mousemove", (e) => pointerRef.current?.(c, { x: e.offsetX, y: e.offsetY }));
+    c.getZr().on("globalout", () => pointerRef.current?.(c, null));
     const ro = new ResizeObserver(() => c.resize());
     ro.observe(el.current);
     return () => { ro.disconnect(); c.dispose(); chart.current = null; };

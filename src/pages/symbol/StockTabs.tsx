@@ -1,7 +1,7 @@
 // Stock group: chart, price action, dividends.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../api/client";
-import type { Bar, ColumnDef, IntradayBar, IntradayBars, PriceAction, ReportRow } from "../../api/types";
+import type { Bar, ColumnDef, IntradayBar, IntradayBars, IntradayInterval, PriceAction, ReportRow, TimeSpan } from "../../api/types";
 import { useApi } from "../../api/useApi";
 import { type CandleSeries, CandlesVolume, ChartMarker, dailySeries, SMA_LENGTHS, type SmaLength, smasWithData } from "../../components/charts/Candles";
 import { LineChart, LineSeries } from "../../components/charts/Charts";
@@ -20,18 +20,20 @@ import { withLiveBar } from "../../live/merge";
 import { useQueryValue, useSym } from "./shared";
 import { useMoney } from "../../components/Money";
 import { gapText, layoutGaps, spread, type GapLayout } from "../../lib/chartGaps";
+import { loadPref, savePref } from "../../lib/storage";
+import { levelLabels, profileOverlay, type ProfileOverlay } from "../../lib/volumeProfile";
 
 /** The candles with today's bar following the live price (at most once a second; only while quotes flow). */
-function LiveDailyCandles({ sym, bars, smas, markers }: { sym: string; bars: Bar[]; smas: SmaLength[]; markers: ChartMarker[] }) {
+function LiveDailyCandles({ sym, bars, smas, markers, profile }: { sym: string; bars: Bar[]; smas: SmaLength[]; markers: ChartMarker[]; profile: ProfileOverlay | null }) {
   useLive({ symbols: [sym] });
   const flowing = isFlowing(useLiveStatus());
   const patch = useThrottled(useLiveQuote(sym), 1000);
   const shown = useMemo(() => (flowing ? withLiveBar(bars, patch, todayNY()) : bars), [bars, patch, flowing]);
   const series = useMemo(() => dailySeries(shown, smas, markers), [shown, smas, markers]);
-  return <CandlesVolume series={series} live />;
+  return <CandlesVolume series={series} live profile={profile} />;
 }
 
-function DailyChart({ sym, range, smas }: { sym: string; range: string; smas: SmaLength[] }) {
+function DailyChart({ sym, range, smas, profile }: { sym: string; range: string; smas: SmaLength[]; profile: ProfileOverlay | null }) {
   const bars = useApi(() => api.bars(sym, range), [sym, range]);
   const events = useApi(() => api.events(sym), [sym]);
   const markers = useMemo<ChartMarker[]>(() => (events.data?.items ?? [])
@@ -43,7 +45,7 @@ function DailyChart({ sym, range, smas }: { sym: string; range: string; smas: Sm
       const missing = smas.filter((n) => !smasWithData(b, [n]).length);
       return (
         <>
-          <LiveDailyCandles sym={sym} bars={b} smas={smas} markers={markers} />
+          <LiveDailyCandles sym={sym} bars={b} smas={smas} markers={markers} profile={profile} />
           <div className="legend-note small muted">
             <span className="dot e" /> E = earnings · <span className="dot d" /> D = ex-dividend · SMAs use the full stored price history
             {missing.length > 0 && <> · {missing.map((n) => `SMA ${n}`).join(", ")}: not enough stored history yet</>}
@@ -54,21 +56,35 @@ function DailyChart({ sym, range, smas }: { sym: string; range: string; smas: Sm
   );
 }
 
+/** Bridge requests in flight, by symbol, interval and spans: the chart and the volume profile asking for the same
+ * missing bars share one request. */
+const bridgeAsks = new Map<string, Promise<IntradayResult>>();
+
+function askBridge(symbol: string, interval: IntradayInterval, spans: TimeSpan[]): Promise<IntradayResult> {
+  const key = `${symbol}|${interval}|${JSON.stringify(spans)}`;
+  let ask = bridgeAsks.get(key);
+  if (!ask) {
+    ask = desktop!.intradayBars({ symbol, interval, spans }).finally(() => bridgeAsks.delete(key));
+    bridgeAsks.set(key, ask);
+  }
+  return ask;
+}
+
 /**
  * The intraday bars' missing spans from the IBKR bridge (desktop app only): asked once per series shown, then the
  * bars are reloaded. Returns the bridge's answer (null: not asked).
  */
-function useBridgeFill(sym: string, data: IntradayBars | null, reload: () => void): IntradayResult | "fetching" | null {
+function useBridgeFill(sym: string, data: { interval: IntradayInterval | "1d"; range: string; missing: TimeSpan[] } | null, reload: () => void): IntradayResult | "fetching" | null {
   const [state, setState] = useState<IntradayResult | "fetching" | null>(null);
   const asked = useRef(new Set<string>());
   const key = data ? `${sym}|${data.interval}|${data.range}` : null;
   useEffect(() => { setState(null); }, [key]);
   useEffect(() => {
-    if (!desktop || !data || !key || !data.missing.length || asked.current.has(key)) return undefined;
+    if (!desktop || !data || data.interval === "1d" || !key || !data.missing.length || asked.current.has(key)) return undefined;
     asked.current.add(key);
     let alive = true;
     setState("fetching");
-    desktop.intradayBars({ symbol: sym, interval: data.interval, spans: data.missing }).then((r) => {
+    askBridge(sym, data.interval, data.missing).then((r) => {
       if (!alive) return;
       setState(r);
       if (r.status === "fetched" && r.bars > 0) reload();
@@ -123,7 +139,7 @@ function intradaySeries(bars: IntradayBar[], range: IntradayBars["range"], smas:
   };
 }
 
-function IntradayBody({ sym, d, smas, fill }: { sym: string; d: IntradayBars; smas: SmaLength[]; fill: IntradayResult | "fetching" | null }) {
+function IntradayBody({ sym, d, smas, fill, profile }: { sym: string; d: IntradayBars; smas: SmaLength[]; fill: IntradayResult | "fetching" | null; profile: ProfileOverlay | null }) {
   const live = useLiveCandle(sym, d.bars, INTERVAL_MS[d.interval], d.extended);
   const shown = live.bars;
   const liveBuilt = (d.lag_s ?? 0) > LAG_NOTE_S && (d.sources.includes("live") || shown.length > d.bars.length);
@@ -138,7 +154,7 @@ function IntradayBody({ sym, d, smas, fill }: { sym: string; d: IntradayBars; sm
     : fill && fill.status !== "fetched" ? `IBKR: ${fill.message}` : null;
   return (
     <>
-      {d.bars.length > 0 ? <CandlesVolume series={series} live key={`${d.range}|${d.interval}|${d.extended}`} />
+      {d.bars.length > 0 ? <CandlesVolume series={series} live profile={profile} key={`${d.range}|${d.interval}|${d.extended}`} />
         : <EmptyNotice>{bridge ?? `No ${d.interval} bars stored for ${sym} in this range yet${d.problem ? ` (${d.problem})` : ""}. They come from Questrade (Settings → Data sources) or, in the desktop app, from the IBKR bridge.`}</EmptyNotice>}
       <div className="legend-note small muted">
         Times in New York (ET) · {d.extended ? "including pre-market and after-hours" : "regular hours"} · overnight and weekend gaps collapsed
@@ -158,16 +174,46 @@ function IntradayBody({ sym, d, smas, fill }: { sym: string; d: IntradayBars; sm
 /** How often the intraday bars are reloaded while live quotes flow and the window is visible. */
 const BARS_RELOAD_MS = 60_000;
 
-function IntradayChart({ sym, view, extended, smas, onExtended }: {
+function IntradayChart({ sym, view, extended, smas, onExtended, profile }: {
   sym: string; view: Extract<ChartView, { kind: "intraday" }>; extended: boolean; smas: SmaLength[]; onExtended: (available: boolean) => void;
+  profile: ProfileOverlay | null;
 }) {
   const st = useApi(() => api.intradayBars(sym, view.interval, view.range, extended), [sym, view.interval, view.range, extended]);
   const fill = useBridgeFill(sym, st.data, st.reload);
   useLiveInterval(st.reload, BARS_RELOAD_MS);   // settled source bars replace the live-built ones
   const hasExtended = st.data?.has_extended ?? false;
   useEffect(() => onExtended(hasExtended), [hasExtended, onExtended]);
-  return <Async state={st}>{(d) => <IntradayBody sym={sym} d={d} smas={smas} fill={fill} />}</Async>;
+  return <Async state={st}>{(d) => <IntradayBody sym={sym} d={d} smas={smas} fill={fill} profile={profile} />}</Async>;
 }
+
+/** The volume profile of the range shown (while `on`): reloaded with the bars' cadence, its missing intraday spans
+ * asked from the IBKR bridge like the chart's. */
+function useVolumeProfile(sym: string, range: string, extended: boolean, on: boolean) {
+  const st = useApi(on ? () => api.volumeProfile(sym, range, extended) : null, [sym, range, extended, on]);
+  const data = on && st.data?.range === range && st.data.extended === extended ? st.data : null;
+  const fill = useBridgeFill(sym, data, st.reload);
+  useLiveInterval(on ? st.reload : () => undefined, BARS_RELOAD_MS);
+  return { data, error: on ? st.error : null, fill };
+}
+
+/** What the profile is built from and its levels (the chart draws them; this says so in words). */
+function ProfileNote({ data, error, fill, overlay: o }: ReturnType<typeof useVolumeProfile> & { overlay: ProfileOverlay | null }) {
+  if (error) return <div className="legend-note small muted">Volume profile unavailable: {error.message}</div>;
+  if (!data) return null;
+  const from = data.approximate ? "daily bars (approximate: each day's volume spread over its range)" : `${data.interval} bars${data.extended ? " incl. extended hours" : ""}`;
+  if (!o) {
+    const why = fill === "fetching" ? "fetching the missing bars from IBKR…" : `no ${data.interval} bars with volume stored for this range yet`;
+    return <div className="legend-note small muted profile-note">Volume profile: {why}</div>;
+  }
+  return (
+    <div className="legend-note small muted profile-note">
+      Volume profile from {from} · {levelLabels(o).poc} · value area {fmt(o.val, "num2")}–{fmt(o.vah, "num2")} ({fmt(data.value_area_share, "pct")} of volume) ·
+      {" "}green/red = volume of bars closing up/down (a buy/sell proxy)
+    </div>
+  );
+}
+
+const PROFILE_PREF = "chart.volumeProfile";
 
 export function ChartTab() {
   const sym = useSym();
@@ -177,6 +223,10 @@ export function ChartTab() {
   const view = chartView(rangeQ, intervalQ);
   const extended = extQ === "1";
   const [smas, setSmas] = useState<SmaLength[]>([50, 200]);
+  const [profileOn, setProfileOn] = useState(() => loadPref(PROFILE_PREF) === "1");
+  const toggleProfile = () => setProfileOn((on) => { savePref(PROFILE_PREF, on ? "0" : "1"); return !on; });
+  const prof = useVolumeProfile(sym, view.range, view.kind === "intraday" && extended, profileOn);
+  const overlay = useMemo(() => (prof.data ? profileOverlay(prof.data) : null), [prof.data]);
   const [extAvailable, setExtAvailable] = useState(false);   // the source has pre-market / after-hours bars here
   const offered = RANGE_INTERVALS[view.range];
   const interval = view.kind === "daily" ? "1d" : view.interval;
@@ -200,11 +250,15 @@ export function ChartTab() {
               SMA {n}{view.kind === "intraday" ? " (bars)" : ""}
             </label>
           ))}
+          <label className={`chip ${profileOn ? "on" : ""}`} title="Traded volume at each price over the range, on the price axis: point of control (POC, most volume) and the value area (VAH–VAL, 70% of the volume)">
+            <input type="checkbox" checked={profileOn} onChange={toggleProfile} />Volume profile
+          </label>
         </div>
       </div>
     }>
-      {view.kind === "daily" ? <DailyChart sym={sym} range={view.range} smas={smas} />
-        : <IntradayChart sym={sym} view={view} extended={extended} smas={smas} onExtended={setExtAvailable} />}
+      {view.kind === "daily" ? <DailyChart sym={sym} range={view.range} smas={smas} profile={overlay} />
+        : <IntradayChart sym={sym} view={view} extended={extended} smas={smas} onExtended={setExtAvailable} profile={overlay} />}
+      {profileOn && <ProfileNote {...prof} overlay={overlay} />}
     </Card>
   );
 }

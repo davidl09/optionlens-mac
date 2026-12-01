@@ -1,10 +1,13 @@
 // Candlestick + volume (two stacked grids sharing one category axis), SMA overlays, event markers. One category per
 // bar, so nights and weekends take no room on intraday charts; marked gaps (empty categories, shaded and labelled)
-// show holes that should not be collapsed.
-import { useMemo } from "react";
+// show holes that should not be collapsed. Optionally a volume profile (volume at price) anchored to the price plot's
+// right edge on the price axis itself, under the candles, with its POC and value area lines.
+import { useCallback, useMemo, useRef } from "react";
+import type * as echarts from "echarts/core";
 import type { Bar } from "../../api/types";
 import { fmt } from "../../lib/format";
-import { EChart, usePalette } from "./EChart";
+import { binAt, binSegments, binText, inProfileArea, levelLabels, type ProfileOverlay } from "../../lib/volumeProfile";
+import { EChart, type Palette, usePalette } from "./EChart";
 import { axisStyle, legendStyle, tooltipStyle } from "./common";
 
 export interface ChartMarker { date: string; kind: "E" | "D"; label: string }
@@ -53,9 +56,52 @@ export function dailySeries(bars: Bar[], smas: readonly SmaLength[], markers: Ch
   };
 }
 
-/** `live`: the series updates in place (live candle): the user's zoom is kept across updates. */
-export function CandlesVolume({ series, height = 460, live = false }: { series: CandleSeries; height?: number; live?: boolean }) {
+type ProfileBin = ProfileOverlay["bins"][number];
+interface RenderParams { coordSys: { x: number; y: number; width: number; height: number } }
+interface RenderApi { value: (dim: number) => number; coord: (v: [number, number]) => [number, number] }
+
+/** The profile on the price grid: a custom series on its own hidden 0..1 x axis (so the bars' zoom never filters it)
+ * whose y dimension is empty (so it never widens the price axis), drawn from the grid's right edge under the candles
+ * and clipped to the grid; levels as mark lines (hidden when outside the axis). */
+function profileSeries(o: ProfileOverlay, p: Palette) {
+  const labels = levelLabels(o);
+  const level = (y: number, name: string, color: string, type: "solid" | "dashed") => ({
+    yAxis: y, name, lineStyle: { color, type, width: type === "solid" ? 1.5 : 1 },
+    label: { formatter: "{b}", position: "insideEndTop", color, fontSize: 10, fontWeight: 600, backgroundColor: p.panel, padding: [1, 3], borderRadius: 2 },
+  });
+  return {
+    name: "Volume profile", type: "custom", xAxisIndex: 2, yAxisIndex: 0, z: 1, clip: true, silent: true,
+    encode: { x: 0, y: 1 }, data: o.bins.map((_, i) => [0, null, i]),
+    renderItem: (params: RenderParams, api: RenderApi) => {
+      const b: ProfileBin = o.bins[api.value(2)];
+      const cs = params.coordSys;
+      const top = api.coord([0, b.high])[1];
+      const bottom = api.coord([0, b.low])[1];
+      const h = Math.max(1, bottom - top - (bottom - top > 3 ? 1 : 0));
+      const seg = binSegments(b, cs.x + cs.width, cs.width);
+      const opacity = b.inValueArea ? 0.45 : 0.22;
+      const rect = ([x0, x1]: [number, number], fill: string) => ({ type: "rect", shape: { x: x0, y: top, width: x1 - x0, height: h }, style: { fill, opacity } });
+      return { type: "group", children: [rect(seg.up, p.up), rect(seg.down, p.down)] };
+    },
+    markLine: {
+      silent: true, symbol: "none", animation: false,
+      data: [level(o.poc, labels.poc, p.accent, "solid"), level(o.vah, labels.vah, p.fg2, "dashed"), level(o.val, labels.val, p.fg2, "dashed")],
+    },
+  };
+}
+
+/** `live`: the series updates in place (live candle): the user's zoom is kept across updates. `profile`: the volume
+ * profile drawn over the price plot (null: none). */
+export function CandlesVolume({ series, height = 460, live = false, profile = null }: { series: CandleSeries; height?: number; live?: boolean; profile?: ProfileOverlay | null }) {
   const p = usePalette();
+  // the profile bin under the pointer (over the profile's area only), read by the tooltip
+  const hovered = useRef<ProfileBin | null>(null);
+  const onPointer = useCallback((c: echarts.ECharts, at: { x: number; y: number } | null) => {
+    hovered.current = null;
+    if (!profile || !at || !c.containPixel({ gridIndex: 0 }, [at.x, at.y])) return;
+    if (!inProfileArea(Number(c.convertFromPixel({ xAxisIndex: 2 }, at.x)))) return;
+    hovered.current = binAt(profile, Number(c.convertFromPixel({ yAxisIndex: 0 }, at.y)));
+  }, [profile]);
   const option = useMemo(() => {
     const { labels, titles, bars, smas } = series;
     const lines = series.lines ?? [];
@@ -80,13 +126,14 @@ export function CandlesVolume({ series, height = 460, live = false }: { series: 
         formatter: (items: { dataIndex: number }[]) => {
           const i = items[0]?.dataIndex ?? -1;
           const b = bars[i];
-          if (!b) return titles[i] ?? "";
+          const at = profile && hovered.current ? `<div class="vp-tip"><b>Volume at price</b><br/>${binText(profile, hovered.current)}</div>` : "";
+          if (!b) return `${titles[i] ?? ""}${at}`;
           const prev = bars[i - 1];
           const chg = prev ? b.close / prev.close - 1 : null;
-          return `<b>${titles[i]}</b><br/>O ${fmt(b.open, "num2")} H ${fmt(b.high, "num2")}<br/>L ${fmt(b.low, "num2")} C ${fmt(b.close, "num2")}<br/>Chg ${fmt(chg, "pct_signed")} · Vol ${fmt(b.volume, "int")}`;
+          return `<b>${titles[i]}</b><br/>O ${fmt(b.open, "num2")} H ${fmt(b.high, "num2")}<br/>L ${fmt(b.low, "num2")} C ${fmt(b.close, "num2")}<br/>Chg ${fmt(chg, "pct_signed")} · Vol ${fmt(b.volume, "int")}${at}`;
         },
       },
-      axisPointer: { link: [{ xAxisIndex: "all" }] },
+      axisPointer: { link: [{ xAxisIndex: [0, 1] }] },
       grid: [
         { left: 8, right: 16, top: 30, height: "62%", containLabel: true },
         { left: 8, right: 16, top: "76%", bottom: 34, containLabel: true },
@@ -94,6 +141,7 @@ export function CandlesVolume({ series, height = 460, live = false }: { series: 
       xAxis: [
         { type: "category", data: labels, ...axisStyle(p), axisLabel: { show: false }, splitLine: { show: false }, boundaryGap: true },
         { type: "category", data: labels, gridIndex: 1, ...axisStyle(p), splitLine: { show: false }, boundaryGap: true },
+        ...(profile ? [{ type: "value", gridIndex: 0, min: 0, max: 1, show: false, axisPointer: { show: false } }] : []),
       ],
       yAxis: [
         { type: "value", scale: true, ...axisStyle(p, "money") },
@@ -135,20 +183,26 @@ export function CandlesVolume({ series, height = 460, live = false }: { series: 
             return i === mid ? { value: 1, label: { show: true, formatter: g.label, rotate: 90, position: "inside", color: p.fg2, fontSize: 10, opacity: 1 } } : 1;
           }),
         }] : []),
+        ...(profile ? [profileSeries(profile, p)] : []),
       ],
     };
-  }, [p, series]);
+  }, [p, series, profile]);
   const shown = series.bars.flatMap((b, i) => (b ? [i] : []));
   const n = shown.length;
   const li = shown[n - 1];
   const last = li === undefined ? null : series.bars[li];
   return (
     <>
-      <EChart option={option} height={height} keepZoom={live} ariaLabel="Price candlestick chart with volume" />
+      <EChart option={option} height={height} keepZoom={live} ariaLabel="Price candlestick chart with volume" onPointer={profile ? onPointer : undefined} />
       {last && (
         <p className="sr-only chart-summary" data-bars={n} data-gaps={series.gaps?.length ?? 0}>
           {n} bars; last bar {series.titles[li]}: open {fmt(last.open, "num2")}, high {fmt(last.high, "num2")}, low {fmt(last.low, "num2")},
           close {fmt(last.close, "num2")}, volume {fmt(last.volume, "int")}
+        </p>
+      )}
+      {profile && (
+        <p className="sr-only profile-summary" data-bins={profile.bins.length}>
+          Volume profile: {Object.values(levelLabels(profile)).join(", ")}
         </p>
       )}
     </>

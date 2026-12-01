@@ -96,6 +96,8 @@ export function handle(method: string, url: URL, body: unknown): MockResponse | 
       case "bars":
         if (q.get("interval")) return ok(s.intradayBars(sym, q.get("interval") as IntradayInterval, (q.get("range") ?? "1d") as IntradayRange, q.get("extended") === "1"));
         return ok(s.bars(sym, q.get("range") ?? "1y"));
+      case "volume-profile":
+        return ok(s.volumeProfile(sym, q.get("range") ?? "1d", q.get("extended") === "1"));
       case "price-action": return ok(s.priceAction());
       case "chain": return ok(s.chain(sym, exp));
       case "activity": return ok(s.activity(sym, exp));
