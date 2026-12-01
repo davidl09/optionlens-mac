@@ -83,7 +83,7 @@ export function QuestradeCard() {
       <LiveModeSwitch />
       <PositionsSwitch broker="questrade" />
       <AccountAccess s={s} />
-      <p className="muted small">Chains: first {s.expiries} expiries (plus the monthlies within a year for watchlist, recently opened and the most liquid symbols), strikes ±{Math.round(s.moneyness * 100)}%; other expiries when you pick them; at most 70% of Questrade's limits.</p>
+      <p className="muted small">Chains: first {s.expiries} expiries, strikes ±{Math.round(s.moneyness * 100)}%; at most 70% of Questrade's limits.</p>
       {s.paused_until && <p className="muted small">Pausing calls until {new Date(s.paused_until).toLocaleTimeString()} (rate limit).</p>}
       <form className="settings-form" onSubmit={connect}>
         <label>{connected ? "Replace refresh token" : "Refresh token"}
