@@ -70,15 +70,21 @@ def _user_first(now: datetime) -> list[str]:
     return _unique(user_repo.watchlist_symbols(), views_repo.viewed_since(now - timedelta(days=RECENT_VIEW_DAYS)))
 
 
-def chain_universe(now: datetime | None = None) -> list[str]:
-    """The bridge's chain universe (every market): watchlist symbols, then symbols opened in the last
-    RECENT_VIEW_DAYS, then the top
-    settings.chain_universe_size symbols by mean option volume of their last 5 stored sessions; without the
-    symbols the bridge itself answered list no options (jobs/optionable.py; another source's answer does not count;
-    opening one still asks the bridge on demand)."""
+def deep_symbols(now: datetime | None = None) -> list[str]:
+    """The symbols whose chains also cover the standard monthly expiries within a year (analytics/expiries.py), from
+    every source: watchlist symbols, then symbols opened in the last RECENT_VIEW_DAYS, then the top
+    settings.chain_universe_size symbols by mean option volume of their last 5 stored sessions. The rest of the
+    universe gets its first expiries only (docs/INTEGRATION.md §6 "Expiries": the archive's growth)."""
     now = now or now_ny()
     n = getattr(get_settings(), "chain_universe_size", 150)
-    syms = _unique(_user_first(now), metrics_repo.top_by_option_volume(n) if n else [])
+    return _unique(_user_first(now), metrics_repo.top_by_option_volume(n) if n else [])
+
+
+def chain_universe(now: datetime | None = None) -> list[str]:
+    """The bridge's chain universe (every market): deep_symbols, without the symbols the bridge itself answered list
+    no options (jobs/optionable.py; another source's answer does not count; opening one still asks the bridge on
+    demand)."""
+    syms = deep_symbols(now)
     none = optionable.answered_none(chain_source.BRIDGE_TAG, syms)
     return [s for s in syms if s not in none]
 
@@ -113,13 +119,13 @@ def for_bridge(symbols: list[str]) -> list[str]:
 
 
 def chain_universe_want(now: datetime | None = None, market: markets.Market = markets.US) -> dict:
-    """`market`'s part of the chain universe from CHAIN_HOURS[0] to CHAIN_HOURS[1] ET on its trading days. Outside
+    """`market`'s part of the chain universe (deep symbols: with the monthly expiries, `monthlies`) from CHAIN_HOURS[0] to CHAIN_HOURS[1] ET on its trading days. Outside
     those hours quotes do not move, so only an after-hours fill (`as_of_session`): the symbols without a chain
     fetched since the open of the market's current session (session_date), once each (FILL_MAX_AGE_S). Both without
     the symbols a healthy server-side source covers (for_bridge)."""
     now = (now or now_ny()).astimezone(NY)
     cal = market.calendar
-    shape = {"market": market.code, "expiries": CHAIN_EXPIRIES, "moneyness": CHAIN_MONEYNESS}
+    shape = {"market": market.code, "expiries": CHAIN_EXPIRIES, "moneyness": CHAIN_MONEYNESS, "monthlies": True}
     syms = for_bridge(of_market(market, chain_universe(now)))
     if cal.is_trading_day(now.date()) and CHAIN_HOURS[0] <= now.time() < CHAIN_HOURS[1]:
         return {"symbols": syms, "max_age_s": CHAIN_MAX_AGE_S, **shape}

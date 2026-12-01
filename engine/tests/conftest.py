@@ -30,7 +30,7 @@ class OfflineSource:
                 "hour_budget": 10500, "remaining": None, "reset_at": None, "paused_until": None, "delayed": None,
                 "expiries": 8, "moneyness": 0.25, "verification": None}
 
-    async def fetch_chain(self, symbol, final=False):
+    async def fetch_chain(self, symbol, final=False, monthlies=False):
         raise AssertionError("an offline source is never asked for a chain")
 
 

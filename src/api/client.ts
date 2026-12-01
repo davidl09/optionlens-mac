@@ -7,8 +7,9 @@ import type { Activity, Alert, AlertKind, BacktestResult, BacktestTrade, Bar, Ca
 import type { CurrentView, DataRequest } from "../state/view";
 
 export class ApiError extends Error {
-  /** `code`: the engine's machine-readable error code where it sends one (e.g. "no_chain"), else null. */
-  constructor(public status: number, message: string, public code: string | null = null) {
+  /** `code`: the engine's machine-readable error code where it sends one (e.g. "no_chain"), else null; `expiry`: the
+   *  expiry it names ("expiry_not_stored"), else null. */
+  constructor(public status: number, message: string, public code: string | null = null, public expiry: string | null = null) {
     super(message);
     this.name = "ApiError";
   }
@@ -39,6 +40,10 @@ function errorMessage(body: unknown, fallback: string): string {
     }
   }
   return fallback;
+}
+
+function errorExpiry(body: unknown): string | null {
+  return body && typeof body === "object" && "expiry" in body && typeof body.expiry === "string" ? body.expiry : null;
 }
 
 function errorCode(body: unknown): string | null {
@@ -138,7 +143,7 @@ async function request<T>(method: string, url: string, body?: unknown, timeoutMs
   }
   if (res.status === 401) setConnectivity("unauthorized");
   else setConnectivity("ok");
-  if (!res.ok) throw new ApiError(res.status, errorMessage(parsed, `${res.status} ${res.statusText || "error"}`), errorCode(parsed));
+  if (!res.ok) throw new ApiError(res.status, errorMessage(parsed, `${res.status} ${res.statusText || "error"}`), errorCode(parsed), errorExpiry(parsed));
   return parsed as T;
 }
 
@@ -208,9 +213,10 @@ export const api = {
   portfolioSettings: () => get<PortfolioSettings>("/api/portfolio/settings", 0),
   setPortfolioSettings: (s: Partial<PortfolioSettings>) => mutate<PortfolioSettings>("PUT", "/api/portfolio/settings", s, ["/api/portfolio"]),
 
-  /** Starts (or joins) the on-demand refresh round of every connected chain source (INTEGRATION.md §7). */
-  startRefresh: (s: string) => request<RefreshStatus>("POST", `${sym(s)}/refresh`, undefined, GET_TIMEOUT_MS),
-  refreshStatus: (s: string) => get<RefreshStatus>(`${sym(s)}/refresh`, 0),
+  /** Starts (or joins) the on-demand refresh round of every connected chain source (INTEGRATION.md §7): of the symbol's
+   *  chain, or with `expiry` of that one listed expiry. */
+  startRefresh: (s: string, expiry: string | null = null) => request<RefreshStatus>("POST", `${sym(s)}/refresh${qs({ expiry })}`, undefined, GET_TIMEOUT_MS),
+  refreshStatus: (s: string, expiry: string | null = null) => get<RefreshStatus>(`${sym(s)}/refresh${qs({ expiry })}`, 0),
   summary: (s: string) => get<SymbolSummary>(`${sym(s)}/summary`),
   keyStats: (s: string) => get<KeyStats>(`${sym(s)}/key-stats`),
   bars: (s: string, range: string) => get<Bar[]>(`${sym(s)}/bars${qs({ range })}`),

@@ -166,7 +166,7 @@ class FakeVendor:
     def status(self):
         return {}
 
-    async def fetch_chain(self, symbol, final=False):
+    async def fetch_chain(self, symbol, final=False, monthlies=False):
         self.calls.append(symbol)
         await asyncio.sleep(self.delay)
         if symbol == "AAPL":

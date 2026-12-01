@@ -15,13 +15,17 @@ import { nearest } from "../../lib/indicators";
 import { isFlowing, liveStore, streamedWord, useLive, useLiveStatus, useThrottled } from "../../live";
 import { earningsNote, evHvLabel, legIvNotes } from "../../lib/calcEvent";
 import { useLegs } from "../../state/legs";
-import { useSym } from "./shared";
+import { ExpiryFetchStatus, useExpiryPick, useSym } from "./shared";
 import { moneyStyleOf } from "../../lib/markets";
 import { MoneyText } from "../../components/Money";
 
-/** Default base expiry for templates: first one ≥ 21 DTE, else the last. */
+/** The expiries with a stored chain (the expiry lists also hold listed ones not fetched yet). */
+const storedOnly = (expiries: ExpiryInfo[]) => expiries.filter((e) => e.stored !== false);
+
+/** Default base expiry for templates: the first stored one ≥ 21 DTE, else the last stored one. */
 function defaultBase(expiries: ExpiryInfo[]): string | null {
-  return (expiries.find((e) => e.dte >= 21) ?? expiries[expiries.length - 1])?.expiry ?? null;
+  const stored = storedOnly(expiries);
+  return (stored.find((e) => e.dte >= 21) ?? stored[stored.length - 1])?.expiry ?? null;
 }
 
 /**
@@ -120,12 +124,14 @@ function LegEditor({ leg, priced, listed, expiries, spot, flowing, word, ivNotes
   };
   // changing what the leg is drops its pins (a price typed for another contract means nothing here)
   const reset = (patch: Partial<Leg>) => onChange({ ...unpinned(leg), ...patch });
+  // an expiry without a stored chain is fetched first, then the leg moves to it (its strikes load with it)
+  const pickExpiry = useExpiryPick(expiries, (expiry) => reset({ expiry, strike: undefined }));
   const p = priced.leg;
   const stock = leg.kind === "stock";
   return (
     <tr className={isPinned(leg) ? "leg-pinned" : undefined}>
       <td>
-        <select value={leg.kind} aria-label="Leg type" onChange={(e) => reset(e.target.value === "stock" ? { kind: "stock", qty: 100, right: undefined, strike: undefined, expiry: undefined } : { kind: "option", qty: 1, right: "C", expiry: expiries[0]?.expiry, strike: undefined })}>
+        <select value={leg.kind} aria-label="Leg type" onChange={(e) => reset(e.target.value === "stock" ? { kind: "stock", qty: 100, right: undefined, strike: undefined, expiry: undefined } : { kind: "option", qty: 1, right: "C", expiry: storedOnly(expiries)[0]?.expiry, strike: undefined })}>
           <option value="option">Option</option><option value="stock">Stock</option>
         </select>
       </td>
@@ -138,8 +144,8 @@ function LegEditor({ leg, priced, listed, expiries, spot, flowing, word, ivNotes
       </td>
       <td>
         {leg.kind === "option" && (
-          <select value={leg.expiry} aria-label="Expiry" onChange={(e) => reset({ expiry: e.target.value, strike: undefined })}>
-            {expiries.map((e) => <option key={e.expiry} value={e.expiry}>{e.expiry} ({e.dte}d)</option>)}
+          <select value={leg.expiry} aria-label="Expiry" onChange={(e) => pickExpiry(e.target.value)}>
+            {expiries.map((e) => <option key={e.expiry} value={e.expiry}>{e.expiry} ({e.dte}d){e.stored === false ? " · not fetched" : ""}</option>)}
           </select>
         )}
       </td>
@@ -275,6 +281,7 @@ function CalculatorBody({ sym, chain, base, setBase }: { sym: string; chain: Cha
   const [crush, setCrush] = useState(true);
   const today = todayNY();
   const storedSpot = chain.underlying.price;
+  const pickBase = useExpiryPick(chain.expiries, setBase);
 
   const optionExpiries = legs.filter((l) => l.kind === "option" && l.expiry).map((l) => l.expiry as string).sort();
   const maxDays = optionExpiries.length ? Math.max(0, daysBetween(today, optionExpiries[0])) : 0;
@@ -321,7 +328,7 @@ function CalculatorBody({ sym, chain, base, setBase }: { sym: string; chain: Cha
     setTemplateId(id);
     const t = templates.data?.find((x) => x.id === id);
     if (!t) return;
-    const built = instantiateTemplate(t, spot, chain.expiries, base, chain.strikes);
+    const built = instantiateTemplate(t, spot, storedOnly(chain.expiries), base, chain.strikes);
     setTemplateMsg(built ? null : `${t.label} can't be built here: not enough listed strikes or expiries around ${fmt(spot, "money", moneyStyleOf(sym))}.`);
     if (built) setLegs(built);
   };
@@ -346,8 +353,8 @@ function CalculatorBody({ sym, chain, base, setBase }: { sym: string; chain: Cha
       </>} actions={
         <div className="toolbar">
           <label className="field-inline">Base expiry
-            <select value={base} onChange={(e) => setBase(e.target.value)}>
-              {chain.expiries.map((e) => <option key={e.expiry} value={e.expiry}>{e.expiry} ({e.dte}d)</option>)}
+            <select value={base} onChange={(e) => pickBase(e.target.value)}>
+              {chain.expiries.map((e) => <option key={e.expiry} value={e.expiry}>{e.expiry} ({e.dte}d){e.stored === false ? " · not fetched" : ""}</option>)}
             </select>
           </label>
           <label className="field-inline">Template
@@ -374,6 +381,7 @@ function CalculatorBody({ sym, chain, base, setBase }: { sym: string; chain: Cha
             </table>
           </div>
         ) : <Empty>No legs yet — pick a template, add a leg, or click a bid/ask in the chain.</Empty>}
+        <ExpiryFetchStatus expiries={chain.expiries} />
         <div className="toolbar top-gap">
           <button className="btn btn-sm" onClick={() => addLeg("C")}>+ Call</button>
           <button className="btn btn-sm" onClick={() => addLeg("P")}>+ Put</button>

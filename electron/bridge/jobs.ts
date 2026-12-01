@@ -1,7 +1,7 @@
 // Bridge task bodies: talk to TWS through the TwsSession contract, assemble ingest bodies and push them.
 // Market-data work is done in batches no larger than the line budget; every historical
 // request goes through the pacer (begin → request → success | violation → RetryLater).
-import { assembleChain, assembleUnderlying, expiryCoverage, isoDate, isQuoted, optionContractsRequest, pickExpiries, selectContracts, underlyingCandidates, underlyingContract, type ChainShape, type ExpiryCoverage, type ExpiryPick } from "./chain";
+import { assembleChain, assembleUnderlying, chooseExpiries, expiryCoverage, isoDate, isQuoted, listedExpiries, optionContractsRequest, pickExpiries, selectContracts, underlyingCandidates, underlyingContract, type ChainShape, type ExpiryCoverage, type ExpiryPick } from "./chain";
 import type { IntradayInterval } from "../shared/api";
 import type { IngestApi, IngestChain, IngestQuote, OptionBar, ReferencePrice, UnderlyingStat } from "./ingest";
 import { BAR_SIZE, barStart, durationOf, endDateTime, type Chunk } from "./intraday";
@@ -303,11 +303,19 @@ export interface ResolvedChain {
   expiries: string[];
   /** When the saved contract list used was fetched (oldest expiry used), null when IBKR sent every list now. */
   listedAt: string | null;
+  /** Every unexpired expiry IBKR lists (YYYY-MM-DD), null when not known (a saved contract list). */
+  listedExpiries: string[] | null;
 }
 
 /** TWS answered the option-parameter request with no listed (future) expiries: the symbol has no options. */
 export class NoListedOptions extends Error {
   constructor(symbol: string) { super(`${symbol}: IBKR lists no options`); this.name = "NoListedOptions"; }
+}
+
+export const EXPIRY_NOT_LISTED = "IBKR does not list this expiry";
+/** The one expiry asked for (ChainShape.expiry) is not among those IBKR lists for the symbol (it has others). */
+export class ExpiryNotListed extends Error {
+  constructor(readonly symbol: string, readonly expiry: string) { super(EXPIRY_NOT_LISTED); this.name = "ExpiryNotListed"; }
 }
 
 const oldest = (times: string[]): string | null => (times.length ? [...times].sort()[0] : null);
@@ -317,10 +325,12 @@ const oldest = (times: string[]): string | null => (times.length ? [...times].so
  * for later. An expiry whose list TWS does not deliver (two timeouts) uses its saved list if there is one, else stays
  * without contracts; when no expiry was delivered the definitions went unanswered.
  */
-async function listedContracts(ctx: JobContext, symbol: string, und: TwsContract, conId: number, shape: ChainShape, saved: () => SavedContracts | null): Promise<{ contracts: TwsContract[]; expiries: string[]; listedAt: string | null }> {
+async function listedContracts(ctx: JobContext, symbol: string, und: TwsContract, conId: number, shape: ChainShape, saved: () => SavedContracts | null): Promise<{ contracts: TwsContract[]; expiries: string[]; listedAt: string | null; listedExpiries: string[] }> {
   const asked = await optionParams(ctx, symbol, { symbol: und.symbol, secType: und.secType, conId });
-  const picks = pickExpiries(asked.params, symbol, ctx.now(), shape.expiries);
+  const listed = listedExpiries(asked.params, symbol, ctx.now());
+  const picks = pickExpiries(asked.params, symbol, ctx.now(), shape);
   if (!picks.length) {
+    if (shape.expiry !== undefined && listed.length) throw new ExpiryNotListed(symbol, shape.expiry);
     if (asked.fresh) ctx.contracts?.forget(symbol);
     throw new NoListedOptions(symbol);
   }
@@ -342,7 +352,7 @@ async function listedContracts(ctx: JobContext, symbol: string, und: TwsContract
   }
   if (!delivered.length && !savedAt.length) throw new DefinitionsUnanswered(`${symbol}'s option contract details`);
   ctx.contracts?.remember(symbol, und.secType, conId, asked.fresh ? asked.params : null, delivered, ctx.now());
-  return { contracts: all, expiries: picks.map((e) => e.expiry), listedAt: oldest(savedAt) };
+  return { contracts: all, expiries: picks.map((e) => e.expiry), listedAt: oldest(savedAt), listedExpiries: listed };
 }
 
 /**
@@ -373,15 +383,16 @@ export async function resolveOptionContracts(ctx: JobContext, symbol: string, sh
     try {
       const r = await listedContracts(ctx, symbol, und, conId, shape, saved);
       server?.answered();
-      return { underlying: quote, spot, reference, contracts: selectContracts(r.contracts, spot, shape.moneyness), expiries: r.expiries, listedAt: r.listedAt };
-    } catch (e) { unanswered(e); }
+      return { underlying: quote, spot, reference, contracts: selectContracts(r.contracts, spot, shape.moneyness), expiries: r.expiries, listedAt: r.listedAt, listedExpiries: r.listedExpiries };
+    } catch (e) { if (e instanceof ExpiryNotListed) throw e; unanswered(e); }
   }
   const s = saved();
   if (!s) throw new ContractsUnavailable(symbol);
-  const picks = s.expiries.slice(0, shape.expiries);
+  const picks = chooseExpiries(s.expiries.map((p) => ({ ...p, expiry: p.pick.expiry })), shape);
+  if (!picks.length && shape.expiry !== undefined) throw new ContractsUnavailable(symbol);
   return {
     underlying: quote, spot, reference, contracts: selectContracts(picks.flatMap((p) => p.contracts), spot, shape.moneyness),
-    expiries: picks.map((p) => p.pick.expiry), listedAt: oldest(picks.map((p) => p.fetchedAt)),
+    expiries: picks.map((p) => p.pick.expiry), listedAt: oldest(picks.map((p) => p.fetchedAt)), listedExpiries: null,
   };
 }
 
@@ -508,7 +519,8 @@ export async function pushChain(ctx: JobContext, req: ChainRequest): Promise<Cha
   }
   // A reference price is not current: the chain is marked delayed.
   const underlyingDelayed = r.underlying.delayed || underlying.reference === true;
-  const meta = { symbol: req.symbol, fetchedAt, final: req.final, sessionDate: req.sessionDate, underlyingDelayed, listedAt: r.listedAt };
+  const meta = { symbol: req.symbol, fetchedAt, final: req.final, sessionDate: req.sessionDate, underlyingDelayed, listedAt: r.listedAt,
+    listedExpiries: r.listedExpiries, expiry: req.shape.expiry ?? null };
   const coverage = quoted / r.contracts.length;
   const incompleteFinal = req.final && coverage < FINAL_MIN_COVERAGE;
   const body: IngestChain = incompleteFinal

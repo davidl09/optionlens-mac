@@ -1,6 +1,6 @@
 // Options group: dealer gamma exposure (GEX) by strike, call / put walls and the gamma flip.
 import { api } from "../../api/client";
-import type { Gex, GexExpiries, GexRange } from "../../api/types";
+import type { ExpiryInfo, Gex, GexExpiries, GexRange } from "../../api/types";
 import { useApi } from "../../api/useApi";
 import { GexChart } from "../../components/charts/GexChart";
 import { MoneyText } from "../../components/Money";
@@ -10,7 +10,7 @@ import { fmt } from "../../lib/format";
 import { GEX_CONVENTION, GEX_EXPIRY_SETS, GEX_LIMITS, GEX_RANGES, gexRegimeText } from "../../lib/gex";
 import { isFlowing, useLive, useLiveQuote, useLiveStatus, useThrottled } from "../../live";
 import { useEffect, useRef } from "react";
-import { useQueryValue, useSym } from "./shared";
+import { ExpiryFetchStatus, useExpiryPick, useQueryValue, useSym } from "./shared";
 
 const SETS = new Set<string>(GEX_EXPIRY_SETS.map((o) => o.value));
 
@@ -71,18 +71,27 @@ export function GexTab() {
               <Segmented label="Expiries" value={SETS.has(sel) ? (sel as GexExpiries) : ("" as GexExpiries)} onChange={setExpiries} options={GEX_EXPIRY_SETS} />
             </label>
             <label className="field-inline">Expiry
-              <select aria-label="Single expiry" value={SETS.has(sel) ? "" : sel} onChange={(e) => setExpiries(e.target.value || "all")}>
-                <option value="">—</option>
-                {g.expiries.map((e) => <option key={e.expiry} value={e.expiry}>{e.expiry} · {e.dte}d</option>)}
-              </select>
+              <SingleExpiry expiries={g.expiries} value={SETS.has(sel) ? "" : sel} onChange={setExpiries} />
             </label>
             <label className="field-inline">Strikes
               <Segmented label="Strike range" value={rng} onChange={setRange} options={GEX_RANGES} />
             </label>
           </div>
         </Card>
+        <ExpiryFetchStatus expiries={g.expiries} />
         <GexBody g={g} />
       </div>
     )}</Async>
+  );
+}
+
+/** One expiry of every listed one (an expiry without a stored chain is fetched first: useExpiryPick); "—": all. */
+function SingleExpiry({ expiries, value, onChange }: { expiries: ExpiryInfo[]; value: string; onChange: (v: string) => void }) {
+  const pick = useExpiryPick(expiries, onChange);
+  return (
+    <select aria-label="Single expiry" value={value} onChange={(e) => (e.target.value ? pick(e.target.value) : onChange("all"))}>
+      <option value="">—</option>
+      {expiries.map((e) => <option key={e.expiry} value={e.expiry}>{e.expiry} · {e.dte}d{e.stored === false ? " · not fetched" : ""}</option>)}
+    </select>
   );
 }

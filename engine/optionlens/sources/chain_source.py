@@ -7,6 +7,7 @@ No source is preferred: which chain wins is decided by quality and freshness alo
 """
 from __future__ import annotations
 
+from datetime import date
 from typing import Callable, Protocol
 
 from ..config import get_settings
@@ -44,9 +45,15 @@ class ChainSource(Protocol):
         """Keep credentials from lapsing while nothing is fetched (called hourly; failures show in status)."""
         ...
 
-    async def fetch_chain(self, symbol: str, final: bool = False) -> ChainSnapshot:
+    async def fetch_chain(self, symbol: str, final: bool = False, monthlies: bool = False) -> ChainSnapshot:
         """Current chain of `symbol` (an empty `contracts` tuple: no listed options; `final`: the closing
-        snapshot). Raises NotListed, or net.FetchError on failure."""
+        snapshot; `monthlies`: also the standard monthly expiries within a year, analytics/expiries.py), with every
+        expiry the source lists (`listed_expiries`). Raises NotListed, or net.FetchError on failure."""
+        ...
+
+    async def fetch_expiry(self, symbol: str, expiry: date, moneyness: float) -> ChainSnapshot:
+        """Current chain of one expiry of `symbol`, strikes within ±`moneyness` of spot (an empty `contracts`
+        tuple: the source does not list that expiry), with `listed_expiries`. Raises NotListed, net.FetchError."""
         ...
 
 

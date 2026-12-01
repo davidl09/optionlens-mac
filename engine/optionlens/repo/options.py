@@ -10,6 +10,7 @@ import numpy as np
 import pyarrow as pa
 
 from .. import db
+from ..analytics.calendar import NY
 from ..models import ChainSnapshot, OptionContract
 from ._sql import aware, columns, insert_arrow, query, scalar, split_by, to_columns, utc_naive
 from .quotes import get_quote
@@ -35,10 +36,14 @@ def _syms(symbols: Sequence[str] | None) -> list[str] | None:
 
 
 # ----------------------------------------------------------------------------- option_latest
-def replace_option_latest(snap: ChainSnapshot, source: str | None = None, final: bool = False) -> int:
-    """Replace all option_latest rows of snap.quote.symbol with snap.contracts (tagged `source`, snap.delayed and
-    `final`: a closing snapshot). Which chain is served is the caller's decision (jobs/precedence.py). Returns rows
-    written."""
+def replace_option_latest(snap: ChainSnapshot, source: str | None = None, final: bool = False,
+                          keep_since: datetime | None = None) -> int:
+    """Serve snap.contracts (tagged `source`, snap.delayed and `final`: a closing snapshot) as the chain of the
+    expiries they cover: the symbol's rows of those expiries are replaced; rows of other unexpired expiries (e.g. one
+    fetched on demand, a monthly another source swept) are kept when fetched at/after `keep_since` (None: all),
+    else dropped, as are expired ones (before the chain's New York date); a chain without contracts clears the
+    symbol. Which chain is served is the caller's decision (jobs/precedence.py, per expiries: latest_quality).
+    Returns rows written."""
     symbol = snap.quote.symbol
     uniq = list({c.osi: c for c in snap.contracts}.values())
     data = to_columns(uniq, _CONTRACT_FIELDS)
@@ -48,24 +53,62 @@ def replace_option_latest(snap: ChainSnapshot, source: str | None = None, final:
     data["delayed"] = [snap.delayed] * len(uniq)
     data["final"] = [final] * len(uniq)
     data["contracts_listed_at"] = [utc_naive(snap.contracts_listed_at) if snap.contracts_listed_at else None] * len(uniq)
+    covered = sorted({c.expiry for c in uniq})
     with db.write() as cur:
-        cur.execute("DELETE FROM option_latest WHERE symbol = ?", [symbol])
+        if covered:
+            cur.execute("""DELETE FROM option_latest WHERE symbol = ?
+                           AND (expiry IN (SELECT unnest(?::DATE[])) OR expiry < ? OR ts < ?)""",
+                        [symbol, covered, snap.fetched_at.astimezone(NY).date(),
+                         utc_naive(keep_since) if keep_since else datetime(1970, 1, 1)])
+        else:
+            cur.execute("DELETE FROM option_latest WHERE symbol = ?", [symbol])
         return insert_arrow(cur, "option_latest", data)
 
 
 _QUOTED = "ask > 0 AND NOT (COALESCE(bid, 0) = 0 AND COALESCE(oi, 0) = 0 AND COALESCE(volume, 0) = 0)"
 
 
-def latest_quality(symbol: str) -> dict | None:
-    """{source, fetched_at (aware UTC), final, delayed, quoted} of the served chain (jobs/precedence.py), or None.
-    `delayed` None when unknown; `quoted`: contracts with an ask > 0 that the archive would keep."""
-    rows = query(f"""SELECT any_value(source) AS source, max(ts) AS fetched_at, bool_or(final) AS final,
+def latest_quality(symbol: str, expiries: Sequence[date] | None = None) -> dict | None:
+    """{source, fetched_at (aware UTC), final, delayed, quoted} of the served chain (jobs/precedence.py), or None;
+    with `expiries`, of its rows of those expiries only (the part a new chain of them would replace). `source` is the
+    newest rows'; `delayed` None when unknown; `quoted`: contracts with an ask > 0 that the archive would keep."""
+    exps = None if expiries is None else list(expiries)
+    rows = query(f"""SELECT arg_max(source, ts) AS source, max(ts) AS fetched_at, bool_or(final) AS final,
                             bool_or(delayed) AS delayed, count(*) FILTER (WHERE {_QUOTED}) AS quoted
-                     FROM option_latest WHERE symbol = ? HAVING count(*) > 0""", [symbol])
+                     FROM option_latest WHERE symbol = ?
+                       AND (?::DATE[] IS NULL OR expiry IN (SELECT unnest(?::DATE[]))) HAVING count(*) > 0""",
+                 [symbol, exps, exps])
     if not rows:
         return None
     r = rows[0]
     return {**r, "fetched_at": aware(r["fetched_at"]), "final": bool(r["final"]), "quoted": int(r["quoted"])}
+
+
+def expiry_sources(symbol: str) -> dict[date, dict]:
+    """{expiry: {source, fetched_at (aware UTC), delayed}} of the served chain's expiries (they can come from
+    different fetches: replace_option_latest)."""
+    return {r["expiry"]: {"source": r["source"], "fetched_at": aware(r["fetched_at"]), "delayed": r["delayed"]}
+            for r in query("""SELECT expiry, arg_max(source, ts) AS source, max(ts) AS fetched_at,
+                                     bool_or(delayed) AS delayed
+                              FROM option_latest WHERE symbol = ? GROUP BY expiry""", [symbol])}
+
+
+def record_listed_expiries(symbol: str, source: str | None, expiries: Iterable[date], at: datetime) -> int:
+    """The expiries `source` lists for `symbol` now (replacing what it listed before). Returns rows written."""
+    exps = sorted(set(expiries))
+    tag = source or "unknown"
+    with db.write() as cur:
+        cur.execute("DELETE FROM option_expiries WHERE symbol = ? AND source = ?", [symbol, tag])
+        if exps:
+            cur.executemany("INSERT INTO option_expiries VALUES (?, ?, ?, ?)",
+                            [[symbol, tag, d, utc_naive(at)] for d in exps])
+    return len(exps)
+
+
+def listed_expiries(symbol: str, since: date) -> list[date]:
+    """Expiries on/after `since` that any chain source lists for `symbol` (record_listed_expiries), ascending."""
+    return [r["expiry"] for r in query(
+        "SELECT DISTINCT expiry FROM option_expiries WHERE symbol = ? AND expiry >= ? ORDER BY expiry", [symbol, since])]
 
 
 def update_source_iv(symbol: str, contracts: Iterable[OptionContract]) -> int:

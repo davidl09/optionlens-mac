@@ -37,7 +37,7 @@ describe("source views", () => {
 const src = (name: string, state: RefreshSource["state"], o: Partial<RefreshSource> = {}): RefreshSource =>
   ({ name, state, at: "2026-11-20T15:00:00Z", message: null, waiting_for: null, reason: null, ...o });
 const round = (sources: RefreshSource[], o: Partial<RefreshStatus> = {}): RefreshStatus =>
-  ({ symbol: "DELL", started_at: "2026-11-20T15:00:00Z", pending: sources.some((s) => s.state === "pending"), sources, served: null, ...o });
+  ({ symbol: "DELL", expiry: null, moneyness: null, started_at: "2026-11-20T15:00:00Z", pending: sources.some((s) => s.state === "pending"), sources, served: null, ...o });
 
 describe("refresh summary", () => {
   it("is source-neutral while fetching and once a chain is served", () => {

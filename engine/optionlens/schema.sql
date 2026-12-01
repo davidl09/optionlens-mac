@@ -39,6 +39,14 @@ CREATE TABLE IF NOT EXISTS option_latest (
     source VARCHAR                             -- 'ibkr' | 'vendor' | 'cboe' (legacy)
 );
 
+-- Every unexpired expiry a chain source lists for a symbol, as of its last chain that reported them (docs/INTEGRATION.md
+-- §6 "Expiries"): the expiry pickers offer them all, whether option_latest holds a chain of them or not. Replaced per
+-- (symbol, source) by each such chain.
+CREATE TABLE IF NOT EXISTS option_expiries (
+    symbol VARCHAR NOT NULL, source VARCHAR NOT NULL, expiry DATE NOT NULL, listed_at TIMESTAMP NOT NULL,
+    PRIMARY KEY (symbol, source, expiry)
+);
+
 -- Final sweep of each trading day. Logical key (date, osi); no PK index on purpose (billions of rows
 -- at full retention; an ART index would not fit in memory). Uniqueness is kept by delete-then-insert
 -- per (date, symbol) in repo.options. source: 'ibkr' | 'questrade' | 'vendor' | 'cboe' (legacy) | 'reconstructed'

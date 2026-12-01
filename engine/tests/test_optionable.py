@@ -24,7 +24,7 @@ from .test_refresh import Src, bridge_connected
 class EmptySrc(Src):
     """A server-side source that lists no options for any symbol (an empty chain)."""
 
-    async def fetch_chain(self, symbol, final=False):
+    async def fetch_chain(self, symbol, final=False, monthlies=False):
         self.calls.append(symbol)
         return dataclasses.replace(snap(self.payload, datetime.now(timezone.utc)), contracts=())
 

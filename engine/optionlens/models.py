@@ -69,6 +69,8 @@ class ChainSnapshot:
     delayed: bool | None = None  # see Quote.delayed
     # When the contract list was listed, if it was a saved one (IBKR's contract server unavailable); None = listed now.
     contracts_listed_at: datetime | None = None
+    # Every unexpired expiry the source lists for the symbol (the chain covers some of them); None = not reported.
+    listed_expiries: tuple[date, ...] | None = None
 
 
 @dataclass(frozen=True, slots=True)

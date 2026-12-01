@@ -192,6 +192,8 @@ export interface RefreshSource {
 }
 export interface RefreshStatus {
   symbol: string; started_at: ISODateTime | null; pending: boolean;
+  /** A round of one expiry (POST /refresh?expiry=), else null; `moneyness`: that round's strike band (± fraction of spot). */
+  expiry: ISODate | null; moneyness: number | null;
   sources: RefreshSource[];
   served: { source: DataSource | null; fetched_at: ISODateTime; delayed: boolean | null } | null;
 }
@@ -287,10 +289,19 @@ export interface OptionRow {
   greeks_source?: DataSource | "computed" | null;
 }
 export type IvSource = DataSource | "computed_mid" | "computed_last";
+/**
+ * One expiry. Expiry pickers (Chain, OpenInterest, Gex, Skew `expiries`) list every expiry the chain sources list:
+ * `stored` false = no chain of it is stored yet (null figures; picking it fetches it: POST /refresh?expiry=). Lists of
+ * stored data (Activity.by_expiry) hold stored expiries only, without `stored`.
+ */
 export interface ExpiryInfo {
-  expiry: ISODate; dte: number; is_monthly: boolean; atm_iv: number | null; straddle: number | null; call_volume: number; put_volume: number; call_oi: number; put_oi: number; source?: DataSource;
+  expiry: ISODate; dte: number; is_monthly: boolean; atm_iv: number | null; straddle: number | null;
+  call_volume: number | null; put_volume: number | null; call_oi: number | null; put_oi: number | null; source?: DataSource;
   /** atm_iv is from engine-computed IVs (the source gave none near the money for this expiry). */
   atm_iv_computed?: boolean;
+  stored?: boolean;
+  /** When this expiry's stored chain was fetched (expiries can come from different fetches); null when not stored. */
+  fetched_at?: ISODateTime | null;
 }
 export interface Chain {
   symbol: string; underlying: Quote; asof: ISODateTime;

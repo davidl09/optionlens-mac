@@ -201,7 +201,7 @@ class Recorder:
     def status(self):
         return {}
 
-    async def fetch_chain(self, symbol, final=False):
+    async def fetch_chain(self, symbol, final=False, monthlies=False):
         self.calls.append((symbol, final))
         raise NotListed(symbol)
 

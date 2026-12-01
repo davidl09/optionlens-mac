@@ -41,7 +41,7 @@ class Src:
     async def keepalive(self):
         return None
 
-    async def fetch_chain(self, symbol, final=False):
+    async def fetch_chain(self, symbol, final=False, monthlies=False):
         self.calls.append(symbol)
         await self.gate.wait()
         if self.fail:
@@ -125,7 +125,7 @@ async def test_a_bridge_that_never_reports_times_out(src, monkeypatch):
     bridge_connected()
     src.is_connected = False
     await refresh.start("AAPL")
-    r = refresh._rounds["AAPL"]
+    r = refresh._rounds[("AAPL", None)]
     r.attempts["ibkr"].at -= timedelta(seconds=refresh.BRIDGE_TIMEOUT_S + 1)
     st = refresh.status("AAPL")
     assert states(st) == {"ibkr": "failed"} and "did not answer" in st["sources"][0]["message"]

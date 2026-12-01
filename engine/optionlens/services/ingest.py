@@ -11,7 +11,7 @@ import dataclasses
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
-from ..analytics import computed_iv, markets
+from ..analytics import computed_iv, expiries, markets
 from ..analytics import dividends as divs_a
 from ..analytics.calendar import NY, OPEN, TradingCalendar, last_completed_session, now_ny
 from ..analytics.chain import ChainArrays
@@ -119,7 +119,8 @@ def _check_final(day: date | None, fetched_at: datetime, cal: TradingCalendar) -
 def chain(body: dict, now: datetime | None = None) -> dict:
     """Store a pushed chain through jobs.chains.store_chain (latest chain + quote, session metrics;
     `final` also archives it as the end-of-day chain of `session_date`; source precedence is
-    store_chain's). 404 for unknown symbols."""
+    store_chain's); a chain of one `expiry` fetched on demand through jobs.chains.store_expiry_chain (its contracts of
+    that expiry only). 404 for unknown symbols."""
     now = now or datetime.now(timezone.utc)
     sym = ctx.ensure_known(body["symbol"])["symbol"]
     fetched, source = body["fetched_at"], body["source"]
@@ -131,8 +132,17 @@ def chain(body: dict, now: datetime | None = None) -> dict:
     listed = body.get("contracts_listed_at") if body.get("contracts_from_cache") else None
     if body.get("contracts_from_cache") and listed is None:
         raise BadRequest("contracts_listed_at is required when contracts_from_cache is true")
-    snap = complete_chain(ChainSnapshot(quote, tuple(_contract(sym, c) for c in body["contracts"]), fetched,
-                                        body["delayed"], listed), source)
+    only = body.get("expiry")
+    if only is not None and day is not None:
+        raise BadRequest("a closing chain covers the symbol's expiries, not one expiry")
+    contracts = tuple(c for c in (_contract(sym, c) for c in body["contracts"]) if only is None or c.expiry == only)
+    exps = body.get("listed_expiries")
+    snap = complete_chain(ChainSnapshot(quote, contracts, fetched, body["delayed"], listed,
+                                        None if exps is None else tuple(sorted(set(exps)))), source)
+    if only is not None:
+        chains.store_expiry_chain(snap, source=source)
+        bridge_repo.record_push(now)
+        return {"stored": len(snap.contracts), "symbol": sym}
     chains.store_chain(snap, fetched, final=day is not None, source=source,
                        reference_quote=bool(body["underlying"].get("reference")))
     if day is not None:
@@ -276,8 +286,8 @@ def wants(now: datetime | None = None) -> dict:
     market (history_want, each up to its own market's last completed session;
     `history_symbols` = how many symbols that is, so the client can show progress over all of them), plus the plans
     of jobs.bridge_plan — underlying stats, chain universe and closing chains as one plan per market (each on its
-    market's calendar), option-bar catch-up —, the VIX family (quotes), missing index history (index_bars_want) and
-    the on-demand chain freshness bound."""
+    market's calendar), option-bar catch-up —, the VIX family (quotes), missing index history (index_bars_want),
+    the on-demand chain freshness bound and each market's monthly expiry dates."""
     now = (now or now_ny()).astimezone(NY)
     by_market = markets.by_market(dict.fromkeys([*user_repo.watchlist_symbols(), *bridge_plan.EOD_INDICES,
                                                  *symbols_repo.universe_symbols()]))
@@ -300,6 +310,9 @@ def wants(now: datetime | None = None) -> dict:
         "index_bars": index_bars_want(now.date(), last_completed_session(now)),
         "dividend_history": dividend_history_want(now),
         "chains_on_demand_max_age_s": int(ctx.REFRESH_MIN_INTERVAL_S),
+        # standard monthly expiry dates within a year per market (analytics/expiries.py): what a chain plan with
+        # `monthlies` adds to its first expiries
+        "monthly_expiries": {m.code: expiries.monthly_expiries(m.calendar, now.date()) for m in plans},
     }
 
 

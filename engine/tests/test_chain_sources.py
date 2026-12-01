@@ -255,7 +255,7 @@ def test_chain_universe_and_wants(tmpdb, payload, monkeypatch):
     symbols_repo.reprobe_not_optionable(["TSLA", "NVDA"])                          # the universe refresh asks again
     live = bridge_plan.chain_universe_want(ny(2026, 11, 20, 19, 59))
     assert live == {"market": "US", "symbols": ["F", "TSLA", "NVDA", "AAPL"], "max_age_s": 3600, "expiries": 6,
-                    "moneyness": 0.20}
+                    "moneyness": 0.20, "monthlies": True}
     # after the window (20:30 ET), before it (08:59 ET) and on Saturday: only an after-hours fill of the current
     # session (none of these symbols has a chain fetched since its open)
     cu = bridge_plan.chain_universe_want(now)

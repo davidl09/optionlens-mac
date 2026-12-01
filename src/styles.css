@@ -384,6 +384,10 @@ th:hover .th-filter { opacity: 1; }
 .pill:hover { border-color: var(--border-strong); }
 .pill.active { border-color: var(--accent); background: var(--accent-soft); color: var(--fg); }
 .pill-sub { font-size: 10px; color: var(--muted); font-weight: 400; }
+.pill.unstored { border-style: dashed; color: var(--muted); }
+.pill .spinner-dot { width: 9px; height: 9px; border-width: 1.5px; }
+select.pill.more-expiries { flex: none; cursor: pointer; }
+.expiry-fetches { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 4px; }
 .chain-bar { margin: 10px 0; }
 .legend-inline { display: inline-flex; align-items: center; gap: 4px; }
 .swatch { display: inline-block; width: 12px; height: 10px; border-radius: 2px; border: 1px solid var(--border-strong); }

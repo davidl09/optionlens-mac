@@ -231,11 +231,6 @@ def listed_contracts(payload: Mapping, symbol: str) -> tuple[dict[date, str], di
     return expiries, out
 
 
-def pick_expiries(expiries: Mapping[date, str], today: date, n: int) -> list[date]:
-    """The first `n` expiries on/after `today`."""
-    return sorted(d for d in expiries if d >= today)[:n]
-
-
 def option_filters(underlying_id: int, expiries: Iterable[str], lo: float, hi: float) -> list[dict]:
     """POST v1/markets/quotes/options filters: one per expiry (calls and puts), strikes in [lo, hi].
 

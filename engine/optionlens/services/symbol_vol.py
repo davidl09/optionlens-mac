@@ -8,7 +8,7 @@ from ..analytics import stats, surface, vol
 from ..repo import metrics as metrics_repo
 from ..repo import options as options_repo
 from . import context as ctx
-from .symbol_options import expiry_infos, parse_expiry, require_chain, source_info
+from .symbol_options import expiry_list, parse_expiry, require_chain, source_info
 
 TENORS = vol.CM_TENORS
 WEEK, MONTH = 7, 30
@@ -97,7 +97,7 @@ def skew(symbol: str, expiry: str | None = None) -> dict:
     h = metrics_repo.history(ca.symbol, cols=["skew25_30", "put_skew_30"])
     return {
         "symbol": ca.symbol, "expiry": exp, "dte": int(ca.exp_dte[i]), "spot": ca.spot,
-        "expiries": expiry_infos(ca),
+        "expiries": expiry_list(ca),
         "points": cm.smile(ca, exp),
         "by_delta": vol.iv_by_delta(ca, i),
         "history": [{"date": ctx.as_date(d), "skew25_30": ctx.num(h["skew25_30"][j]),

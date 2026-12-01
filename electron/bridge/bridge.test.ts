@@ -6,7 +6,7 @@ import { Bridge } from "./bridge";
 import { emptyMarket, engineOptionsOpen, FakeConnector, FakeSession, memoryContractStore } from "./fake-tws.test-helper";
 import type { ContractStore } from "./contract-cache";
 import type { Heartbeat, IngestApi, IngestChain, IngestPositions, IntradayBarsPush, RefreshResultBody, UnderlyingStats } from "./ingest";
-import { CONTRACTS_UNAVAILABLE, OPTION_QUOTES_CLOSED } from "./jobs";
+import { CONTRACTS_UNAVAILABLE, EXPIRY_NOT_LISTED, OPTION_QUOTES_CLOSED } from "./jobs";
 import type { OptionsFeedStore } from "./options-feed";
 import { Ledger } from "./ledger";
 import { HistoricalPacer } from "./pacer";
@@ -136,6 +136,33 @@ describe("Bridge", () => {
     // every outcome goes to the engine's refresh round too: pending at once, then the result
     expect(h.reports.map((r) => `${r.symbol}:${r.status}`)).toEqual(["AAPL:pending", "AAPL:refreshed", "AAPL:pending", "AAPL:fresh"]);
     expect(h.reports[1]).toEqual({ source: "ibkr", symbol: "AAPL", status: "refreshed", message: null, waiting_for: null });
+    h.bridge.stop();
+  });
+
+  it("refreshes one expiry on demand: that expiry alone in its band, reported to the expiry's round, never 'fresh'", async () => {
+    const m = market();
+    m.optionParams = [{ exchange: "SMART", tradingClass: "AAPL", multiplier: "100", expirations: ["20261127", "20270115", "20270618"], strikes: [] }];
+    const h = harness({ iv_history: [], chains_on_demand_max_age_s: 120, monthly_expiries: { US: ["2027-01-15"] } }, m);
+    h.bridge.start();
+    await vi.advanceTimersByTimeAsync(0);
+    const full = h.bridge.refreshSymbol("AAPL");
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(await full).toEqual({ status: "refreshed" });
+    expect(h.chains[0].listed_expiries).toEqual(["2026-11-27", "2027-01-15", "2027-06-18"]);
+    expect(h.chains[0].expiry).toBeUndefined();
+    const p = h.bridge.refreshSymbol("AAPL", { expiry: "2027-06-18", moneyness: 0.6 });
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(await p).toEqual({ status: "refreshed" });
+    const one = h.chains[1];
+    expect(one.expiry).toBe("2027-06-18");
+    expect(new Set(one.contracts.map((c) => c.expiry))).toEqual(new Set(["2027-06-18"]));
+    expect(h.reports.slice(2).map((r) => `${r.status}:${r.expiry}`)).toEqual(["pending:2027-06-18", "refreshed:2027-06-18"]);
+    // the symbol's chain is still fresh (one expiry is not the symbol's chain); an unlisted expiry is unavailable, not "no options"
+    expect(await h.bridge.refreshSymbol("AAPL")).toEqual({ status: "fresh" });
+    const q = h.bridge.refreshSymbol("AAPL", { expiry: "2027-06-19", moneyness: 0.6 });
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(await q).toEqual({ status: "unavailable", message: EXPIRY_NOT_LISTED });
+    expect(h.calls).not.toContain("noOptions:AAPL");
     h.bridge.stop();
   });
 

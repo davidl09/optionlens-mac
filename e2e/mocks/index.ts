@@ -85,10 +85,13 @@ export function handle(method: string, url: URL, body: unknown): MockResponse | 
     const tail = parts.slice(3).join("/");
     const lookback = Number(q.get("lookback") ?? 12), entry = Number(q.get("entry") ?? -1), exit = Number(q.get("exit") ?? 1);
     if (sym === "NOPE") return { status: 404, body: { detail: "Unknown symbol NOPE" } };
-    if (parts[3] === "refresh") return ok(method === "POST" ? refresh.start(sym) : refresh.status(sym));
+    if (parts[3] === "refresh") return ok(method === "POST" ? refresh.start(sym, exp) : refresh.status(sym, exp));
     const noChain = s.NO_CHAIN[sym];
     if (noChain && CHAIN_ENDPOINTS.has(parts[3])) {
       return { status: 404, body: { detail: noChain === "no_options" ? `${sym} lists no options` : `no option chain for ${sym}`, code: noChain } };
+    }
+    if (["chain", "open-interest", "skew", "activity"].includes(parts[3]) && s.notStored(exp)) {
+      return { status: 404, body: { detail: `no option chain stored for ${sym} ${exp} yet`, code: "expiry_not_stored", expiry: exp } };
     }
     switch (parts[3]) {
       case "summary": return ok(s.summary(sym));

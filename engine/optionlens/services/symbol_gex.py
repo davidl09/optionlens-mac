@@ -10,7 +10,7 @@ from ..analytics import gex
 from ..analytics.calendar import now_ny, year_fraction_to_expiry
 from ..analytics.chain import ChainArrays
 from .errors import BadRequest
-from .symbol_options import expiry_infos, parse_expiry, require_chain
+from .symbol_options import expiry_list, parse_expiry, require_chain
 
 RANGES = {"15": 0.15, "25": 0.25, "all": None}   # strike rows shown: spot ± 15% / 25% / every stored strike
 
@@ -40,5 +40,5 @@ def exposure(symbol: str, expiries: str = "all", range_: str = "15", spot: float
     else:
         chosen = [parse_expiry(ca, expiries, None)]
     return {"symbol": ca.symbol, "asof": ca.asof, "expiries_filter": expiries, "range": range_,
-            "expiries": expiry_infos(ca), "selected_expiries": chosen,
+            "expiries": expiry_list(ca), "selected_expiries": chosen,
             **gex.exposure(ca, chosen, RANGES[range_])}

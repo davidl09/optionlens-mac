@@ -107,7 +107,8 @@ CURATED: dict[str, Curated] = {
                              f"{PAGE_DEFAULT}) and visible columns are returned. {PAGING}", post="current_view"),
     # ---- symbol pages
     "GET /api/symbol/{sym}/refresh": Curated("symbol_refresh_status", "State of the latest on-demand chain refresh "
-                                             "round of a symbol (per source: pending/ok/no_options/unavailable/failed)."),
+                                             "round of a symbol, or with expiry=YYYY-MM-DD of that one expiry (per "
+                                             "source: pending/ok/no_options/unavailable/failed)."),
     "GET /api/symbol/{sym}/summary": Curated("symbol_summary", "One symbol at a glance: name, kind, sector, quote, "
                                              "52w/3y range, beta, IV30 with IV rank/percentile, HV20, IV/HV with its "
                                              "1-year z-score (iv_hv_z: z = (IV30/HV20 − 1y mean) / std in σ, null with "
@@ -145,8 +146,12 @@ CURATED: dict[str, Curated] = {
     "GET /api/symbol/{sym}/price-action": Curated("symbol_price_action", f"Daily moves (newest first), gap and "
                                                   f"intraday vs overnight statistics. {U_PRICE} {U_FRAC}"),
     "GET /api/symbol/{sym}/chain": Curated("symbol_chain", "Option chain of one expiry (default: nearest): underlying "
-                                           "quote, expiries[] (dte, atm_iv, straddle, volumes, OI), strikes, calls[] and "
-                                           f"puts[] by strike (bid/ask/mid/last, volume, oi, iv, greeks). {U_PRICE} "
+                                           "quote, expiries[] (every expiry the sources list: dte, is_monthly, stored = "
+                                           "whether a chain of it is stored, fetched_at; atm_iv, straddle, volumes, OI "
+                                           "of stored ones, null otherwise), strikes, calls[] and puts[] by strike "
+                                           "(bid/ask/mid/last, volume, oi, iv, greeks). An expiry with stored=false "
+                                           "answers 404 code expiry_not_stored: it is fetched only when the user picks "
+                                           f"it in the app. {U_PRICE} "
                                            f"{U_FRAC} {U_GREEKS} {U_PROV} {PAGING}"),
     "GET /api/symbol/{sym}/activity": Curated("symbol_activity", "Option volume / OI activity: by expiry, by strike "
                                               "(one expiry, or expiry=all), top contracts by volume, totals (premium "

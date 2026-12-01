@@ -3,7 +3,7 @@
 // attempt ledger so a symbol IBKR has no data for is not re-requested on every poll).
 // Work that depends on the trading session (underlying stats, chain universe, closing chains) comes as one plan per
 // market, each on its market's calendar; a single object (version 1) is read as one plan.
-import type { ChainShape } from "./chain";
+import { withMonthlies, type ChainShape } from "./chain";
 import { MARKET_CODES, type MarketCode } from "./markets";
 import { nyDate } from "./ny";
 import type { TwsContract } from "./tws";
@@ -25,6 +25,8 @@ export interface Wants {
   /** Daily adjusted + raw closes for the dividends of these stocks / ETFs, from `from` (absent = none). */
   dividendHistory: { symbol: string; from: string }[];
   onDemandMaxAgeS: number;
+  /** Standard monthly expiry dates (YYYY-MM-DD) within a year per market: what a chain with monthlies adds (absent = none). */
+  monthlyExpiries: Partial<Record<MarketCode, string[]>>;
 }
 
 /**
@@ -97,6 +99,18 @@ function plans<T>(v: unknown, path: string, one: (o: Obj, path: string) => T): T
 export function parseWants(raw: unknown): Wants {
   const w = obj(raw, "wants");
   const ivHistory = symbolsFrom(w.iv_history, "iv_history");
+  const monthly = present(w.monthly_expiries) ? obj(w.monthly_expiries, "monthly_expiries") : {};
+  const monthlyExpiries: Partial<Record<MarketCode, string[]>> = {};
+  for (const m of MARKET_CODES) {
+    if (present(monthly[m])) monthlyExpiries[m] = arr(monthly[m], `monthly_expiries.${m}`).map((d, i) => date(d, `monthly_expiries.${m}[${i}]`));
+  }
+  // a plan of a market with `monthlies`: its first expiries plus that market's monthly dates
+  const planShape = (o: Obj, p: string): ChainShape => {
+    const base = shape(o, p);
+    if (!present(o.monthlies) || !bool(o.monthlies, `${p}.monthlies`)) return base;
+    const market = MARKET_CODES.find((m) => m === o.market);
+    return withMonthlies(base, market ? monthlyExpiries[market] : undefined);
+  };
   const optionBars = present(w.option_bars) ? arr(w.option_bars, "option_bars").map((x, i) => {
     const o = obj(x, `option_bars[${i}]`);
     return {
@@ -115,7 +129,7 @@ export function parseWants(raw: unknown): Wants {
       sessionDate: present(us.session_date) ? date(us.session_date, `${p}.session_date`) : null,
     })),
     chainUniverse: plans(w.chain_universe, "chain_universe", (cu, p) => ({
-      symbols: symbols(cu.symbols, `${p}.symbols`), maxAgeS: num(cu.max_age_s, `${p}.max_age_s`, 1, 86_400 * 7), shape: shape(cu, p),
+      symbols: symbols(cu.symbols, `${p}.symbols`), maxAgeS: num(cu.max_age_s, `${p}.max_age_s`, 1, 86_400 * 7), shape: planShape(cu, p),
       asOfSession: present(cu.as_of_session) ? date(cu.as_of_session, `${p}.as_of_session`) : null,
     })),
     eodChains: plans(w.eod_chains, "eod_chains", (eod, p) => ({
@@ -127,6 +141,7 @@ export function parseWants(raw: unknown): Wants {
     indexBars: symbolsFrom(w.index_bars, "index_bars"),
     dividendHistory: symbolsFrom(w.dividend_history, "dividend_history"),
     onDemandMaxAgeS: present(w.chains_on_demand_max_age_s) ? num(w.chains_on_demand_max_age_s, "chains_on_demand_max_age_s", 0, 86_400) : 120,
+    monthlyExpiries,
   };
 }
 

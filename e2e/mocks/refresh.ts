@@ -8,8 +8,12 @@ const rounds = new Map<string, RefreshStatus>();
 /** What Questrade's part of a new round is (null: Questrade not connected). */
 let questrade: Partial<RefreshSource> | null = null;
 
+/** Expiries a round of one expiry has delivered (their chains are then served: symbol.ts listedExpiries). */
+export const fetchedExpiries = new Set<string>();
+
 export function resetRefresh(q: Partial<RefreshSource> | null = null): void {
   rounds.clear();
+  fetchedExpiries.clear();
   questrade = q;
 }
 
@@ -27,19 +31,28 @@ function finish(r: RefreshStatus): RefreshStatus {
 const attempt = (name: string, o: Partial<RefreshSource>): RefreshSource =>
   ({ name, state: "ok", at: AT, message: null, waiting_for: null, reason: null, ...o });
 
-export function start(sym: string): RefreshStatus {
-  const r: RefreshStatus = { symbol: sym, started_at: AT, pending: false, sources: questrade ? [attempt("questrade", questrade)] : [], served: null };
-  rounds.set(sym, r);
+const key = (sym: string, expiry: string | null) => (expiry ? `${sym}:${expiry}` : sym);
+
+/** A round of one expiry: Questrade is pending until the round is read once more, then delivers that expiry. */
+export function start(sym: string, expiry: string | null = null): RefreshStatus {
+  const delivers = expiry !== null && questrade !== null && (questrade.state ?? "ok") === "ok";
+  const qt = questrade && (delivers ? attempt("questrade", { ...questrade, state: "pending" }) : attempt("questrade", questrade));
+  const r: RefreshStatus = { symbol: sym, expiry, moneyness: expiry ? 0.4 : null, started_at: AT, pending: false, sources: qt ? [qt] : [], served: null };
+  rounds.set(key(sym, expiry), r);
   return finish(r);
 }
 
-export function status(sym: string): RefreshStatus {
-  return rounds.get(sym) ?? { symbol: sym, started_at: null, pending: false, sources: [], served: null };
+export function status(sym: string, expiry: string | null = null): RefreshStatus {
+  const r = rounds.get(key(sym, expiry));
+  if (!r) return { symbol: sym, expiry, moneyness: null, started_at: null, pending: false, sources: [], served: null };
+  const qt = r.sources.find((s) => s.name === "questrade");
+  if (expiry && qt?.state === "pending") { qt.state = "ok"; fetchedExpiries.add(expiry); }
+  return finish(r);
 }
 
-export function report(body: { symbol: string; status: string; message?: string | null; waiting_for?: RefreshSource["waiting_for"] }): RefreshStatus {
+export function report(body: { symbol: string; status: string; message?: string | null; waiting_for?: RefreshSource["waiting_for"]; expiry?: string }): RefreshStatus {
   const sym = body.symbol.toUpperCase();
-  const r = rounds.get(sym) ?? start(sym);
+  const r = rounds.get(key(sym, body.expiry ?? null)) ?? start(sym, body.expiry ?? null);
   const a = attempt("ibkr", { state: BRIDGE_STATES[body.status], message: body.message ?? null, waiting_for: body.waiting_for ?? null });
   r.sources = [...r.sources.filter((s) => s.name !== "ibkr"), a].sort((x, y) => x.name.localeCompare(y.name));
   return finish(r);

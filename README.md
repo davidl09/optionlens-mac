@@ -198,7 +198,8 @@ It polls the engine's `GET /api/ingest/wants` every 5 minutes and right after co
 through the work one task at a time:
 
 - **On-demand refresh** always goes first: when you open a symbol page, the app fetches that symbol's
-  chain (first 8 expiries, strikes within ±25%) and reloads the page. It does not wait for a long task
+  chain (first 8 expiries plus the monthlies within a year, strikes within ±25%) and reloads the page; picking a
+  further-out expiry (the "More expiries" list, or a dashed pill) fetches that expiry alone. It does not wait for a long task
   to finish (it runs between that task's batches), and it is dropped when you leave the page before it ran.
 - Everything else shares IBKR time, so each kind makes progress all the time (largest share first):
   **closing chains** for watchlists and the chain universe after the close; the **chain universe**

@@ -1,4 +1,5 @@
 // Pieces shared by several symbol tabs.
+import { useEffect, useRef } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import type { ColumnDef, ExpiryInfo, IvHvZ, Leg, ReportRow, TradeIdea } from "../../api/types";
 import { MoneyText } from "../../components/Money";
@@ -7,6 +8,7 @@ import { todayNY } from "../../lib/dates";
 import { fmt, MONTHS } from "../../lib/format";
 import { ivhvZClass, ivhvZHint } from "../../lib/ivhv";
 import { NullValue } from "../../components/ui";
+import { fetchingText, useSymbolRefresh } from "./ChainRefresh";
 
 export function useSym(): string {
   const { sym = "" } = useParams();
@@ -35,19 +37,80 @@ export function ivAsOf(asof: string | null): string | null {
   return asof && asof !== todayNY() ? shortDate(asof) : null;
 }
 
+/** Expiries shown as pills; the rest of the listed ones are in the "More expiries" select. */
+export const PILL_COUNT = 10;
+
+const expiryTitle = (e: ExpiryInfo) =>
+  `${e.expiry} · ${e.dte} DTE${e.is_monthly ? " · monthly" : ""}${e.stored === false ? " · not fetched yet: pick it to fetch its chain" : ` · ATM IV ${fmt(e.atm_iv, "vol")}`}`;
+
+/** A select option for an expiry: "Jan 15 ’27 · 45d", "· not fetched" when no chain of it is stored. */
+export const expiryOptionLabel = (e: ExpiryInfo) => `${shortDate(e.expiry)} · ${e.dte}d${e.stored === false ? " · not fetched" : ""}`;
+
+/**
+ * Picking an expiry: a stored one is applied at once; one without a stored chain is fetched first (its own refresh
+ * round, ExpiryFetchStatus shows it) and applied once a source delivered it.
+ */
+export function useExpiryPick(expiries: ExpiryInfo[], onChange: (expiry: string) => void): (expiry: string) => void {
+  const { fetchExpiry } = useSymbolRefresh();
+  const alive = useRef(true);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  return (expiry: string) => {
+    if (expiries.find((e) => e.expiry === expiry)?.stored !== false) { onChange(expiry); return; }
+    void fetchExpiry(expiry).then((ok) => { if (ok && alive.current) onChange(expiry); });
+  };
+}
+
+/** The single-expiry fetches of `expiries` in progress or failed: "Jan 15 ’27: Fetching chain (Questrade)…". */
+export function ExpiryFetchStatus({ expiries }: { expiries: ExpiryInfo[] }) {
+  const { expiryRounds, fetchExpiry } = useSymbolRefresh();
+  const shown = expiries.filter((e) => e.stored === false && expiryRounds[e.expiry] && expiryRounds[e.expiry].kind !== "ok");
+  if (!shown.length) return null;
+  return (
+    <div className="expiry-fetches">
+      {shown.map((e) => {
+        const s = expiryRounds[e.expiry];
+        const label = shortDate(e.expiry);
+        if (s.kind === "pending" || s.kind === "none") return <span key={e.expiry} className="refresh-chip" role="status"><span className="spinner-dot" />{label}: {fetchingText(s)}</span>;
+        if (s.kind === "ok") return null;
+        const text = s.kind === "no-options" ? "no listed options" : s.kind === "no-source" ? "no chain source connected" : s.text;
+        return (
+          <span key={e.expiry} className="refresh-chip warn" title={text}>
+            {label}: could not fetch the chain ({text}) <button className="btn btn-sm" onClick={() => void fetchExpiry(e.expiry)}>Try again</button>
+          </span>
+        );
+      })}
+    </div>
+  );
+}
+
 export function ExpiryPills({ expiries, value, onChange, allowAll = false }: {
   expiries: ExpiryInfo[]; value: string | null; onChange: (expiry: string) => void; allowAll?: boolean;
 }) {
+  const pick = useExpiryPick(expiries, onChange);
+  const { expiryRounds } = useSymbolRefresh();
+  const pills = expiries.slice(0, PILL_COUNT);
+  const more = expiries.slice(PILL_COUNT);
+  const fetching = (e: ExpiryInfo) => e.stored === false && expiryRounds[e.expiry]?.kind === "pending";
   return (
-    <div className="pills" role="tablist" aria-label="Expiry">
-      {allowAll && <button role="tab" aria-selected={value === "all"} className={`pill ${value === "all" ? "active" : ""}`} onClick={() => onChange("all")}>All</button>}
-      {expiries.map((e) => (
-        <button key={e.expiry} role="tab" aria-selected={value === e.expiry} title={`${e.expiry} · ${e.dte} DTE${e.is_monthly ? " · monthly" : ""} · ATM IV ${fmt(e.atm_iv, "vol")}`}
-          className={`pill ${value === e.expiry ? "active" : ""} ${e.is_monthly ? "monthly" : ""}`} onClick={() => onChange(e.expiry)}>
-          {shortDate(e.expiry)}<span className="pill-sub">{e.dte}d</span>
-        </button>
-      ))}
-    </div>
+    <>
+      <div className="pills" role="tablist" aria-label="Expiry">
+        {allowAll && <button role="tab" aria-selected={value === "all"} className={`pill ${value === "all" ? "active" : ""}`} onClick={() => onChange("all")}>All</button>}
+        {pills.map((e) => (
+          <button key={e.expiry} role="tab" aria-selected={value === e.expiry} title={expiryTitle(e)}
+            className={`pill ${value === e.expiry ? "active" : ""} ${e.is_monthly ? "monthly" : ""} ${e.stored === false ? "unstored" : ""}`} onClick={() => pick(e.expiry)}>
+            {fetching(e) ? <span className="spinner-dot" /> : null}{shortDate(e.expiry)}<span className="pill-sub">{e.dte}d</span>
+          </button>
+        ))}
+        {more.length > 0 && (
+          <select className={`pill more-expiries ${more.some((e) => e.expiry === value) ? "active" : ""}`} aria-label="More expiries"
+            value={more.some((e) => e.expiry === value) ? value ?? "" : ""} onChange={(ev) => { if (ev.target.value) pick(ev.target.value); }}>
+            <option value="">More expiries ({more.length})…</option>
+            {more.map((e) => <option key={e.expiry} value={e.expiry} title={expiryTitle(e)}>{expiryOptionLabel(e)}{e.is_monthly ? " · monthly" : ""}</option>)}
+          </select>
+        )}
+      </div>
+      <ExpiryFetchStatus expiries={expiries} />
+    </>
   );
 }
 

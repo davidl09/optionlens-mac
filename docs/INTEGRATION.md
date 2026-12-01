@@ -23,7 +23,7 @@ API against other local processes and web pages.
 | `OPTIONLENS_CORS_ORIGINS` | `app://optionlens` | Comma list of allowed browser origins (the Electron renderer origin) |
 | `OPTIONLENS_CHAIN_UNIVERSE_SIZE` | `150` | Most-liquid symbols (by option volume) included in the chain universe besides watchlists and recently opened symbols |
 | `OPTIONLENS_CHAIN_SOURCES` | `ibkr-bridge,questrade` | Enabled chain sources (no order: no source is preferred, §6 "Chain precedence"): `ibkr-bridge` = chains pushed by the bridge; `questrade` = the engine's own Questrade sweeps (§8), active once a token is pasted. Unknown names: the engine refuses to start |
-| `OPTIONLENS_QUESTRADE_EXPIRIES` | `8` | Questrade sweeps: first N expiries (on/after today) |
+| `OPTIONLENS_QUESTRADE_EXPIRIES` | `8` | Questrade sweeps: first N expiries (on/after today), plus the standard monthlies within a year for the deep symbols (§6 "Expiries") |
 | `OPTIONLENS_QUESTRADE_MONEYNESS` | `0.25` | Questrade sweeps: strikes within ±this fraction of the underlying price |
 | `OPTIONLENS_QUESTRADE_LIVE` | `poll` | Default live mode until the user chooses one in Settings (`PUT /api/live/mode`, saved in `DATA_DIR/live_mode.json`, §9): `poll` = Level 1 snapshots of what is on screen at a cadence within the rate limits; `stream` = Level 1 WebSocket streams (Questrade: freezes the market data of any other IQ platform open at the same time). Anything else: the engine refuses to start |
 | `OPTIONLENS_UNIVERSE_CA_STOCKS` | `200` | Canadian universe: the largest N optionable TSX / TSX Venture stocks (plus every optionable Canadian ETF), selected with Questrade (SPEC §5 `universe_ca`) |
@@ -91,6 +91,16 @@ Unchanged from the API contract in optionlens-mac `src/api/types.ts` (same paths
 - `Chain.contracts_from_cache` / `Chain.contracts_listed_at`: the bridge built the stored chain from a contract list it
   saved earlier (IBKR's contract server was unavailable, §7), listed at that time; quotes are current, expiries listed
   since then are missing. The UI notes "contract list from <date> (IBKR contract server unavailable)".
+- **Every listed expiry** (§6 "Expiries"): the expiry pickers' lists (`Chain.expiries`, `OpenInterest.expiries`,
+  `Gex.expiries`, `Skew.expiries`) hold every unexpired expiry a chain source lists for the symbol, ascending: stored
+  ones with `stored: true`, `fetched_at` and `source` of that expiry's chain (expiries can come from different
+  fetches), listed ones without a stored chain with `stored: false` and null figures (`atm_iv`, `straddle`, volumes,
+  OI). `Activity.by_expiry` (a table of stored data) holds the stored ones only. Asking a chain endpoint for a listed
+  expiry without a stored chain answers `404 {"detail": "...", "code": "expiry_not_stored", "expiry": "YYYY-MM-DD"}`;
+  the app then fetches it on demand (§7) and shows "Fetching chain…" until a source delivered it. `Chain.asof`,
+  `source`, `delayed` and `after_hours` describe the selected expiry's chain. Every view of the stored chain (term
+  structure, skew, IV surface, GEX `near|week|30d`, max pain, straddles, ideas, the calculator) works on the stored
+  expiries, however sparse (e.g. the first 8, the monthlies and one LEAPS fetched on demand).
 - Errors are `{"detail": "<message>"}`; where the UI acts on an error the body adds a machine-readable `code`.
   Every endpoint that needs a stored chain (chain, activity, open-interest, contract, skew, iv-surface, implied-moves,
   straddle, ideas, `POST /api/calc/strategy`) answers a known symbol without one with
@@ -325,6 +335,11 @@ POST /api/ingest/chain
   "session_date": "2026-11-20",         // required when final
   "contracts_from_cache": false,        // optional (default false): the contract list is a saved one (§7)
   "contracts_listed_at": null,          // required when contracts_from_cache: when that list was listed
+  "listed_expiries": ["2026-11-20", ...], // optional: every unexpired expiry IBKR lists (reqSecDefOptParams); null /
+                                        // absent = not known (a saved contract list). Stored per (symbol, source):
+                                        // the expiry pickers offer them all (§6 "Expiries")
+  "expiry": null,                       // optional: the chain of this one expiry fetched on demand (§7): served for
+                                        // that expiry only, never a metrics row or archive; not with `final`
   "underlying": { "price": 349.1, "bid": 349.0, "ask": 349.2, "open": ..., "high": ..., "low": ...,
                   "prev_close": ..., "volume": 123, "ts": "...",
                   "rth_close": 348.7 },             // final chains: regular-session close of session_date
@@ -496,7 +511,7 @@ work makes progress in every cycle (dividend_history 2, between option_bars and 
                                                                 // with session_date; else an after-hours fill
                                                                 // (below) with "as_of_session"
   "chain_universe": [ { "market": "US", "symbols": ["AAPL", ...], "max_age_s": 3600,   // watchlists + most liquid N
-                        "expiries": 6, "moneyness": 0.20 },                // (config, default 150, over both markets)
+                        "expiries": 6, "moneyness": 0.20, "monthlies": true }, // (config, default 150, over both markets)
                       { "market": "CA", "symbols": ["RY.TO"], ... } ],     // + recently opened symbols; 09:00-20:00
                                                                 // ET on the market's trading days; else an
                                                                 // after-hours fill (below) with "as_of_session"
@@ -513,6 +528,10 @@ work makes progress in every cycle (dividend_history 2, between option_bars and 
                                                                 // the VIX family: 10 years when missing, else from
                                                                 // the day after the last stored bar
   "dividend_history": [ {"symbol": "KO", "from": "2016-11-01"} ],     // daily adjusted + raw closes (§ Dividends)
+  "monthly_expiries": { "US": ["2026-12-18", ..., "2027-06-17", ...], "CA": [...] },   // standard monthly expiry
+                                                                // dates within a year per market (§ Expiries): a plan
+                                                                // with "monthlies": true (and closing / on-demand
+                                                                // chains) adds those IBKR lists
   "chains_on_demand_max_age_s": 120 }
 ```
 **Dividends** (every listing; Nasdaq has per-symbol histories for Nasdaq listings only, none for Canadian ones, whose
@@ -577,8 +596,28 @@ Precedence of one session's `metrics_daily` row (jobs/chains.py), with `after_ho
 - `option_latest` and `quotes_latest` always hold the newest data (`after_hours` on Chain / Quote says when it
   was collected); `option_eod` (the archive) is written only from a closing snapshot (`final`), never from a fill.
 
+**Expiries** (analytics/expiries.py). A chain — swept, closing, or a symbol's on-demand refresh — covers the first 8
+listed expiries (IBKR's chain universe: 6) within ±25% of spot (universe: ±20%), plus, for the deep symbols, every
+listed standard monthly within a year (third Friday, or the trading day before when it is a holiday, e.g. Thursday
+2027-06-17 for Juneteenth; Montréal Exchange monthlies on the TSX calendar). Deep symbols (jobs/bridge_plan.py
+`deep_symbols`): watchlists, symbols opened in the last 7 days and the most liquid `chain_universe_size` (150) by stored
+option volume — IBKR's chain universe, the same set for Questrade. The bridge gets the monthly dates from the engine
+(`wants.monthly_expiries`, one list per market; a plan with `monthlies: true` adds them), so one calendar decides.
+Every chain reports every expiry its source lists (`listed_expiries`, stored in `option_expiries`); any other listed
+expiry is fetched on demand when the user picks it (§7), with a strike band widened by time to expiry:
+±max(25%, 2.5·σ·√T), σ the ATM IV of the nearest stored expiry (else the symbol's IV30), at most ±90%.
+The served chain is kept per expiry: a chain replaces the rows of the expiries it covers; the symbol's other stored
+expiries stay served while they were fetched in the same session (on/after its New York day), older ones and expired
+ones are dropped. So a far expiry fetched on demand, or a monthly one source swept and the other did not, stays until
+the next session's first chain. Cost (measured on the real AAPL chain of 2026-11-19, ±25%): the first 8 expiries are
+714 contracts, the monthlies within a year add 8 expiries and 430 contracts (+60%); over ~170 deep symbols (index ETFs
+like SPY / QQQ add ~4,000 each) that is ~125,000 more `option_latest` rows (replaced, not accumulating) and ~125,000
+more `option_eod` rows per trading day, ~38 bytes each in DuckDB: ~5 MB a day, ~1.2 GB a year. Questrade: no extra
+call (the monthlies are more filters in the same `markets/quotes/options` request); IBKR: more contracts to quote per
+deep chain (closing chains still fit their window). The rest of the universe keeps its first 8 expiries.
+
 **Chain precedence** (jobs/precedence.py). IBKR and Questrade are equal sources: whichever chain is better is used, no
-source is preferred. One rule decides the served chain (`option_latest`, what every chain endpoint reads), the session's
+source is preferred. A chain is compared with the served rows of the expiries it covers. One rule decides the served chain (`option_latest`, what every chain endpoint reads), the session's
 metrics row (within one tier: own data / fills) and its archive (`option_eod`). A chain of a later session always
 replaces the served one. Within one session, two non-final chains fetched more than 15 min apart are not the same
 snapshot: the fresher one wins. Otherwise: (1) a closing snapshot (`final`) beats a chain that is not one; (2)
@@ -643,8 +682,20 @@ source that delivered within 2 min is not asked again; an IBKR attempt without a
 A source that is set up but unusable (e.g. Questrade needing attention) is listed as failed with its reason, without a
 call; a source not set up is not listed. Chain endpoints themselves fetch nothing (they record the visit).
 
-`GET /api/symbol/{sym}/refresh` (and the POST's answer) → `RefreshStatus` (types.ts):
-`{ symbol, started_at, pending, sources: [{ name: "ibkr" | "questrade", state: "pending" | "ok" | "no_options" |
+**One expiry.** `POST /api/symbol/{sym}/refresh?expiry=YYYY-MM-DD` starts a round of one listed expiry (BadRequest for
+an expiry no source lists and none stored): each server-side source fetches that expiry alone (Questrade: one
+`markets/quotes/options` filter, paced by the rate gate like every call) with the expiry's strike band (§6 "Expiries",
+the round's `moneyness`), and the renderer asks the bridge for the same expiry and band
+(`refreshSymbol(sym, {expiry, moneyness})`, queued like any on-demand refresh, reported to that round with `expiry` in
+`POST /api/ingest/refresh-result`; an expiry IBKR does not list is `unavailable`, never "no options"). The chain is stored
+for that expiry only (jobs/chains.py `store_expiry_chain`: precedence against that expiry's served rows; no metrics row,
+no archive). Rounds of a symbol and of each of its expiries are separate. The app starts one when the user picks an
+expiry with `stored: false` (a pill, "More expiries", the GEX and calculator expiry selects): the pick is applied once a
+source delivered ("Jun 16 ’28: Fetching chain (Questrade)…" meanwhile); a link to such an expiry shows "Fetching
+AAPL’s 2028-06-16 option chain…" in place of the view.
+
+`GET /api/symbol/{sym}/refresh[?expiry=]` (and the POST's answer) → `RefreshStatus` (types.ts):
+`{ symbol, expiry, moneyness, started_at, pending, sources: [{ name: "ibkr" | "questrade", state: "pending" | "ok" | "no_options" |
 "unavailable" | "failed", message, waiting_for, reason, at }], served: { source, fetched_at, delayed } | null }`
 (`reason`: the short form of a failure, e.g. "403 code 1016 (missing market-data permission)"). The renderer polls it
 every 1.5 s while a source is pending and reloads the page each time a source delivered. The wording is source-neutral:
@@ -660,7 +711,8 @@ when the bridge connects while the page is open) / `failed`. After `refreshed` o
 
 Chain fetch details (bridge): the first 8 expiries listed by `reqSecDefOptParams` (underlying symbol, futFopExchange
 "", secType STK/IND, the underlying's conId; the rows of the market's option exchange: SMART, or CDE for a Canadian
-symbol, §6 "Markets"), strikes within ±25% of spot. The option parameters are kept
+symbol, §6 "Markets") plus the market's listed monthlies within a year (§6 "Expiries"), strikes within ±25% of spot;
+every listed expiry goes with the chain (`listed_expiries`). The option parameters are kept
 per underlying for the New York day; an answer without rows (the end message alone) means IBKR lists no options
 (`no-options`, at once). When TWS does not answer within 60 s the request is sent once more with a 120 s wait. Every
 listed contract of every picked expiry is posted, those TWS sent nothing for with null fields (shown as "no quote"); an

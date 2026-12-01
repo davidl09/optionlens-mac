@@ -24,6 +24,16 @@ class NoChain(NotFound):
         super().__init__(f"{symbol} lists no options" if optionable is False else f"no option chain for {symbol}")
 
 
+class ExpiryNotStored(NotFound):
+    """A listed expiry of the symbol has no stored chain yet -> 404 with code "expiry_not_stored" and the `expiry`
+    (docs/INTEGRATION.md §7: the app fetches it on demand, POST /api/symbol/{sym}/refresh?expiry=)."""
+    code = "expiry_not_stored"
+
+    def __init__(self, symbol: str, expiry):
+        self.extra = {"expiry": expiry.isoformat()}
+        super().__init__(f"no option chain stored for {symbol} {expiry.isoformat()} yet")
+
+
 class Unavailable(RuntimeError):
     """A data source could not be reached and nothing is stored to show instead -> 502; the message is a plain
     sentence for the user (no URLs or status codes)."""

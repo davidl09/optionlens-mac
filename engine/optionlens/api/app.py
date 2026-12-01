@@ -64,9 +64,10 @@ async def lifespan(app: FastAPI):
         db.close()
 
 
-def _detail(status: int, detail: str, code: str | None = None) -> ApiJSON:
-    """Error body {"detail": message}, plus a machine-readable "code" where the UI acts on the error."""
-    return ApiJSON({"detail": detail, **({"code": code} if code else {})}, status_code=status)
+def _detail(status: int, detail: str, code: str | None = None, extra: dict | None = None) -> ApiJSON:
+    """Error body {"detail": message}, plus a machine-readable "code" (and the fields it names) where the UI acts on
+    the error."""
+    return ApiJSON({"detail": detail, **({"code": code} if code else {}), **(extra or {})}, status_code=status)
 
 
 def _validation_message(exc: RequestValidationError) -> str:
@@ -84,7 +85,7 @@ def _install_errors(app: FastAPI) -> None:
 
     @app.exception_handler(NotFound)
     async def not_found(_: Request, exc: NotFound):
-        return _detail(404, str(exc), getattr(exc, "code", None))
+        return _detail(404, str(exc), getattr(exc, "code", None), getattr(exc, "extra", None))
 
     @app.exception_handler(BadRequest)
     async def bad_request(_: Request, exc: BadRequest):

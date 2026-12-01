@@ -12,8 +12,11 @@ One chain = (cached) symbol id + (daily) symbol info + 3 market-data calls:
 When the cached listing lists no options (hasOptions false, or no standard contracts), the symbol's other listings in
 symbols/search are tried once per New York day (symbols/:id, and symbols/:id/options where hasOptions): the first with
 options is adopted and cached. One log line per symbol says what was tried and chosen.
-  POST v1/markets/quotes/options    quotes + greeks of the first `expiries` expiries within ±`moneyness` (one
-                                    filter per expiry, all in one request)
+  POST v1/markets/quotes/options    quotes + greeks of the chain's expiries (the first `expiries`, plus the
+                                    standard monthlies within a year for the symbols that get them: analytics/
+                                    expiries.py) within ±`moneyness`, one filter per expiry, all in one request; one
+                                    expiry on demand (fetch_expiry) is one filter with its own (wider) band. Every
+                                    listed expiry is reported with the chain (ChainSnapshot.listed_expiries)
 Extended-hours quotes of many symbols (fetch_extended):
   GET v1/markets/quotes?ids=…       MAX_IDS ids per call, only symbols whose id is cached (no searches)
 Daily bars of Canadian listings (fetch_daily; Nasdaq does not cover them):
@@ -28,6 +31,7 @@ Intraday bars (fetch_candles):
 """
 from __future__ import annotations
 
+import dataclasses
 import logging
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
@@ -36,6 +40,7 @@ from typing import Callable
 import httpx
 
 from ...analytics import intraday
+from ...analytics.expiries import chain_expiries
 from ...analytics.markets import market_of
 from ...analytics.calendar import NY, now_ny
 from ...fileio import read_json, write_json_atomic
@@ -48,7 +53,7 @@ from .client import QuestradeClient
 from .errors import QuestradeError
 from .mapping import (CANDLE_INTERVAL, DAILY_INTERVAL, Listed, SymbolInfo, candle_time, candles, current_dividend,
                       daily_bars, extended_quote, fundamentals, listed_contracts, option_filters, option_quotes,
-                      listings, parse_quote, pick_expiries, snapshot, symbol_info)
+                      listings, parse_quote, snapshot, symbol_info)
 from .ratelimit import RateGate
 
 log = logging.getLogger(__name__)
@@ -257,9 +262,25 @@ class QuestradeSource:
         log.info("questrade %s: adopted symbolId %d (it lists options); tried %s", symbol, found[0], "; ".join(tried))
         return found
 
-    async def fetch_chain(self, symbol: str, final: bool = False) -> ChainSnapshot:
-        """The chain of `symbol` (no contracts: no listing of it at Questrade lists options). Raises NotListed,
-        FetchError."""
+    async def fetch_chain(self, symbol: str, final: bool = False, monthlies: bool = False) -> ChainSnapshot:
+        """The chain of `symbol`: the first `expiries` expiries, plus the standard monthlies within a year with
+        `monthlies` (analytics/expiries.py), strikes within ±`moneyness` (no contracts: no listing of it at Questrade
+        lists options). Raises NotListed, FetchError."""
+        today = now_ny().date()
+        cal = market_of(symbol).calendar if monthlies else None
+        return await self._fetch(symbol, final, lambda listed: chain_expiries(listed, today, self.expiries, cal),
+                                 self.moneyness)
+
+    async def fetch_expiry(self, symbol: str, expiry: date, moneyness: float) -> ChainSnapshot:
+        """The chain of one expiry of `symbol`, strikes within ±`moneyness` (no contracts: Questrade does not list
+        that expiry). Raises NotListed, FetchError."""
+        return await self._fetch(symbol, False, lambda listed: [expiry] if expiry in listed else [],
+                                 moneyness)
+
+    async def _fetch(self, symbol: str, final: bool, choose: Callable[[list[date]], list[date]],
+                     moneyness: float) -> ChainSnapshot:
+        """The underlying quote, then the quotes of the `choose`n expiries (of the unexpired listed ones) within
+        ±`moneyness` in one markets/quotes/options request; the snapshot carries every listed expiry."""
         today = now_ny().date()
         sid, info, (expiries, listed) = await self._optioned_listing(symbol, await self.symbol_id(symbol), today)
         quotes = (await self.api.get("markets/quotes", {"ids": str(sid)})).get("quotes") or []
@@ -272,12 +293,13 @@ class QuestradeSource:
         spot = quote.price or info.prev_close
         if not spot:
             raise FetchError(f"questrade:markets/quotes/{sid}", None, f"no price for {symbol}")
-        lo, hi = spot * (1 - self.moneyness), spot * (1 + self.moneyness)
-        picks = set(pick_expiries(expiries, today, self.expiries))
-        band = [c for c in listed.values() if c.expiry in picks and lo <= c.strike <= hi]
+        lo, hi = spot * (1 - moneyness), spot * (1 + moneyness)
+        open_expiries = sorted(d for d in expiries if d >= today)
+        picks = set(choose(open_expiries))
+        contracts = [c for c in listed.values() if c.expiry in picks and lo <= c.strike <= hi]
         filters = option_filters(sid, [expiries[d] for d in sorted(picks)], lo, hi)
         oq = option_quotes(await self.api.post("markets/quotes/options", {"filters": filters})) if filters else {}
-        snap = snapshot(quote, band, oq, fetched)
+        snap = dataclasses.replace(snapshot(quote, contracts, oq, fetched), listed_expiries=tuple(open_expiries))
         self.last_delayed = snap.delayed
         return snap
 

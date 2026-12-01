@@ -182,9 +182,12 @@ def test_errors(client):
     assert get(client, "/api/symbol/SPY/volatility")["term_today"] == []     # realized vol without options
 
 
-def test_bars_carry_full_history_smas_on_short_ranges(client):
+def test_bars_carry_full_history_smas_on_short_ranges(client, monkeypatch):
     """A 1-month range still has the 50- and 200-day averages (computed over all stored bars, not the range)."""
     import numpy as np
+    from optionlens.services import context
+    last_bar = client.get("/api/symbol/AAPL/bars?range=max").json()[-1]["date"]
+    monkeypatch.setattr(context, "today", lambda: date.fromisoformat(last_bar))   # the clock pinned to the fixture
     rows = client.get("/api/symbol/AAPL/bars?range=1m").json()
     assert 15 <= len(rows) <= 25
     closes = np.array([r["close"] for r in client.get("/api/symbol/AAPL/bars?range=max").json()])

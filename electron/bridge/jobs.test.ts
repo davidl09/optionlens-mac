@@ -4,7 +4,7 @@ import type { IngestApi, IngestChain } from "./ingest";
 import { ContractCache } from "./contract-cache";
 import { ContractServer, SECDEF_PROBE_MS, type FarmState } from "./farms";
 import { OptionsFeed } from "./options-feed";
-import { assembleQuote, collectQuotes, ContractsUnavailable, OPTION_PARAMS_RETRY_MS, OptionQuotesClosed, pacedHistorical, pushChain, pushDividendHistory, pushIndexBars, pushIndexQuotes, pushLiveQuotes, pushUnderlyingStats, pushVolHistory, type JobContext } from "./jobs";
+import { assembleQuote, collectQuotes, ContractsUnavailable, EXPIRY_NOT_LISTED, OPTION_PARAMS_RETRY_MS, OptionQuotesClosed, pacedHistorical, pushChain, pushDividendHistory, pushIndexBars, pushIndexQuotes, pushLiveQuotes, pushUnderlyingStats, pushVolHistory, type JobContext } from "./jobs";
 import { LineBudget } from "./line-budget";
 import { HistoricalPacer } from "./pacer";
 import { RetryLater } from "./scheduler";
@@ -105,6 +105,31 @@ describe("pushChain", () => {
     expect(Math.min(...body.contracts.map((c) => c.strike))).toBe(75);
     expect(Math.max(...body.contracts.map((c) => c.strike))).toBe(125);
     expect(body.contracts).toHaveLength(11 * 2 * 2);
+  });
+
+  it("an expiry-specific shape fetches only that expiry, in its own band, and says so (with every listed expiry)", async () => {
+    const s = new FakeSession(aaplMarket());
+    const ctx = ctxFor(s);
+    const r = await pushChain(ctx, { symbol: "AAPL", shape: { expiries: 1, moneyness: 0.5, expiry: "2026-12-11" }, final: false, sessionDate: null });
+    expect(s.detailsCalls.filter((c) => c.secType === "OPT").map((c) => c.lastTradeDateOrContractMonth)).toEqual(["20261211"]);
+    const body = ctx.ingest.calls.chain[0] as IngestChain;
+    expect(body.expiry).toBe("2026-12-11");
+    expect(body.listed_expiries).toEqual(["2026-11-27", "2026-12-04", "2026-12-11"]);
+    expect(new Set(body.contracts.map((c) => c.expiry))).toEqual(new Set(["2026-12-11"]));
+    expect(Math.min(...body.contracts.map((c) => c.strike))).toBe(50);   // ±50% of 100: every strike 50..150
+    expect(r?.expiries).toEqual([{ expiry: "2026-12-11", contracts: 2 * 21, quoted: 2 * 21 }]);
+    // an expiry IBKR does not list is not "no options" for the symbol
+    await expect(pushChain(ctx, { symbol: "AAPL", shape: { expiries: 1, moneyness: 0.5, expiry: "2026-12-12" }, final: false, sessionDate: null }))
+      .rejects.toThrow(EXPIRY_NOT_LISTED);
+    expect(ctx.ingest.calls.noOptions).toBeUndefined();
+  });
+
+  it("a chain of the symbol carries every listed expiry and no `expiry`", async () => {
+    const ctx = ctxFor(new FakeSession(aaplMarket()));
+    await pushChain(ctx, { symbol: "AAPL", shape: { expiries: 1, moneyness: 0.1 }, final: false, sessionDate: null });
+    const body = ctx.ingest.calls.chain[0] as IngestChain;
+    expect(body.listed_expiries).toEqual(["2026-11-27", "2026-12-04", "2026-12-11"]);
+    expect("expiry" in body).toBe(false);
   });
 
   it("centres a closing chain on the session's regular close (not the after-hours last) and sends it as rth_close", async () => {

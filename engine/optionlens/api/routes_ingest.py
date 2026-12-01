@@ -71,6 +71,11 @@ class ChainIn(_In):
     # The contract list is a saved one (IBKR's contract server was unavailable), listed at contracts_listed_at.
     contracts_from_cache: bool = False
     contracts_listed_at: AwareDatetime | None = None
+    # Every unexpired expiry the source lists for the symbol (the chain covers some of them); null = not reported.
+    listed_expiries: list[date] | None = Field(default=None, max_length=1000)
+    # The chain of this one expiry, fetched on demand (docs/INTEGRATION.md §7): served for that expiry only, never a
+    # session's metrics row or archive; null = a chain of the symbol.
+    expiry: date | None = None
     underlying: UnderlyingIn
     contracts: list[ContractIn] = Field(max_length=ingest.MAX_CONTRACTS)
 
@@ -307,12 +312,14 @@ class RefreshResultIn(_In):
     status: Literal["pending", "refreshed", "fresh", "no-options", "unavailable", "failed"]
     message: Annotated[str, Field(max_length=500)] | None = None
     waiting_for: Literal["contract-server", "market-hours"] | None = None
+    expiry: date | None = None   # a refresh of this one expiry (the round of POST /api/symbol/{sym}/refresh?expiry=)
 
 
 @router.post("/refresh-result")
 async def refresh_result(req: RefreshResultIn):
     """The bridge's outcome of an on-demand refresh (docs/INTEGRATION.md §7)."""
-    return await respond(refresh.report, req.symbol, req.source, req.status, req.message, req.waiting_for)
+    return await respond(refresh.report, req.symbol, req.source, req.status, req.message, req.waiting_for,
+                         req.expiry)
 
 
 @router.get("/reference-price/{sym}")

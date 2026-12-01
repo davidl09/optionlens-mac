@@ -119,14 +119,14 @@ describe("IBKR contracts of Canadian listings", () => {
     const now = new Date(NOW);
     expect(optionRows(PARAMS, "RY.TO").map((p) => p.tradingClass)).toEqual(["RY", "RY1"]);
     expect(optionRows(PARAMS, "AAPL").map((p) => p.exchange)).toEqual(["SMART"]);
-    expect(pickExpiries(PARAMS, "RY.TO", now, 8)).toEqual([
+    expect(pickExpiries(PARAMS, "RY.TO", now, { expiries: 8, moneyness: 0.25 })).toEqual([
       { expiry: "20261218", tradingClass: "RY", multiplier: "100" }, { expiry: "20270115", tradingClass: "RY", multiplier: "100" }]);
-    expect(pickExpiries(PARAMS, "AAPL", now, 8)).toEqual([{ expiry: "20261204", tradingClass: "AAPL", multiplier: "100" }]);
+    expect(pickExpiries(PARAMS, "AAPL", now, { expiries: 8, moneyness: 0.25 })).toEqual([{ expiry: "20261204", tradingClass: "AAPL", multiplier: "100" }]);
     // TECK.B's options trade as class TECK (the engine's MX root); an adjusted class listed first does not win
     const teck: OptionParams[] = [{ exchange: "CDE", tradingClass: "TECK1", multiplier: "100", expirations: ["20261218"], strikes: [] },
       { exchange: "CDE", tradingClass: "TECK", multiplier: "100", expirations: ["20261218"], strikes: [] }];
     expect(listingOf("TECK.B.TO").optionClass).toBe("TECK");
-    expect(pickExpiries(teck, "TECK.B.TO", now, 8)).toEqual([{ expiry: "20261218", tradingClass: "TECK", multiplier: "100" }]);
+    expect(pickExpiries(teck, "TECK.B.TO", now, { expiries: 8, moneyness: 0.25 })).toEqual([{ expiry: "20261218", tradingClass: "TECK", multiplier: "100" }]);
     // rows of the exchange absent (IBKR answered another exchange only): they are used rather than nothing
     expect(optionRows([PARAMS[0]], "RY.TO")).toEqual([PARAMS[0]]);
   });

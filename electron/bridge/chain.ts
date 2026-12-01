@@ -42,18 +42,36 @@ export function optionRows(params: OptionParams[], symbol: string): OptionParams
   return rows.length ? rows : params;
 }
 
-export interface ChainShape { expiries: number; moneyness: number }
-/** On-demand refresh and closing (EOD) chains: first 8 expiries, strikes within ±25% of spot. */
+/**
+ * Which expiries and strikes a chain covers: the first `expiries` listed ones plus the listed standard `monthlies`
+ * (YYYY-MM-DD, the engine's dates of the symbol's market: GET /api/ingest/wants monthly_expiries), strikes within
+ * ±`moneyness` of spot; with `expiry` (YYYY-MM-DD) that one expiry alone (an on-demand fetch of an expiry the user
+ * picked, INTEGRATION.md §7).
+ */
+export interface ChainShape { expiries: number; moneyness: number; monthlies?: readonly string[]; expiry?: string }
+/** On-demand refresh and closing (EOD) chains: first 8 expiries (plus the monthlies within a year: withMonthlies),
+ * strikes within ±25% of spot. */
 export const FULL_CHAIN: ChainShape = { expiries: 8, moneyness: 0.25 };
+
+export const withMonthlies = (shape: ChainShape, monthlies: readonly string[] | undefined): ChainShape =>
+  (monthlies?.length ? { ...shape, monthlies } : shape);
+
+/** One expiry (YYYY-MM-DD) fetched on demand, strikes within ±`moneyness` (the engine's band for it). */
+export const oneExpiry = (expiry: string, moneyness: number): ChainShape => ({ expiries: 1, moneyness, expiry });
 
 export interface ExpiryPick { expiry: string; tradingClass: string; multiplier: string }
 
-/**
- * First `count` expiries of the engine's `symbol` on or after `now`'s New York date (YYYYMMDD compare) from the rows
- * of its option exchange (optionRows). When an expiry is listed under several trading classes (SPX monthly AM vs
- * SPXW PM; an adjusted Montréal Exchange class) the standard class of the listing wins.
- */
-export function pickExpiries(params: OptionParams[], symbol: string, now: Date, count: number): ExpiryPick[] {
+const ymd = (iso: string) => iso.replaceAll("-", "");
+
+/** Of expiries sorted ascending (YYYYMMDD), those `shape` covers (ChainShape). */
+export function chooseExpiries<T extends { expiry: string }>(sorted: T[], shape: ChainShape): T[] {
+  if (shape.expiry !== undefined) return sorted.filter((e) => e.expiry === ymd(shape.expiry as string));
+  const monthly = new Set((shape.monthlies ?? []).map(ymd));
+  return sorted.filter((e, i) => i < shape.expiries || monthly.has(e.expiry));
+}
+
+/** Every expiry (YYYYMMDD) of the rows of `symbol`'s option exchange (optionRows) on or after `now`'s New York date, ascending. */
+function openExpiries(params: OptionParams[], symbol: string, now: Date): Map<string, ExpiryPick> {
   const standard = listingOf(symbol).optionClass;
   const todayKey = nyYmd(now);
   const best = new Map<string, ExpiryPick>();
@@ -64,7 +82,21 @@ export function pickExpiries(params: OptionParams[], symbol: string, now: Date, 
       if (!cur || (p.tradingClass === standard && cur.tradingClass !== standard)) best.set(e, { expiry: e, tradingClass: p.tradingClass, multiplier: p.multiplier });
     }
   }
-  return [...best.values()].sort((a, b) => a.expiry.localeCompare(b.expiry)).slice(0, count);
+  return new Map([...best.entries()].sort(([a], [b]) => a.localeCompare(b)));
+}
+
+/**
+ * The expiries of the engine's `symbol` that `shape` covers (chooseExpiries), on or after `now`'s New York date
+ * (YYYYMMDD compare), from the rows of its option exchange (optionRows). When an expiry is listed under several
+ * trading classes (SPX monthly AM vs SPXW PM; an adjusted Montréal Exchange class) the standard class of the listing wins.
+ */
+export function pickExpiries(params: OptionParams[], symbol: string, now: Date, shape: ChainShape): ExpiryPick[] {
+  return chooseExpiries([...openExpiries(params, symbol, now).values()], shape);
+}
+
+/** Every unexpired expiry IBKR lists for `symbol` (YYYY-MM-DD), ascending: the engine offers them all (IngestChain.listed_expiries). */
+export function listedExpiries(params: OptionParams[], symbol: string, now: Date): string[] {
+  return [...openExpiries(params, symbol, now).keys()].map((e) => isoDate(e) as string);
 }
 
 export function inMoneyness(strike: number, spot: number, moneyness: number): boolean {
@@ -145,6 +177,10 @@ export interface ChainMeta {
   symbol: string; fetchedAt: string; final: boolean; sessionDate: string | null; underlyingDelayed: boolean;
   /** When the saved contract list the chain was built from was fetched (IBKR's contract server unavailable); null: listed now. */
   listedAt?: string | null;
+  /** Every unexpired expiry IBKR lists (YYYY-MM-DD); null: not known (a saved contract list). */
+  listedExpiries?: string[] | null;
+  /** The chain of this one expiry (YYYY-MM-DD), fetched on demand; null: a chain of the symbol. */
+  expiry?: string | null;
 }
 
 export function assembleChain(meta: ChainMeta, underlying: IngestUnderlying, quotes: { contract: TwsContract; quote: QuoteSnapshot }[]): IngestChain {
@@ -155,6 +191,8 @@ export function assembleChain(meta: ChainMeta, underlying: IngestUnderlying, quo
     ...(meta.final && meta.sessionDate ? { session_date: meta.sessionDate } : {}),
     delayed: meta.underlyingDelayed || quotes.some((x) => x.quote.delayed),
     contracts_from_cache: (meta.listedAt ?? null) !== null, contracts_listed_at: meta.listedAt ?? null,
+    listed_expiries: meta.listedExpiries ?? null,
+    ...(meta.expiry ? { expiry: meta.expiry } : {}),
     underlying, contracts,
   };
 }

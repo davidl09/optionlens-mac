@@ -1,6 +1,7 @@
 """/api/symbol/{sym}/... — per-symbol pages (SPEC §8, §10)."""
 from __future__ import annotations
 
+from datetime import date
 from typing import Literal, get_args
 
 from fastapi import APIRouter, Depends, Query
@@ -21,14 +22,15 @@ Interval = Literal["1m", "5m", "15m", "1h"]
 
 
 @router.post("/refresh")
-async def refresh_start(sym: str = Sym):
-    """Start an on-demand refresh round from every connected chain source (docs/INTEGRATION.md §7)."""
-    return ApiJSON(await refresh.start(sym))
+async def refresh_start(sym: str = Sym, expiry: date | None = None):
+    """Start an on-demand refresh round from every connected chain source (docs/INTEGRATION.md §7): of the symbol's
+    chain, or with `expiry` of that one listed expiry (fetched and stored for that expiry alone)."""
+    return ApiJSON(await refresh.start(sym, expiry))
 
 
 @router.get("/refresh")
-async def refresh_status(sym: str = Sym):
-    return await respond(refresh.status, sym)
+async def refresh_status(sym: str = Sym, expiry: date | None = None):
+    return await respond(refresh.status, sym, expiry)
 
 
 @router.get("/summary")

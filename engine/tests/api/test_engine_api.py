@@ -224,7 +224,7 @@ def test_missing_iv_and_greeks_are_computed_and_labelled(client):
     assert client.post("/api/ingest/chain", json=body).status_code == 200
     from optionlens.services import context
     context.invalidate()
-    ch = client.get("/api/symbol/DELL/chain").json()
+    ch = client.get("/api/symbol/DELL/chain?expiry=2026-12-18").json()   # earlier tests' expiries of this session stay
     rows = {(r["strike"], r["right"]): r for r in ch["calls"] + ch["puts"]}
     feed, mid, last, stale = rows[(120.0, "C")], rows[(120.0, "P")], rows[(125.5, "C")], rows[(115.0, "P")]
     assert (feed["iv_source"], feed["greeks_source"], feed["iv"]) == ("ibkr", "ibkr", 0.3)
@@ -232,7 +232,7 @@ def test_missing_iv_and_greeks_are_computed_and_labelled(client):
     assert -1 < mid["delta"] < 0 and mid["theo"] is None
     assert last["iv_source"] == "computed_last" and last["last_ts"].startswith("2026-11-19T19:10")
     assert (stale["iv"], stale["iv_source"], stale["delta"], stale["greeks_source"]) == (None, None, None, None)
-    assert ch["expiries"][0]["atm_iv_computed"] is False
+    assert next(e for e in ch["expiries"] if e["expiry"] == "2026-12-18")["atm_iv_computed"] is False
     client.post("/api/ingest/chain", json=_chain())
     context.invalidate()
 
@@ -363,7 +363,7 @@ def test_ingest_wants(client):
     w = client.get("/api/ingest/wants").json()
     assert set(w) == {"version", "iv_history", "hv_history", "history_symbols", "underlying_stats", "chain_universe",
                       "eod_chains", "option_bars", "index_symbols", "index_bars", "chains_on_demand_max_age_s",
-                      "dividend_history"}
+                      "dividend_history", "monthly_expiries"}
     assert w["version"] == 2
     assert w["history_symbols"] >= len(w["iv_history"]) and "AAPL" in {x["symbol"] for x in w["hv_history"]}
     fill = {"as_of_session"}                                # present outside the live hours (after-hours fill)
@@ -371,7 +371,7 @@ def test_ingest_wants(client):
     for plans in (w["chain_universe"], w["underlying_stats"], w["eod_chains"]):
         assert [p["market"] for p in plans] == ["US", "CA"]
     for cu in w["chain_universe"]:
-        assert set(cu) - fill == {"market", "symbols", "max_age_s", "expiries", "moneyness"}
+        assert set(cu) - fill == {"market", "symbols", "max_age_s", "expiries", "moneyness", "monthlies"}
     for us in w["underlying_stats"]:
         assert set(us) - fill == {"market", "session_date", "symbols", "max_age_s"}
     assert isinstance(w["option_bars"], list)

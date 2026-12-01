@@ -113,6 +113,9 @@ export type RefreshResult =
   | { status: "unavailable"; message: string; waitingFor?: "contract-server" | "market-hours" }
   | { status: "failed"; message: string };
 
+/** One expiry to refresh on demand (the engine's round of it, INTEGRATION.md §7): YYYY-MM-DD and its strike band (± fraction of spot). */
+export interface ExpiryRefresh { expiry: string; moneyness: number }
+
 /** Intraday bars for the spans the engine could not fill (GET /bars?interval=… `missing`, INTEGRATION.md §5). */
 export type IntradayInterval = "1m" | "5m" | "15m" | "1h";
 export interface IntradayRequest { symbol: string; interval: IntradayInterval; spans: { start: string; end: string }[] }
@@ -144,9 +147,10 @@ export interface DesktopApi {
   saveSettings(s: AppSettings): Promise<Result>;
   loginItemStatus(): Promise<LoginItemStatus>;
   bridgeStatus(): Promise<BridgeStatus>;
-  refreshSymbol(symbol: string): Promise<RefreshResult>;
-  /** The page that asked for refreshSymbol(symbol) went away: drop the refresh if it has not finished. */
-  cancelRefresh(symbol: string): Promise<void>;
+  /** The symbol's chain, or with `expiry` that one expiry alone. */
+  refreshSymbol(symbol: string, expiry?: ExpiryRefresh): Promise<RefreshResult>;
+  /** The page that asked for refreshSymbol(symbol[, expiry]) went away: drop the refresh if it has not finished. */
+  cancelRefresh(symbol: string, expiry?: string): Promise<void>;
   /** IBKR historical bars (TRADES, all hours) for these spans, pushed to the engine; resolves when done. */
   intradayBars(req: IntradayRequest): Promise<IntradayResult>;
   cancelJobs(kind?: JobKind): Promise<void>;

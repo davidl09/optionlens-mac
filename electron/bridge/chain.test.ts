@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { assembleChain, assembleContract, isoDate, isQuoted, pickExpiries, selectContracts, underlyingContract } from "./chain";
+import { assembleChain, assembleContract, isoDate, isQuoted, listedExpiries, oneExpiry, pickExpiries, selectContracts, underlyingContract, withMonthlies } from "./chain";
 import { bestPrice, TICK, TickAccumulator } from "./ticks";
 import type { TwsContract } from "./tws";
 
 const opt = (expiry: string, strike: number, right: "C" | "P"): TwsContract => ({ symbol: "AAPL", secType: "OPT", exchange: "SMART", currency: "USD", lastTradeDateOrContractMonth: expiry, strike, right, conId: strike * 10 + (right === "C" ? 1 : 2) });
+
+const FULL = { expiries: 8, moneyness: 0.25 };
 
 describe("tick sanitizing", () => {
   it("drops TWS sentinels and garbage, keeps real zero bids", () => {
@@ -79,14 +81,29 @@ describe("chain planning", () => {
       { exchange: "SMART", tradingClass: "SPX", multiplier: "100", expirations: ["20261218"], strikes: [] },
       { exchange: "CBOE", tradingClass: "SPX", multiplier: "100", expirations: ["20261120"], strikes: [] },
     ];
-    const picks = pickExpiries(params, "SPX", new Date("2026-11-20T15:00:00Z"), 3);
+    const picks = pickExpiries(params, "SPX", new Date("2026-11-20T15:00:00Z"), { expiries: 3, moneyness: 0.25 });
     expect(picks.map((p) => `${p.expiry}/${p.tradingClass}`)).toEqual(["20261120/SPXW", "20261123/SPXW", "20261218/SPX"]);
+  });
+
+  it("adds the listed standard monthlies to the first N (the engine's dates: Juneteenth moves June 2027's to Thursday) or picks one expiry", () => {
+    const expirations = ["20261201", "20261202", "20261203", "20261204", "20261211", "20261218", "20261224", "20270115", "20270219", "20270319", "20270617", "20270716", "20271217"];
+    const params = [{ exchange: "SMART", tradingClass: "SPY", multiplier: "100", expirations, strikes: [] }];
+    const now = new Date("2026-12-01T15:00:00Z");
+    const monthlies = ["2026-12-18", "2027-01-15", "2027-02-19", "2027-03-19", "2027-06-17", "2027-07-16", "2027-11-19"];
+    const shape = withMonthlies({ expiries: 3, moneyness: 0.25 }, monthlies);
+    expect(pickExpiries(params, "SPY", now, shape).map((p) => p.expiry)).toEqual(
+      ["20261201", "20261202", "20261203", "20261218", "20270115", "20270219", "20270319", "20270617", "20270716"]);
+    expect(pickExpiries(params, "SPY", now, { expiries: 3, moneyness: 0.25 }).map((p) => p.expiry)).toEqual(["20261201", "20261202", "20261203"]);
+    expect(pickExpiries(params, "SPY", now, oneExpiry("2027-03-19", 0.5)).map((p) => p.expiry)).toEqual(["20270319"]);
+    expect(pickExpiries(params, "SPY", now, oneExpiry("2027-03-18", 0.5))).toEqual([]);
+    expect(listedExpiries(params, "SPY", now)).toEqual(expirations.map((e) => isoDate(e)));
+    expect(withMonthlies(FULL, undefined)).toBe(FULL);
   });
 
   it("keeps today's (0DTE) expiry in the evening, when the UTC date is already tomorrow", () => {
     const params = [{ exchange: "SMART", tradingClass: "SPXW", multiplier: "100", expirations: ["20261120", "20261123"], strikes: [] }];
     // 19:30 ET on 2026-11-20 = 00:30 UTC on 2026-11-21 (closing chains run until 20:00 ET).
-    expect(pickExpiries(params, "SPX", new Date("2026-11-21T00:30:00Z"), 1).map((p) => p.expiry)).toEqual(["20261120"]);
+    expect(pickExpiries(params, "SPX", new Date("2026-11-21T00:30:00Z"), { expiries: 1, moneyness: 0.25 }).map((p) => p.expiry)).toEqual(["20261120"]);
   });
 
   it("selects strikes within ±moneyness of spot, de-duplicated and sorted", () => {

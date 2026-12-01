@@ -31,6 +31,10 @@ export interface IngestChain {
   /** The contract list is a saved one (IBKR's contract server was unavailable), fetched at contracts_listed_at. */
   contracts_from_cache: boolean;
   contracts_listed_at: string | null;
+  /** Every unexpired expiry IBKR lists for the symbol (YYYY-MM-DD; the chain covers some of them); null: not known. */
+  listed_expiries: string[] | null;
+  /** The chain of this one expiry (YYYY-MM-DD), fetched on demand: served for that expiry only (INTEGRATION.md §7). */
+  expiry?: string;
   underlying: IngestUnderlying; contracts: IngestContract[];
 }
 export interface VolBars { source: "ibkr"; symbol: string; kind: "iv30" | "hv30"; bars: { date: string; value: number }[] }
@@ -68,6 +72,8 @@ export interface AckWants { kind: "option_bars"; items: { symbol: string; sessio
 export interface RefreshResultBody {
   source: "ibkr"; symbol: string; status: "pending" | "refreshed" | "fresh" | "no-options" | "unavailable" | "failed";
   message: string | null; waiting_for: "contract-server" | "market-hours" | null;
+  /** A refresh of this one expiry (YYYY-MM-DD): the engine's round of that expiry; absent: of the symbol. */
+  expiry?: string;
 }
 export type FarmStateName = "ok" | "inactive" | "connecting" | "down" | "unknown";
 export interface Heartbeat {

@@ -5,6 +5,7 @@ import type {
   IvHvZ, KeyStats, StraddleInfo, SymbolSummary, TradeIdea, TradeIdeas, VolSeasonality, Volatility, VolumeProfile,
 } from "../../src/api/types";
 import { addDays, between, NOW, pick, reseed, rnd, round, rowsFor, SYMBOLS, TODAY, tradingDays, walk } from "./gen";
+import { fetchedExpiries } from "./refresh";
 
 const SPOT = 231.42;
 
@@ -116,6 +117,20 @@ export function expiries(): ExpiryInfo[] {
   }));
 }
 
+/** Listed expiries without a stored chain until a round of that expiry delivered it (refresh.ts fetchedExpiries). */
+const LISTED_ONLY = ["2027-09-17", "2027-12-17", "2028-01-21", "2028-06-16", "2028-12-15"];
+export const notStored = (e: string | null) => e !== null && LISTED_ONLY.includes(e) && !fetchedExpiries.has(e);
+const servedDates = () => [...EXPIRY_DATES, ...LISTED_ONLY.filter((e) => !notStored(e))];
+
+/** Expiry pickers: every listed expiry, `stored` flags (a fetched far one with figures like the rest). */
+export function listedExpiries(): ExpiryInfo[] {
+  const stored = expiries().map((e) => ({ ...e, stored: true, fetched_at: NOW }));
+  const far = LISTED_ONLY.map((e): ExpiryInfo => (notStored(e)
+    ? { expiry: e, dte: dte(e), is_monthly: false, atm_iv: null, straddle: null, call_volume: null, put_volume: null, call_oi: null, put_oi: null, stored: false, fetched_at: null }
+    : { expiry: e, dte: dte(e), is_monthly: false, atm_iv: 0.29, straddle: round(SPOT * 0.2, 2), call_volume: 120, put_volume: 80, call_oi: 5000, put_oi: 4000, stored: true, fetched_at: NOW }));
+  return [...stored, ...far];
+}
+
 const STRIKES = Array.from({ length: 33 }, (_, i) => 150 + i * 5);
 
 function osi(sym: string, expiry: string, right: "C" | "P", strike: number) {
@@ -143,10 +158,10 @@ function optionRow(sym: string, expiry: string, right: "C" | "P", strike: number
 }
 
 export function chain(sym: string, expiry: string | null): Chain {
-  const exp = expiry && EXPIRY_DATES.includes(expiry) ? expiry : EXPIRY_DATES[0];
+  const exp = expiry && servedDates().includes(expiry) ? expiry : EXPIRY_DATES[0];
   reseed(exp.length + Number(exp.slice(-2)));
   return {
-    symbol: sym, underlying: quote(sym), asof: NOW, expiries: expiries(), expiry: exp, strikes: STRIKES,
+    symbol: sym, underlying: quote(sym), asof: NOW, expiries: listedExpiries(), expiry: exp, strikes: STRIKES,
     calls: STRIKES.map((k) => optionRow(sym, exp, "C", k)), puts: STRIKES.map((k) => optionRow(sym, exp, "P", k)),
     ...(sym === "MSFT" ? { source: "questrade", delayed: false } : { source: "ibkr", delayed: true }),   // MSFT: a Questrade chain
   };
@@ -167,7 +182,7 @@ export function activity(sym: string, expiry: string | null): Activity {
   const c = chain(sym, expiry === "all" ? null : expiry);
   const top = [...c.calls, ...c.puts].sort((a, b) => (b.volume ?? 0) - (a.volume ?? 0)).slice(0, 20).map((r) => ({ ...r, vol_oi: r.oi ? round((r.volume ?? 0) / r.oi) : null, premium: round((r.volume ?? 0) * (r.mid ?? 0) * 100, 0) }));
   return {
-    symbol: sym, asof: NOW, expiry: expiry === "all" || !expiry ? null : c.expiry, by_expiry: c.expiries, by_strike: strikeAggs(false), top_contracts: top,
+    symbol: sym, asof: NOW, expiry: expiry === "all" || !expiry ? null : c.expiry, by_expiry: expiries(), by_strike: strikeAggs(false), top_contracts: top,
     totals: { call_volume: 412_300, put_volume: 288_100, call_oi: 3_100_000, put_oi: 2_400_000, pc_volume: 0.7, pc_oi: 0.77, call_premium: 98_000_000, put_premium: 61_000_000 },
     moneyness: { call_otm: 220_000, call_atm: 140_000, call_itm: 52_300, put_otm: 170_000, put_atm: 90_000, put_itm: 28_100 },
     history: tradingDays(40).map((d) => ({ date: d, call_volume: Math.round(between(2e5, 6e5)), put_volume: Math.round(between(1.5e5, 4e5)), call_oi: null, put_oi: null })),
@@ -179,7 +194,7 @@ export function openInterest(sym: string, expiry: string | null): OpenInterest {
   const rows = [...c.calls, ...c.puts].slice(0, 10).map((r, i) => ({ ...r, oi_prev: (r.oi ?? 0) - (i - 4) * 300, oi_change: (i - 4) * 300 }));
   return {
     symbol: sym, expiry: c.expiry, prior_date: "2026-11-18", expiries: c.expiries, by_strike: strikeAggs(true),
-    max_pain: c.expiries.map((e, i) => ({ expiry: e.expiry, strike: i === 7 ? null : 225 + (i % 3) * 5 })),
+    max_pain: c.expiries.filter((e) => e.stored).map((e, i) => ({ expiry: e.expiry, strike: i === 7 ? null : 225 + (i % 3) * 5 })),
     top_increases: rows.filter((r) => r.oi_change > 0), top_decreases: rows.filter((r) => r.oi_change < 0),
   };
 }
@@ -196,7 +211,7 @@ export function gex(sym: string, which: string, range: GexRange): Gex {
   const sets: Record<string, string[]> = { all: EXPIRY_DATES, near: EXPIRY_DATES.slice(0, 1), week: EXPIRY_DATES.slice(0, 1), "30d": EXPIRY_DATES.slice(0, 3) };
   const total = (key: "call_gex" | "put_gex") => rows.reduce((a, r) => a + r[key], 0);
   return {
-    symbol: sym, asof: NOW, spot: SPOT, expiries_filter: which, range, expiries: expiries(), selected_expiries: sets[which] ?? [which],
+    symbol: sym, asof: NOW, spot: SPOT, expiries_filter: which, range, expiries: listedExpiries(), selected_expiries: sets[which] ?? [which],
     strikes: rows, total_net_gex: total("call_gex") + total("put_gex"), total_call_gex: total("call_gex"), total_put_gex: total("put_gex"),
     regime: "long_gamma", call_wall: { strike: 250, gex: scale * 9.1e7 }, put_wall: { strike: 215, gex: -scale * 7.08e7 },
     flip: 226.1, flip_pct: round(226.1 / SPOT - 1, 5), flip_reason: null, spot_above_flip: true, contracts: 412, contracts_without_gamma: 0,

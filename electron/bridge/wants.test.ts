@@ -24,6 +24,7 @@ describe("parseWants", () => {
     const w = parseWants(RAW);
     expect(w.ivHistory[1]).toEqual({ symbol: "MSFT", from: "2026-11-01" });
     expect(w.chainUniverse).toEqual([{ symbols: ["AAPL", "MSFT", "TSLA"], maxAgeS: 3600, shape: { expiries: 6, moneyness: 0.2 }, asOfSession: null }]);
+    expect(w.monthlyExpiries).toEqual({});
     expect(w.underlyingStats[0].asOfSession).toBeNull();
     expect(w.eodChains[0].notBefore).toBe(Date.parse("2026-11-20T21:20:00Z"));
     expect(w.optionBars[0]).toEqual({ symbol: "AAPL", sessions: ["2026-11-18"], shape: { expiries: 6, moneyness: 0.15 } });
@@ -31,6 +32,19 @@ describe("parseWants", () => {
     expect(w.hvHistory[1]).toEqual({ symbol: "MSFT", from: "2026-11-01" });
     expect(w.historySymbols).toBe(5);
     expect(w.dividendHistory).toEqual([{ symbol: "KO", from: "2016-11-01" }, { symbol: "BRK.B", from: "2026-11-10" }]);
+  });
+
+  it("a chain plan with monthlies takes its market's monthly expiry dates (absent: none)", () => {
+    const w = parseWants({
+      chain_universe: [{ market: "US", symbols: ["AAPL"], max_age_s: 3600, expiries: 6, moneyness: 0.2, monthlies: true },
+        { market: "CA", symbols: ["RY.TO"], max_age_s: 3600, expiries: 6, moneyness: 0.2, monthlies: true }],
+      monthly_expiries: { US: ["2026-12-18", "2027-06-17"], CA: ["2026-12-18", "2027-06-18"] },
+    });
+    expect(w.monthlyExpiries).toEqual({ US: ["2026-12-18", "2027-06-17"], CA: ["2026-12-18", "2027-06-18"] });
+    expect(w.chainUniverse.map((u) => u.shape.monthlies)).toEqual([["2026-12-18", "2027-06-17"], ["2026-12-18", "2027-06-18"]]);
+    expect(parseWants({ chain_universe: [{ market: "US", symbols: ["AAPL"], max_age_s: 3600, expiries: 6, moneyness: 0.2, monthlies: true }] })
+      .chainUniverse[0].shape).toEqual({ expiries: 6, moneyness: 0.2 });
+    expect(() => parseWants({ monthly_expiries: { US: ["June"] } })).toThrow(/monthly_expiries\.US\[0\]/);
   });
 
   it("plans dividend history per symbol, not again while the ledger has a recent attempt", () => {

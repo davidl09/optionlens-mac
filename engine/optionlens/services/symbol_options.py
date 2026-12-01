@@ -10,12 +10,13 @@ import numpy as np
 from ..analytics import chainmetrics as cm
 from ..analytics import optbacktest, stats, strategies
 from ..analytics.chain import ChainArrays, option_row
+from ..analytics.markets import calendar_for
 from ..jobs._util import after_session
 from ..repo import metrics as metrics_repo
 from ..repo import options as options_repo
 from . import context as ctx
 from .symbol_earnings import next_reaction_date
-from .errors import BadRequest, NoChain, NotFound
+from .errors import BadRequest, ExpiryNotStored, NoChain, NotFound
 
 ALL = "all"
 OSI_RE = re.compile(r"^([A-Z0-9.]+?)(\d{2})(\d{2})(\d{2})([CP])(\d{8})$")
@@ -31,7 +32,8 @@ def require_chain(symbol: str, ensure_fresh: bool = True) -> ChainArrays:
 
 
 def parse_expiry(ca: ChainArrays, raw: str | None, default: date | None, allow_all: bool = False) -> date | None:
-    """Expiry query param -> listed expiry (``default`` when omitted, None for 'all')."""
+    """Expiry query param -> stored expiry (``default`` when omitted, None for 'all'); ExpiryNotStored for a listed
+    expiry without a stored chain, BadRequest for anything else."""
     if raw is None or raw == "":
         return default
     if allow_all and raw == ALL:
@@ -41,6 +43,8 @@ def parse_expiry(ca: ChainArrays, raw: str | None, default: date | None, allow_a
     except ValueError:
         raise BadRequest(f"expiry must be YYYY-MM-DD{' or all' if allow_all else ''}") from None
     if d not in ca.expiries:
+        if d in options_repo.listed_expiries(ca.symbol, ca.asof_date):
+            raise ExpiryNotStored(ca.symbol, d)
         raise BadRequest(f"{d} is not a listed expiry for {ca.symbol}")
     return d
 
@@ -51,7 +55,28 @@ def nearest_expiry(ca: ChainArrays) -> date:
 
 
 def expiry_infos(ca: ChainArrays) -> list[dict]:
+    """ExpiryInfo of the stored expiries."""
     return ctx.derived(ca, "expiry_infos", cm.expiry_infos)
+
+
+UNSTORED = {"atm_iv": None, "atm_iv_computed": False, "straddle": None, "call_volume": None, "put_volume": None,
+            "call_oi": None, "put_oi": None}
+
+
+def expiry_list(ca: ChainArrays) -> list[dict]:
+    """ExpiryInfo of every expiry the chain sources list for the symbol, ascending (docs/INTEGRATION.md §6
+    "Expiries"): the stored ones (`stored` true, `fetched_at` and `source` of that expiry's chain) and the listed ones
+    without a stored chain (`stored` false, null figures; picking one fetches it: POST /refresh?expiry=)."""
+    sources = options_repo.expiry_sources(ca.symbol)
+    have = [{**e, "stored": True, "fetched_at": sources.get(e["expiry"], {}).get("fetched_at"),
+             **({"source": src} if (src := sources.get(e["expiry"], {}).get("source")) else {})}
+            for e in expiry_infos(ca)]
+    stored = {e["expiry"] for e in have}
+    cal = calendar_for(ca.symbol)
+    rest = [{"expiry": d, "dte": (d - ca.asof_date).days, "is_monthly": cal.is_monthly_expiry(d), **UNSTORED,
+             "stored": False, "fetched_at": None}
+            for d in options_repo.listed_expiries(ca.symbol, ca.asof_date) if d not in stored]
+    return sorted(have + rest, key=lambda e: e["expiry"])
 
 
 def _prior_oi(ca: ChainArrays) -> tuple[date | None, dict[str, int] | None]:
@@ -67,14 +92,17 @@ def chain(symbol: str, expiry: str | None = None) -> dict:
     exp = parse_expiry(ca, expiry, nearest_expiry(ca))
     sl = ca.expiry_slices()[ca.expiries.index(exp)]
     rows = [option_row(c, ca.spot) for c in ca.src[sl]]
+    served = options_repo.expiry_sources(ca.symbol).get(exp, {})
+    fetched = served.get("fetched_at")
     return {
-        "symbol": ca.symbol, "underlying": ctx.quote_dict(ca.symbol), "asof": ca.asof,
-        "expiries": expiry_infos(ca), "expiry": exp,
+        "symbol": ca.symbol, "underlying": ctx.quote_dict(ca.symbol), "asof": fetched or ca.asof,
+        "expiries": expiry_list(ca), "expiry": exp,
         "strikes": sorted({r["strike"] for r in rows}),
         "calls": [r for r in rows if r["right"] == "C"], "puts": [r for r in rows if r["right"] == "P"],
-        "delayed": options_repo.latest_delayed(ca.symbol),
-        "after_hours": after_session(ca.asof),   # collected after the session's close (IBKR frozen data)
-        **_contract_listing(ca.symbol), **source_info(ca.symbol),
+        "delayed": bool(served.get("delayed")),
+        # collected after the session's close (IBKR frozen data)
+        "after_hours": after_session(fetched or ca.asof),
+        **_contract_listing(ca.symbol), **({"source": served["source"]} if served.get("source") else {}),
     }
 
 
@@ -125,7 +153,7 @@ def open_interest(symbol: str, expiry: str | None = None) -> dict:
     changes = cm.oi_changes(ca, prior, 20, exp) if prior is not None else {"top_increases": [], "top_decreases": []}
     return {
         "symbol": ca.symbol, "expiry": exp, "prior_date": prior_date,
-        "expiries": expiry_infos(ca),
+        "expiries": expiry_list(ca),
         "by_strike": cm.by_strike(ca, exp, prior),
         "max_pain": ctx.derived(ca, "max_pain", cm.max_pain_all),
         **changes,

@@ -1,16 +1,16 @@
 // IBKR bridge orchestrator: keeps the TWS session (TwsSupervisor), heartbeats the engine, polls
 // /api/ingest/wants and turns the plan into scheduler tasks in the §6 priority order, serves
 // client-triggered refreshes and reports status. All TWS / HTTP specifics live in jobs.ts and below.
-import type { BridgeSettings, BridgeStatus, IntradayRequest, IntradayResult, JobKind, RefreshResult } from "../shared/api";
+import type { BridgeSettings, BridgeStatus, ExpiryRefresh, IntradayRequest, IntradayResult, JobKind, RefreshResult } from "../shared/api";
 import type { Logger } from "../main/log";
 import { batchLines } from "../main/settings";
-import { FULL_CHAIN, type ChainShape } from "./chain";
+import { FULL_CHAIN, oneExpiry, withMonthlies, type ChainShape } from "./chain";
 import { COMPETING_MESSAGE, COMPETING_PAUSE_MS, TwsSupervisor } from "./connection";
 import { ContractCache, type ContractStore } from "./contract-cache";
 import { ContractServer, SECDEF_PROBE_MS, type FarmState } from "./farms";
 import { FailureLog } from "./failures";
 import type { IngestApi, RefreshResultBody } from "./ingest";
-import { CONTRACTS_UNAVAILABLE, ContractsUnavailable, FINAL_MIN_COVERAGE, OPTION_QUOTES_CLOSED, OptionQuotesClosed, pushChain, type ChainPushed, pushDividendHistory, pushIndexBars, pushIndexQuotes, pushIntradayBars, pushLiveQuotes, pushOptionBars, pushUnderlyingStats, pushVolHistory, resolveOptionContracts, type JobContext } from "./jobs";
+import { CONTRACTS_UNAVAILABLE, ContractsUnavailable, EXPIRY_NOT_LISTED, FINAL_MIN_COVERAGE, OPTION_QUOTES_CLOSED, OptionQuotesClosed, pushChain, type ChainPushed, pushDividendHistory, pushIndexBars, pushIndexQuotes, pushIntradayBars, pushLiveQuotes, pushOptionBars, pushUnderlyingStats, pushVolHistory, resolveOptionContracts, type JobContext } from "./jobs";
 import type { Ledger } from "./ledger";
 import { LineBudget } from "./line-budget";
 import { interleave, listingOf, MARKET_CODES, marketOf, OPTION_DATA, type DataGroup, type MarketCode } from "./markets";
@@ -48,7 +48,7 @@ export interface BridgeDeps {
 /** Live fallback: the engine is asked this often for the symbols on screen (it answers none while Questrade is live). */
 const LIVE_POLL_MS = 5_000;
 const LIVE_KEY = "live-quotes";
-const onDemandKey = (symbol: string) => `ondemand:${symbol.toUpperCase()}`;
+const onDemandKey = (symbol: string, expiry?: string) => `ondemand:${symbol.toUpperCase()}${expiry ? `:${expiry}` : ""}`;
 /** Scheduled chain work: a round of it is the IBKR source's "last sweep" (Settings → Data sources). */
 const CHAIN_ROUND_KINDS: readonly JobKind[] = ["chain-universe", "eod-chains"];
 
@@ -211,8 +211,8 @@ export class Bridge {
     this.scheduler.cancel({ kind });
   }
 
-  /** The page that asked for this refresh went away: drop it if it has not finished. */
-  cancelRefresh(symbol: string): void { this.scheduler.cancel({ key: onDemandKey(symbol) }); }
+  /** The page that asked for this refresh (of the symbol, or of one `expiry`) went away: drop it if it has not finished. */
+  cancelRefresh(symbol: string, expiry?: string): void { this.scheduler.cancel({ key: onDemandKey(symbol, expiry) }); }
 
   status(): BridgeStatus {
     const c = this.supervisor.state();
@@ -289,13 +289,19 @@ export class Bridge {
    * An on-demand refresh (the app asks right after starting the engine's refresh round, INTEGRATION.md §7): "pending"
    * is reported to that round at once, the outcome when known (POST /api/ingest/refresh-result), and returned.
    */
-  async refreshSymbol(symbol: string): Promise<RefreshResult> {
+  async refreshSymbol(symbol: string, expiry?: ExpiryRefresh): Promise<RefreshResult> {
     const sym = symbol.toUpperCase();
-    await this.reportRefresh({ source: "ibkr", symbol: sym, status: "pending", message: null, waiting_for: null });
-    const r = await this.refresh(sym);
+    const one = expiry ? { expiry: expiry.expiry } : {};
+    await this.reportRefresh({ source: "ibkr", symbol: sym, status: "pending", message: null, waiting_for: null, ...one });
+    const r = await this.refresh(sym, expiry);
     await this.reportRefresh({ source: "ibkr", symbol: sym, status: r.status,
-      message: "message" in r ? r.message : null, waiting_for: "waitingFor" in r ? r.waitingFor ?? null : null });
+      message: "message" in r ? r.message : null, waiting_for: "waitingFor" in r ? r.waitingFor ?? null : null, ...one });
     return r;
+  }
+
+  /** The first 8 expiries plus the monthlies within a year of the symbol's market (the engine's dates), ±25%. */
+  private fullChain(symbol: string): ChainShape {
+    return withMonthlies(FULL_CHAIN, this.wants?.monthlyExpiries[marketOf(symbol)]);
   }
 
   private async reportRefresh(b: RefreshResultBody): Promise<void> {
@@ -310,17 +316,19 @@ export class Bridge {
     return c.paused;
   }
 
-  private async refresh(sym: string): Promise<RefreshResult> {
+  private async refresh(sym: string, expiry?: ExpiryRefresh): Promise<RefreshResult> {
     const why = this.unavailable();
     if (why) return { status: "unavailable", message: why };
     const last = this.lastChainPush.get(sym);
-    if (last !== undefined && this.now() - last < (this.wants?.onDemandMaxAgeS ?? 120) * 1000) return { status: "fresh" };
+    if (!expiry && last !== undefined && this.now() - last < (this.wants?.onDemandMaxAgeS ?? 120) * 1000) return { status: "fresh" };
     const marketHours = { status: "unavailable", message: OPTION_QUOTES_CLOSED, waitingFor: "market-hours" } as const;
     const contractServer = { status: "unavailable", message: CONTRACTS_UNAVAILABLE, waitingFor: "contract-server" } as const;
     if (!this.optionsFeedOf(sym).canQuote(new Date(this.now()))) return marketHours;
     if (!this.contractServer.available() && !this.contracts.saved(sym, new Date(this.now()))) return contractServer;
-    const outcome = await this.scheduler.enqueue(this.chainTask("on-demand", onDemandKey(sym), sym, FULL_CHAIN, null));
+    const shape = expiry ? oneExpiry(expiry.expiry, expiry.moneyness) : this.fullChain(sym);
+    const outcome = await this.scheduler.enqueue(this.chainTask("on-demand", onDemandKey(sym, expiry?.expiry), sym, shape, null));
     if (outcome.ok) return this.noOptions.has(sym) ? { status: "no-options" } : { status: "refreshed" };
+    if (outcome.error === EXPIRY_NOT_LISTED) return { status: "unavailable", message: EXPIRY_NOT_LISTED };
     if (outcome.cancelled) return { status: "unavailable", message: "Refresh cancelled." };
     if (outcome.error === OPTION_QUOTES_CLOSED) return marketHours;
     if (outcome.error === CONTRACTS_UNAVAILABLE) return contractServer;
@@ -447,7 +455,7 @@ export class Bridge {
     // Option quotes the account cannot get now in a market (no subscription, outside market hours) are not asked for.
     const quotable = (symbols: string[]) => symbols.filter((sym) => this.optionsFeedOf(sym).canQuote(new Date(now)));
     for (const eod of plan.eod) {
-      for (const s of quotable(eod.symbols)) this.enqueue(this.chainTask("eod-chains", `eod:${eod.sessionDate}:${s}`, s, FULL_CHAIN, eod.sessionDate));
+      for (const s of quotable(eod.symbols)) this.enqueue(this.chainTask("eod-chains", `eod:${eod.sessionDate}:${s}`, s, this.fullChain(s), eod.sessionDate));
     }
     // Markets take turns within a kind (FIFO), so one market's round never waits for the whole of another's.
     const stats = interleave(plan.stats.map((p) => this.statsBatches(w, p, now)));
@@ -651,7 +659,7 @@ export class Bridge {
   private chainTask(kind: JobKind, key: string, symbol: string, shape: ChainShape, sessionDate: string | null): Task {
     const final = sessionDate !== null;
     return this.task(kind, key, `${symbol} ${final ? "closing chain" : "chain"}`, async (ctx) => {
-      this.lastChainAttempt.set(symbol, this.now());
+      if (shape.expiry === undefined) this.lastChainAttempt.set(symbol, this.now());
       const r = await pushChain(ctx, { symbol, shape, final, sessionDate });
       if (r === null) { this.noOptions.add(symbol); this.pushed(); return; }
       this.noOptions.delete(symbol);
@@ -666,7 +674,7 @@ export class Bridge {
       const market = marketOf(symbol);
       this.feed[market].optionsDelayed = r.optionsDelayed;
       this.feed[market].stocksDelayed = r.underlyingDelayed;
-      this.lastChainPush.set(symbol, this.now());
+      if (shape.expiry === undefined) this.lastChainPush.set(symbol, this.now());   // one expiry is not the symbol's chain
       if (!this.chainMarkets.has(market)) {
         this.chainMarkets.add(market);
         this.d.log.info(`bridge: first ${OPTION_DATA[market].label} chain pushed: ${symbol}, ${r.contracts} contracts, ${Math.round(r.coverage * 100)}% quoted, options ${r.optionsDelayed ? "delayed" : "real-time"}, underlying ${r.reference ? "from the engine" : r.underlyingDelayed ? "delayed" : "real-time"}`);

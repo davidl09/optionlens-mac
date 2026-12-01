@@ -19,7 +19,7 @@ import dataclasses
 import logging
 import time as _time
 from collections import Counter
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import Mapping, Sequence
 
 import numpy as np
@@ -163,11 +163,12 @@ def store_chain(snap: ChainSnapshot, now: datetime, final: bool = False, *, sour
                 reference_quote: bool = False) -> bool:
     """Persist a chain from `source` ('ibkr', 'questrade', ...; None = unknown) observed at `now`, each part per
     jobs/precedence.py:
-    - the served chain (option_latest), when the chain wins against the served one; when it loses, the served
-      chain takes this chain's source IVs where its own are computed (adopt_source_iv: any source's IV before a
-      computed one);
+    - the served chain of its expiries (option_latest; other stored expiries of the same session are kept), when the chain wins against
+      the served rows of those expiries; when it loses, the served chain takes this chain's source IVs where its own
+      are computed (adopt_source_iv: any source's IV before a computed one);
     - the underlying's quote (quotes_latest) when it is the newest one; with `reference_quote` (the chain's
       underlying price is the engine's own reference price, not an observation) only when none is stored;
+    - the expiries the source lists (option_expiries), when the chain reports them;
     - the optionable flag (jobs/optionable.py: a chain from any source makes the symbol optionable);
     - the session's metrics row per the module doc's precedence (writes_metrics: the session's own data, else
       an after-hours fill; time to expiry measured at `now`, or at the close once it passed);
@@ -175,17 +176,7 @@ def store_chain(snap: ChainSnapshot, now: datetime, final: bool = False, *, sour
     Returns whether the chain is now the served one."""
     symbol = snap.quote.symbol
     quality = precedence.of_snapshot(snap, source, final)
-    served = precedence.of_latest(options_repo.latest_quality(symbol), markets.calendar_for(symbol))
-    wins = precedence.replaces(served, quality)
-    if wins:
-        options_repo.replace_option_latest(snap, source, final)
-    if reference_quote:
-        if quotes_repo.get_quote(symbol) is None:
-            quotes_repo.upsert_quotes([snap.quote], source)
-    else:
-        if wins or served is None or served.fetched_at is None or snap.fetched_at >= served.fetched_at:
-            quotes_repo.upsert_quotes([snap.quote], source)   # the stock quote: the newest one
-        record_halt(snap.quote, source)
+    wins, served = _serve(snap, source, final, quality, reference_quote)
     optionable.chain_stored(symbol, source)
     _store_session(snap, now, final, source, quality)
     if final:   # the closing snapshot's regular-hours price: the overnight change basis until the day's bar is stored
@@ -193,6 +184,41 @@ def store_chain(snap: ChainSnapshot, now: datetime, final: bool = False, *, sour
     if not wins and served is not None and served.session == quality.session and served.source != source:
         adopt_source_iv(symbol, served, snap)
     return wins
+
+
+def store_expiry_chain(snap: ChainSnapshot, *, source: str | None = None) -> bool:
+    """Persist the chain of one expiry fetched on demand (refresh_expiry): the served rows of that expiry when it wins
+    against them (jobs/precedence.py), the newest quote and the listed expiries — never a session's metrics row or
+    archive (one expiry is not the symbol's chain); without contracts only the listed expiries. Returns whether it is
+    now served."""
+    if not snap.contracts:
+        if snap.listed_expiries is not None:
+            options_repo.record_listed_expiries(snap.quote.symbol, source, snap.listed_expiries, snap.fetched_at)
+        return False
+    return _serve(snap, source, False, precedence.of_snapshot(snap, source, False), False)[0]
+
+
+def _serve(snap: ChainSnapshot, source: str | None, final: bool, quality: precedence.Quality,
+           reference_quote: bool) -> tuple[bool, precedence.Quality | None]:
+    """The served chain of the snapshot's expiries, the underlying's quote and the listed expiries (store_chain);
+    returns (whether the snapshot won, the quality of the rows it was compared with)."""
+    symbol = snap.quote.symbol
+    covered = sorted({c.expiry for c in snap.contracts}) or None   # a chain without contracts: the whole served one
+    served = precedence.of_latest(options_repo.latest_quality(symbol, covered), markets.calendar_for(symbol))
+    wins = precedence.replaces(served, quality)
+    if wins:   # other expiries stay served while they are of this chain's session (fetched on/after its day)
+        keep = datetime.combine(quality.session, time(0), NY) if quality.session else None
+        options_repo.replace_option_latest(snap, source, final, keep)
+    if reference_quote:
+        if quotes_repo.get_quote(symbol) is None:
+            quotes_repo.upsert_quotes([snap.quote], source)
+    else:
+        if wins or served is None or served.fetched_at is None or snap.fetched_at >= served.fetched_at:
+            quotes_repo.upsert_quotes([snap.quote], source)   # the stock quote: the newest one
+        record_halt(snap.quote, source)
+    if snap.listed_expiries is not None:
+        options_repo.record_listed_expiries(symbol, source, snap.listed_expiries, snap.fetched_at)
+    return wins, served
 
 
 def _store_session(snap: ChainSnapshot, now: datetime, final: bool, source: str | None,
@@ -318,14 +344,16 @@ def _prepare(snap: ChainSnapshot, source: str) -> ChainSnapshot:
     return snap
 
 
-async def refresh_chain(src: ChainSource, symbol: str, final: bool = False) -> ChainSnapshot | None:
-    """Fetch one symbol's chain from `src`, complete it (hooks.chain_preparers: IV / greeks) and store it
+async def refresh_chain(src: ChainSource, symbol: str, final: bool = False,
+                        monthlies: bool = False) -> ChainSnapshot | None:
+    """Fetch one symbol's chain from `src` (`monthlies`: with the standard monthlies within a year,
+    analytics/expiries.py), complete it (hooks.chain_preparers: IV / greeks) and store it
     (`final`: closing snapshot). None when the source lists no options. Raises NotListed when the source does not
     carry the symbol, net.FetchError on failure. Every outcome is recorded in jobs.source_health (failure reasons,
     per-symbol coverage); a "none" answer also as this source's verdict (jobs/optionable.py: the symbol is marked
     unoptionable only once every source serving it answered so)."""
     try:
-        snap = await src.fetch_chain(symbol, final)
+        snap = await src.fetch_chain(symbol, final, monthlies)
     except NotListed:
         await asyncio.to_thread(optionable.confirm_none, symbol, src.name, "not_listed")
         source_health.record(src.name, symbol, "not_listed", now=now_ny())
@@ -348,6 +376,18 @@ async def refresh_chain(src: ChainSource, symbol: str, final: bool = False) -> C
     return snap
 
 
+async def refresh_expiry(src: ChainSource, symbol: str, expiry: date, moneyness: float) -> ChainSnapshot | None:
+    """Fetch one expiry of `symbol` from `src` (strikes within ±`moneyness`), complete it (hooks.chain_preparers) and
+    store it (store_expiry_chain). None when the source does not list that expiry (its listed expiries are still
+    recorded). Raises NotListed, net.FetchError. Not a sweep outcome: nothing goes to jobs.source_health or
+    jobs/optionable.py."""
+    snap = await src.fetch_expiry(symbol, expiry, moneyness)
+    snap = dataclasses.replace(snap, contracts=tuple(c for c in snap.contracts if c.expiry == expiry))
+    await asyncio.to_thread(lambda: store_expiry_chain(_prepare(snap, src.name) if snap.contracts else snap,
+                                                       source=src.name))
+    return snap if snap.contracts else None
+
+
 def failure_reason(e: BaseException) -> str:
     """The grouping key of a failed fetch: the source's own (e.g. Questrade's "403 code 1016 (missing market-data
     permission)"), else HTTP status / exception type and message."""
@@ -365,8 +405,10 @@ def retryable(e: BaseException) -> bool:
     return getattr(e, "kind", "transient") in ("transient", "rate")
 
 
-async def _sweep_source(src: ChainSource, syms: list[str], final: bool) -> tuple[list[str], str]:
-    """Sweep `syms` from one source; a second pass retries transient failures only. When the source becomes
+async def _sweep_source(src: ChainSource, syms: list[str], final: bool,
+                        deep: frozenset[str] = frozenset()) -> tuple[list[str], str]:
+    """Sweep `syms` from one source (the `deep` ones with the standard monthlies within a year: analytics/expiries.py,
+    bridge_plan.deep_symbols); a second pass retries transient failures only. When the source becomes
     unavailable mid-sweep (e.g. Questrade answered 403 code 1016: it needs attention) the rest is not asked for.
     Returns (symbols stored, detail with the grouped failure reasons)."""
     t0 = _time.monotonic()
@@ -381,7 +423,7 @@ async def _sweep_source(src: ChainSource, syms: list[str], final: bool) -> tuple
             aborted.append(sym)
             return
         try:
-            if await refresh_chain(src, sym, final) is not None:
+            if await refresh_chain(src, sym, final, sym in deep) is not None:
                 done.append(sym)
             else:
                 no_options.append(sym)
@@ -436,6 +478,7 @@ async def sweep(symbols: list[str] | None = None, final: bool = False) -> str:
                 if m.calendar.is_trading_day(now.date()) for s in group]
     if not syms:
         return "skipped: no market of the universe trades today"
+    deep = frozenset(await asyncio.to_thread(bridge_plan.deep_symbols, now))
     done: set[str] = set()
     details = []
     for src in srcs:
@@ -444,7 +487,7 @@ async def sweep(symbols: list[str] | None = None, final: bool = False) -> str:
             details.append(f"{src.name}: {why}")
             continue
         none = set() if symbols else await asyncio.to_thread(optionable.answered_none, src.name, syms)
-        got, detail = await _sweep_source(src, [s for s in syms if s not in none], final)
+        got, detail = await _sweep_source(src, [s for s in syms if s not in none], final, deep)
         if none:
             detail += f"; {len(none)} it answered none for not asked"
         done.update(got)
@@ -526,6 +569,7 @@ async def sweep_fill() -> str:
     universe = await asyncio.to_thread(_sweep_universe)
     universe = [s for s in universe if markets.market_of(s) in closed]
     order = await asyncio.to_thread(bridge_plan.prioritized, universe, now)
+    deep = frozenset(await asyncio.to_thread(bridge_plan.deep_symbols, now))
     present = list(markets.by_market(universe))
     label = session_date(now) if present in ([], [markets.US]) else \
         ", ".join(f"{m.code} {session_date(now, m.calendar)}" for m in present)
@@ -543,7 +587,7 @@ async def sweep_fill() -> str:
                            f"{src.name}: {waiting} symbols of session {label} failed recently; "
                            f"asked again {FAILED_RETRY_S // 60} min after their attempt")
             continue
-        got, detail = await _sweep_source(src, todo, final=False)
+        got, detail = await _sweep_source(src, todo, False, deep)
         done.update(got)
         details.append(f"fill of {label}: {detail}")
     if done:
