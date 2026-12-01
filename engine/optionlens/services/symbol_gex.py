@@ -24,10 +24,14 @@ def at_spot(ca: ChainArrays, spot: float, now: datetime) -> ChainArrays:
     return replace(ca, spot=float(spot), t=t[ca.exp_idx], gamma=np.where(has_iv, np.nan, ca.gamma))
 
 
-def exposure(symbol: str, expiries: str = "all", range_: str = "15", spot: float | None = None) -> dict:
+def exposure(symbol: str, expiries: str = "all", range_: str = "15", spot: float | None = None,
+             walls: str = "sides") -> dict:
     """GEX by strike, totals, call / put walls and the gamma flip. ``expiries``: all | near (0DTE + 1DTE) | week |
     30d | one listed expiry (YYYY-MM-DD); ``range_``: 15 | 25 | all; ``spot``: the renderer's live underlying price
-    (gammas and the flip are then recomputed at it and at the current time; OI stays the stored once-a-day count)."""
+    (gammas and the flip are then recomputed at it and at the current time; OI stays the stored once-a-day count);
+    ``walls``: sides (call wall at/above spot, put wall at/below: resistance / support) | largest (anywhere)."""
+    if walls not in gex.WALL_RULES:
+        raise BadRequest(f"walls must be one of {', '.join(gex.WALL_RULES)}")
     if range_ not in RANGES:
         raise BadRequest(f"range must be one of {', '.join(RANGES)}")
     if spot is not None and not spot > 0:
@@ -41,4 +45,4 @@ def exposure(symbol: str, expiries: str = "all", range_: str = "15", spot: float
         chosen = [parse_expiry(ca, expiries, None)]
     return {"symbol": ca.symbol, "asof": ca.asof, "expiries_filter": expiries, "range": range_,
             "expiries": expiry_list(ca), "selected_expiries": chosen,
-            **gex.exposure(ca, chosen, RANGES[range_])}
+            "walls": walls, **gex.exposure(ca, chosen, RANGES[range_], walls)}

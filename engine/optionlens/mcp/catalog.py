@@ -162,7 +162,7 @@ CURATED: dict[str, Curated] = {
         "symbol_gamma_exposure", "Estimated dealer gamma exposure (GEX) of the stored chain, in $ per 1% move of the "
         "underlying (the symbol's currency): per contract gamma × OI × 100 × spot² × 0.01, calls + / puts − (dealers "
         "assumed long calls, short puts). strikes[] (call_gex, put_gex, net_gex, call_oi, put_oi) within spot ±range "
-        "(15|25|all %); totals, call_wall / put_wall (largest call / put GEX strike), flip = spot level where total "
+        "(15|25|all %); totals, call_wall / put_wall (walls=sides, default: largest call GEX strike at/above spot = resistance, largest put GEX strike at/below spot = support; walls=largest: largest anywhere), flip = spot level where total "
         "net GEX recomputed with Black-Scholes gamma crosses zero (±20% search; null + flip_reason), regime "
         "long_gamma (moves dampened) / short_gamma (amplified). expiries=all|near (0-1 DTE)|week|30d|YYYY-MM-DD. "
         f"OI is once a day; only stored expiries / strikes. {U_FRAC}"),

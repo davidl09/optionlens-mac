@@ -91,12 +91,15 @@ async def open_interest(sym: str = Sym, expiry: str | None = None):
 
 
 @router.get("/gex")
-async def gex(sym: str = Sym, expiries: str = "all", range: Literal["15", "25", "all"] = "15", spot: float | None = None):
+async def gex(sym: str = Sym, expiries: str = "all", range: Literal["15", "25", "all"] = "15", spot: float | None = None,
+              walls: Literal["sides", "largest"] = "sides"):
     """Gex: dealer gamma exposure of the stored chain by strike, call / put walls and the gamma flip. `expiries`:
     all | near (0DTE + 1DTE) | week | 30d | one listed expiry (YYYY-MM-DD); `range`: strike rows within spot ±15% /
     ±25% / all stored strikes (totals, walls and the flip always use every strike of the chosen expiries); `spot`:
-    a live underlying price to recompute gammas and the flip at (now), else the stored chain's spot and time."""
-    return await respond(symbol_gex.exposure, sym, expiries, range, spot)
+    a live underlying price to recompute gammas and the flip at (now), else the stored chain's spot and time;
+    `walls`: sides (default: call wall = largest call GEX at/above spot, put wall = largest put GEX at/below spot —
+    resistance / support) | largest (the largest of each anywhere)."""
+    return await respond(symbol_gex.exposure, sym, expiries, range, spot, walls)
 
 
 @router.get("/contract/{osi}")

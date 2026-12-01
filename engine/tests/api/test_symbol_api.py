@@ -219,7 +219,15 @@ def test_gex_on_the_fixture_chain(client):
     assert rows and all(abs(r["strike"] / g["spot"] - 1) <= 0.15 for r in rows)
     assert all(r["call_gex"] >= 0 >= r["put_gex"] for r in rows)                      # dealer signs
     assert all(r["net_gex"] == pytest.approx(r["call_gex"] + r["put_gex"]) for r in rows)
-    assert g["call_wall"]["gex"] == max(r["call_gex"] for r in get(client, f"{S}/gex?range=all")["strikes"])
+    assert g["walls"] == "sides"
+    every = get(client, f"{S}/gex?range=all")["strikes"]
+    above = [r for r in every if r["strike"] >= g["spot"]]
+    below = [r for r in every if r["strike"] <= g["spot"]]
+    assert g["call_wall"]["strike"] >= g["spot"] and g["call_wall"]["gex"] == max(r["call_gex"] for r in above)
+    assert g["put_wall"]["strike"] <= g["spot"] and g["put_wall"]["gex"] == min(r["put_gex"] for r in below)
+    largest = get(client, f"{S}/gex?range=all&walls=largest")
+    assert largest["walls"] == "largest" and largest["call_wall"]["gex"] == max(r["call_gex"] for r in every)
+    get(client, f"{S}/gex?walls=nearest", 422)
     assert g["total_net_gex"] == pytest.approx(g["total_call_gex"] + g["total_put_gex"])
     assert g["regime"] in ("long_gamma", "short_gamma")
     assert (g["flip"] is None) == (g["flip_reason"] is not None)

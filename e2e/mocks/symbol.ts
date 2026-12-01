@@ -1,7 +1,7 @@
 // Per-symbol fixtures conforming to src/api/types.ts.
 import type {
   Activity, BacktestResult, BacktestTrade, Bar, Chain, ContractHistory, Dividends, Earnings, EarningsStrategyResult, Events, ExpiryInfo,
-  Fundamentals, Gex, GexRange, ImpliedMoves, Insiders, IntradayBars, IntradayInterval, IntradayRange, NewsItem, OpenInterest, OptionRow, PriceAction, Profile, Quote, ReportResult, Seasonality, Skew, IvSurface, SurfaceCell, SurfaceMode, SurfaceRows,
+  Fundamentals, Gex, GexRange, GexWalls, ImpliedMoves, Insiders, IntradayBars, IntradayInterval, IntradayRange, NewsItem, OpenInterest, OptionRow, PriceAction, Profile, Quote, ReportResult, Seasonality, Skew, IvSurface, SurfaceCell, SurfaceMode, SurfaceRows,
   IvHvZ, KeyStats, StraddleInfo, SymbolSummary, TradeIdea, TradeIdeas, VolSeasonality, Volatility, VolumeProfile,
 } from "../../src/api/types";
 import { addDays, between, NOW, pick, reseed, rnd, round, rowsFor, SYMBOLS, TODAY, tradingDays, walk } from "./gen";
@@ -200,7 +200,7 @@ export function openInterest(sym: string, expiry: string | null): OpenInterest {
 }
 
 /** Dealer GEX: a call wall at 250 and a put wall at 215 around spot 231.42; 0–1 DTE is a third of all expiries. */
-export function gex(sym: string, which: string, range: GexRange): Gex {
+export function gex(sym: string, which: string, range: GexRange, walls: GexWalls = "sides"): Gex {
   const scale = which === "near" ? 0.3 : which === "all" ? 1 : 0.6;
   const lim = range === "15" ? 0.15 : range === "25" ? 0.25 : 1;
   const rows = STRIKES.filter((k) => Math.abs(k / SPOT - 1) <= lim).map((k) => {
@@ -211,7 +211,7 @@ export function gex(sym: string, which: string, range: GexRange): Gex {
   const sets: Record<string, string[]> = { all: EXPIRY_DATES, near: EXPIRY_DATES.slice(0, 1), week: EXPIRY_DATES.slice(0, 1), "30d": EXPIRY_DATES.slice(0, 3) };
   const total = (key: "call_gex" | "put_gex") => rows.reduce((a, r) => a + r[key], 0);
   return {
-    symbol: sym, asof: NOW, spot: SPOT, expiries_filter: which, range, expiries: listedExpiries(), selected_expiries: sets[which] ?? [which],
+    symbol: sym, asof: NOW, spot: SPOT, expiries_filter: which, range, walls, expiries: listedExpiries(), selected_expiries: sets[which] ?? [which],
     strikes: rows, total_net_gex: total("call_gex") + total("put_gex"), total_call_gex: total("call_gex"), total_put_gex: total("put_gex"),
     regime: "long_gamma", call_wall: { strike: 250, gex: scale * 9.1e7 }, put_wall: { strike: 215, gex: -scale * 7.08e7 },
     flip: 226.1, flip_pct: round(226.1 / SPOT - 1, 5), flip_reason: null, spot_above_flip: true, contracts: 412, contracts_without_gamma: 0,

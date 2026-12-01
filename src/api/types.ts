@@ -340,11 +340,12 @@ export interface OpenInterest {
 // Dealer gamma exposure ($ per 1% move, the symbol's currency): calls +, puts − (dealers long calls, short puts).
 export type GexExpiries = "all" | "near" | "week" | "30d";   // or one listed expiry (YYYY-MM-DD)
 export type GexRange = "15" | "25" | "all";
+export type GexWalls = "sides" | "largest";   // sides: call wall at/above spot, put wall at/below (resistance / support)
 export interface GexStrike { strike: number; call_gex: number; put_gex: number; net_gex: number; call_oi: number; put_oi: number }
 export interface GexWall { strike: number; gex: number }
 export interface Gex {
   symbol: string; asof: ISODateTime; spot: number;
-  expiries_filter: string; range: GexRange;
+  expiries_filter: string; range: GexRange; walls: GexWalls;
   expiries: ExpiryInfo[]; selected_expiries: ISODate[];
   strikes: GexStrike[];   // within spot ± range (totals, walls and the flip use every strike of the selected expiries)
   total_net_gex: number; total_call_gex: number; total_put_gex: number;

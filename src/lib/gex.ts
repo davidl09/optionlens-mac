@@ -1,12 +1,17 @@
 // Gamma exposure page helpers (engine: analytics.gex): filter choices, the regime sentence, the spot's place on the
 // strike axis.
-import type { Gex, GexExpiries, GexRange } from "../api/types";
+import type { Gex, GexExpiries, GexRange, GexWalls } from "../api/types";
 
 export const GEX_EXPIRY_SETS: { value: GexExpiries; label: string; title: string }[] = [
   { value: "all", label: "All", title: "Every stored expiry" },
   { value: "near", label: "0–1 DTE", title: "Expiring today or the next business day" },
   { value: "week", label: "This week", title: "Expiring by this Friday" },
   { value: "30d", label: "≤ 30 DTE", title: "Expiring within 30 days" },
+];
+
+export const GEX_WALLS: { value: GexWalls; label: string; title: string }[] = [
+  { value: "sides", label: "Support / resistance", title: "Call wall: the largest call gamma at or above spot. Put wall: the largest put gamma at or below spot." },
+  { value: "largest", label: "Largest", title: "The largest call and put gamma strikes anywhere in the chain (can be on either side of spot)" },
 ];
 
 export const GEX_RANGES: { value: GexRange; label: string; title: string }[] = [

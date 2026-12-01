@@ -25,8 +25,22 @@ def test_by_strike_and_walls():
     assert k["strike"].tolist() == [90, 100, 110, 120]
     assert k["call_gex"].tolist() == [0, 30, 70, 10] and k["put_gex"].tolist() == [-50, -80, 0, 0]
     assert k["net_gex"].tolist() == [-50, -50, 70, 10] and k["put_oi"].tolist() == [5, 8, 0, 0]
-    assert gex.walls(k["call_gex"], k["put_gex"]) == (2, 1)
-    assert gex.walls([0.0, 0.0], [0.0, 0.0]) == (None, None)
+    assert gex.walls(k["call_gex"], k["put_gex"], rule="largest") == (2, 1)
+    assert gex.walls([0.0, 0.0], [0.0, 0.0], rule="largest") == (None, None)
+
+
+def test_side_walls_are_resistance_above_and_support_below_spot():
+    """Default rule: the call wall is the largest call GEX at or above spot, the put wall the largest put GEX at or
+    below it — even when a bigger one sits on the other side (e.g. in-the-money calls after a sell-off)."""
+    strike = [90.0, 100.0, 105.0, 110.0, 120.0]
+    call = [0.0, 90.0, 20.0, 40.0, 10.0]          # largest call strike (100) is BELOW spot 104
+    put = [-10.0, -30.0, -5.0, -80.0, 0.0]        # largest put strike (110) is ABOVE spot
+    assert gex.walls(call, put, strike, 104.0, "largest") == (1, 3)
+    assert gex.walls(call, put, strike, 104.0, "sides") == (3, 1)    # 110 call (resistance), 100 put (support)
+    assert gex.walls(call, put, strike, 100.0, "sides") == (1, 1)    # a strike AT spot counts for both
+    assert gex.walls([5.0], [-5.0], [90.0], 104.0, "sides") == (None, 0)   # no call strike at/above spot
+    with pytest.raises(ValueError):
+        gex.walls(call, put, strike, 104.0, "nearest")
 
 
 def test_gamma_flip_interpolates_the_crossing_nearest_spot():

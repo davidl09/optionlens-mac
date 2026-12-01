@@ -57,10 +57,19 @@ def by_strike(strike, is_call, gex, oi) -> dict[str, np.ndarray]:
             "call_oi": sums(np.where(c, o, 0.0)), "put_oi": sums(np.where(c, 0.0, o))}
 
 
-def walls(call_gex, put_gex) -> tuple[int | None, int | None]:
-    """(index of the call wall: the largest positive call GEX, index of the put wall: the largest negative put GEX);
-    None when there is no such strike."""
+WALL_RULES = ("sides", "largest")
+
+
+def walls(call_gex, put_gex, strike=None, spot: float | None = None, rule: str = "sides") -> tuple[int | None, int | None]:
+    """(index of the call wall, index of the put wall); None when there is no such strike. ``rule``:
+    "sides" (support / resistance): the call wall is the largest positive call GEX at or above ``spot``, the put wall
+    the largest negative put GEX at or below it; "largest": the largest of each anywhere in the chain."""
+    if rule not in WALL_RULES:
+        raise ValueError(f"walls must be one of {', '.join(WALL_RULES)}")
     c, p = np.asarray(call_gex, dtype=float), np.asarray(put_gex, dtype=float)
+    if rule == "sides":
+        k = np.asarray(strike, dtype=float)
+        c, p = np.where(k >= spot, c, 0.0), np.where(k <= spot, p, 0.0)
     cw = int(np.argmax(c)) if len(c) and c.max() > 0 else None
     pw = int(np.argmin(p)) if len(p) and p.min() < 0 else None
     return cw, pw
@@ -90,7 +99,7 @@ def _gamma_now(ca: ChainArrays) -> np.ndarray:
     return np.where(np.isfinite(ca.gamma), ca.gamma, model)
 
 
-def exposure(ca: ChainArrays, expiries: Sequence[date], strike_range: float | None) -> dict:
+def exposure(ca: ChainArrays, expiries: Sequence[date], strike_range: float | None, wall_rule: str = "sides") -> dict:
     """GEX of the chain's contracts on ``expiries``: by strike (rows within spot ± ``strike_range``, a fraction;
     None = every stored strike), totals, walls and the gamma flip (all over every strike of those expiries)."""
     spot = ca.spot
@@ -99,7 +108,7 @@ def exposure(ca: ChainArrays, expiries: Sequence[date], strike_range: float | No
     rows = on & np.isfinite(g)
     gex = contract_gex(g[rows], ca.oi[rows], spot, ca.is_call[rows])
     k = by_strike(ca.strike[rows], ca.is_call[rows], gex, ca.oi[rows])
-    cw, pw = walls(k["call_gex"], k["put_gex"])
+    cw, pw = walls(k["call_gex"], k["put_gex"], k["strike"], spot, wall_rule)
     prof_rows = on & np.isfinite(ca.iv) & (ca.iv > 0)
     grid = spot * np.linspace(1 - FLIP_RANGE, 1 + FLIP_RANGE, FLIP_STEPS)
     prof = net_gex_profile(grid, ca.strike[prof_rows], ca.t[prof_rows], ca.iv[prof_rows], ca.is_call[prof_rows],
