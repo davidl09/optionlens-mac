@@ -267,13 +267,20 @@ def archivable(c: OptionContract) -> bool:
     return not ((c.bid or 0) == 0 and (c.oi or 0) == 0 and (c.volume or 0) == 0)
 
 
-def write_option_eod(day: date, fresh_since: datetime, symbols: Sequence[str] | None = None) -> int:
+def write_option_eod(day: date, fresh_since: datetime, symbols: Sequence[str] | None = None,
+                     underlying: Mapping[str, float | None] | None = None) -> int:
     """Archive option_latest rows fetched at/after fresh_since as EOD rows for day, with their source and delayed
     flag (skipping rows with bid=0 AND oi=0 AND volume=0), replacing an archive of `day` only when it came from
-    the same source or was reconstructed (_open_archives). Returns rows written."""
+    the same source or was reconstructed (_open_archives). The archive's underlying price: `underlying[symbol]` when
+    given (a symbol it lacks: NULL), else the stored quote's. Returns rows written."""
     syms = _syms(symbols)
     since = utc_naive(fresh_since)
     with db.write() as cur:
+        if underlying is not None:
+            cur.execute("CREATE OR REPLACE TEMP TABLE _und (symbol VARCHAR, price DOUBLE)")
+            if underlying:
+                cur.executemany("INSERT INTO _und VALUES (?, ?)", list(underlying.items()))
+        und = "_und" if underlying is not None else "(SELECT symbol, price FROM quotes_latest)"
         cand = dict(cur.execute(
             """SELECT symbol, any_value(source) FROM option_latest WHERE ts >= ?
                AND (?::VARCHAR[] IS NULL OR symbol IN (SELECT unnest(?::VARCHAR[]))) GROUP BY symbol""",
@@ -287,11 +294,14 @@ def write_option_eod(day: date, fresh_since: datetime, symbols: Sequence[str] | 
             SELECT ?::DATE, o.symbol, o.osi, o.expiry, o.strike, o."right", o.bid, o.ask, o.last, o.volume,
                    o.oi, o.iv, o.delta, o.gamma, o.theta, o.vega, q.price, o.iv_source, o.greeks_source, o.source,
                    o.delayed, o.ts
-            FROM option_latest o LEFT JOIN quotes_latest q ON q.symbol = o.symbol
+            FROM option_latest o LEFT JOIN {und} q ON q.symbol = o.symbol
             WHERE o.ts >= ? AND o.symbol IN (SELECT unnest(?::VARCHAR[]))
               AND NOT (COALESCE(o.bid, 0) = 0 AND COALESCE(o.oi, 0) = 0 AND COALESCE(o.volume, 0) = 0)
             ORDER BY o.symbol, o.osi""", [day, since, ok])
-        return int(cur.fetchone()[0])
+        n = int(cur.fetchone()[0])
+        if underlying is not None:
+            cur.execute("DROP TABLE _und")   # (rolled back with the transaction on error)
+        return n
 
 
 def write_eod_chain(day: date, snap: ChainSnapshot, source: str | None) -> int:

@@ -149,10 +149,14 @@ describe("liveVwapFor", () => {
     expect(liveVwapFor([b(1.0), b(1.1), b(null)], true, 1.05)).toBe(1.1);
     expect(liveVwapFor([], true, 1.05)).toBeNull();
   });
-  it("starts no VWAP for live candles of the next trade date (the engine says where the loaded bars' day ends)", () => {
-    const end = "2026-12-15T01:00:00Z";                                          // Monday 20:00 ET
-    expect(liveVwapFor([b(1.1)], true, 1.05, Date.parse("2026-12-15T02:05:00Z"), end)).toBeNull();   // 21:05 ET
-    expect(liveVwapFor([b(1.1)], true, 1.05, Date.parse("2026-12-15T00:55:00Z"), end)).toBe(1.1);    // 19:55 ET
-    expect(liveVwapFor([b(1.1)], true, 1.05, Date.parse("2026-12-15T02:05:00Z"), null)).toBe(1.1);
+});
+
+describe("vwapValues across a trade-date boundary (US 23/5: the engine's trade_date_end)", () => {
+  const bar = (ts: string, vwap?: number | null): IntradayBar => ({ ts, open: 1, high: 1, low: 1, close: 1, volume: 1, ...(vwap === undefined ? {} : { vwap }) });
+  const end = "2026-12-15T01:00:00Z";                                            // Monday 20:00 ET
+  it("only live candles past the boundary lose the old day's VWAP; those at or before it keep it", () => {
+    const bars = [bar("2026-12-15T00:40:00Z", 1.1), bar("2026-12-15T00:45:00Z"), bar("2026-12-15T00:55:00Z"), bar("2026-12-15T01:00:00Z"), bar("2026-12-15T02:05:00Z")];
+    expect(vwapValues(bars, 1.1, end)).toEqual([1.1, 1.1, 1.1, null, null]);   // 19:45, 19:55 keep; 20:00 and 21:05 none
+    expect(vwapValues(bars, 1.1, null)).toEqual([1.1, 1.1, 1.1, 1.1, 1.1]);
   });
 });

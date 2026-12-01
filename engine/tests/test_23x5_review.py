@@ -4,6 +4,7 @@ early-close days (13:00)."""
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 from datetime import date, datetime, time, timedelta, timezone
 
 import numpy as np
@@ -23,6 +24,7 @@ from optionlens.repo import extended as extended_repo
 from optionlens.repo import metrics as metrics_repo
 from optionlens.repo import quotes as quotes_repo
 from optionlens.repo import regular_closes
+from optionlens.repo._sql import query as db_query
 from optionlens.repo import symbols as symbols_repo
 from optionlens.services import ingest, system
 from optionlens.services.reports import stocks
@@ -235,3 +237,47 @@ def test_14_a_quote_whose_last_trade_is_from_an_earlier_session_is_no_overnight_
         {"symbol": "AAPL", "price": 203.0, "ts": utc(2026, 12, 14, 22, 0),
          "last_trade_at": utc(2026, 12, 14, 19, 50)}]}, now=ny(2026, 12, 14, 22, 0))
     assert quotes_repo.get_quote("AAPL").price == 208.0                 # the frozen post-market print is not taken
+
+
+# ----------------------------------------------------------------------------- A. late archive's underlying
+def test_A_a_late_eod_archive_never_takes_an_overnight_underlying(tmpdb):
+    """A chain pushed at 16:30 (after the closing data, not a closing snapshot: not archived then), archived by an EOD
+    that runs at 22:30 while live persistence has stored an overnight quote: the archive's underlying is the session's
+    regular close (stored bar, else the observed closing price), never the overnight price; without either, the chain's
+    own quote only when it is not a later session's."""
+    import json
+    from pathlib import Path
+
+    from optionlens.repo import options as options_repo
+    from optionlens.sources import cboe
+    payload = json.loads((Path(__file__).parent / "fixtures" / "cboe_chain_AAPL.json").read_text())
+
+    def chain(sym):
+        s = cboe.parse_chain(payload, "AAPL", fetched_at=utc(2026, 12, 14, 16, 30))
+        q = dataclasses.replace(s.quote, symbol=sym, ts=utc(2026, 12, 14, 16, 30))
+        return dataclasses.replace(s, quote=q, contracts=tuple(
+            dataclasses.replace(c, symbol=sym, osi=sym + c.osi[4:]) for c in s.contracts))
+    for sym in ("AAPL", "MSFT", "XYZ"):
+        options_repo.replace_option_latest(chain(sym), "ibkr")
+    regular_closes.CLOSES.note(MON, "MSFT", 405.0)                       # MSFT: no Monday bar, its closing price seen
+    quotes_repo.upsert_quotes([quote(s, ny(2026, 12, 14, 22, 29), 999.0) for s in ("AAPL", "MSFT", "XYZ")], "q")
+    assert chains.archive_unarchived(MON) > 0
+    und = {r["symbol"]: r["u"] for r in db_query("SELECT symbol, any_value(underlying) AS u FROM option_eod "
+                                                 "WHERE date = ? GROUP BY symbol", [MON])}
+    assert und == {"AAPL": 200.0, "MSFT": 405.0, "XYZ": None}             # never the overnight 999
+
+
+def test_A_a_late_archive_falls_back_to_the_chains_own_quote_of_the_session(tmpdb):
+    import json
+    from pathlib import Path
+
+    from optionlens.repo import options as options_repo
+    from optionlens.sources import cboe
+    payload = json.loads((Path(__file__).parent / "fixtures" / "cboe_chain_AAPL.json").read_text())
+    s = cboe.parse_chain(payload, "AAPL", fetched_at=utc(2026, 12, 14, 16, 30))
+    s = dataclasses.replace(s, quote=dataclasses.replace(s.quote, symbol="ZZZ", ts=utc(2026, 12, 14, 16, 30), price=77.0),
+                            contracts=tuple(dataclasses.replace(c, symbol="ZZZ", osi="ZZZ" + c.osi[4:]) for c in s.contracts))
+    options_repo.replace_option_latest(s, "ibkr")
+    quotes_repo.upsert_quotes([s.quote], "ibkr")                         # the chain's own quote, of Monday
+    assert chains.archive_unarchived(MON) > 0
+    assert {r["u"] for r in db_query("SELECT DISTINCT underlying AS u FROM option_eod WHERE symbol = 'ZZZ'", [])} == {77.0}

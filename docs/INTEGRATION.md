@@ -959,7 +959,10 @@ when it is connected (§7).
   stored ones. An overnight quote changes no daily bar (`jobs._util.quote_bar_session`, for `load_bars`, the report
   frame and the EOD bars), is not an after-hours fill (`after_hours` false), and an after-hours fill (chain or stats)
   takes close / change / volume only from the session's stored bar (none without one). The EOD job's daily bars take
-  the session's own metrics close (the closing snapshot) and never a later session's quote (a late EOD after 21:00).
+  the session's own metrics close (the closing snapshot) and never a later session's quote (a late EOD after 21:00);
+  archives it writes for chains not archived at their closing snapshot take the session's regular close as
+  `underlying` (`chains.session_underlying`: stored close, else the observed closing price, else the chain's own quote
+  of that session, else null).
 - Source: Questrade while it is usable (connected, not needing attention); when it is unavailable, or failing for 30 s,
   and the IBKR bridge is connected, the bridge snapshots the visible symbols (`live-wants`, §6; option cells keep the
   stored chain) — the Questrade driver keeps retrying and takes over again on its first success.

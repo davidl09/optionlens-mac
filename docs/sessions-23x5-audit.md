@@ -221,7 +221,7 @@ fix commit after it.
 | 5 | Canadian bar fetching narrowed to 09:30–16:00 | `sessions.windows` gives Canada `pre` / `post` data hours (04:00–20:00, as before); `sessions.live` / `live_kind_at` keep its live session regular-only | F | `test_5_canadian_bars_keep_the_04_to_20_window_and_the_live_session_stays_regular` |
 | 6 | post-market ran to 20:00 after an early close | `POST_LENGTH` 4 h after the close (17:00 after 13:00); no overnight session follows any early close 2026–2040 | F | `test_6_after_an_early_close_post_market_ends_at_17`, `test_6_no_overnight_session_follows_an_early_close` |
 | 7 | Status / Dashboard "Market" said closed overnight | `GET /api/status` `market_session`; `MarketSessionBadge` with `SESSION_WORDS` (`src/live/session.ts`) | F | `test_7_status_says_the_session_as_the_pill_does`, `src/live/session.test.ts` |
-| 8 | extended chart carried the old day's VWAP onto overnight live candles | bars carry `trade_date_end` (engine); `liveVwapFor` gives none past it | F | `test_8_bars_say_where_their_trade_date_ends`, `src/live/candles.test.ts` (next trade date) |
+| 8 | extended chart carried the old day's VWAP onto overnight live candles | bars carry `trade_date_end` (engine); live candles past it get no VWAP (per candle since F2, item B) | F, F2 | `test_8_bars_say_where_their_trade_date_ends`, `src/live/candles.test.ts` (next trade date) |
 | 9 | 1D extended dropped Monday at 21:00 | in the overnight session the extended 1D/5D add the trade date that just closed | F | `test_9_the_1d_extended_view_keeps_the_previous_trade_date_overnight`; `test_intraday.py` overnight test |
 | 10 | full-day `bars_on` per IBKR push | `RegularCloses` caches per basis session (TTL 5 min) | F | `test_10_the_basis_is_read_once_per_basis_date` |
 | 11 | session tag from the last reconcile | `LiveHub._quote_rules`: the injected session at the tick's own time | F | `test_11_a_tick_is_tagged_with_the_session_at_its_own_time` |
@@ -229,9 +229,10 @@ fix commit after it.
 | 13 | stale `IntradayBar.vwap` comment | corrected | F | — |
 | 14 | stale last trades taken as overnight ticks | `overnight.stale_trade` in the hub and `merge_quotes`; Questrade patches carry `last_trade_at`, the bridge pushes TWS tick 45 / 88 | F | `test_14_a_quote_whose_last_trade_is_from_an_earlier_session_is_no_overnight_tick`, `electron/bridge/jobs.test.ts` `assembleQuote` |
 
-Remaining, noted: `repo/options.write_option_eod` still takes the archive's underlying price from `quotes_latest`, so an
-archive written by a late EOD (after 21:00) for chains not archived at their closing snapshot carries the overnight
-price as `underlying`; the closing snapshot path archives at once and is unaffected.
+| A | a late EOD archive (`archive_unarchived` → `repo/options.write_option_eod`) took the underlying from `quotes_latest` (an overnight price after 21:00) | `jobs/chains.session_underlying`: the session's regular close from `repo/regular_closes.py` (stored daily close, else the observed closing-snapshot / `lastTradePriceTrHrs` price), else the chain's own quote only when it is not a later session's (`quote_bar_session`), else NULL | F2 | `test_A_a_late_eod_archive_never_takes_an_overnight_underlying`, `test_A_a_late_archive_falls_back_to_the_chains_own_quote_of_the_session` |
+| B | `liveVwapFor` dropped the VWAP of every live candle once the newest one crossed the trade-date end | `vwapValues(bars, liveVwap, trade_date_end)`: only live candles starting at/after the boundary get none; earlier ones keep theirs (`liveVwapFor` back to its original signature) | F2 | `src/live/candles.test.ts` "vwapValues across a trade-date boundary" |
+
+`F2` = the commit after `F` (follow-up review items A and B).
 
 ## Count
 

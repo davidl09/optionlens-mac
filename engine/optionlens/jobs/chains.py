@@ -567,10 +567,27 @@ def store_quote_bars(day: date, symbols: list[str] | None, cal: TradingCalendar 
 
 def archive_unarchived(day: date, symbols: list[str] | None = None, cal: TradingCalendar = NYSE) -> int:
     """Archive stored chains fetched after the session's closing data arrived whose (day, symbol) has
-    no archive yet (closing snapshots were archived when stored). Returns rows written."""
+    no archive yet (closing snapshots were archived when stored). Their underlying price is the session's regular
+    close (session_underlying), never the stored quote of a later session (the EOD may run after 21:00, when live
+    persistence stores overnight prices). Returns rows written."""
     have = options_repo.eod_sources([day], symbols)[day]
     todo = sorted(options_repo.fetched_since(final_since(day, cal), symbols) - set(have))
-    return options_repo.write_option_eod(day, final_since(day, cal), todo) if todo else 0
+    if not todo:
+        return 0
+    return options_repo.write_option_eod(day, final_since(day, cal), todo, session_underlying(day, todo))
+
+
+def session_underlying(day: date, symbols: Sequence[str]) -> dict[str, float | None]:
+    """Session `day`'s regular close per symbol: the stored daily close, else the regular-hours price observed for it
+    (closing snapshot, Questrade lastTradePriceTrHrs: repo/regular_closes.py), else the stored quote when it is not a
+    later session's (quote_bar_session); None without any."""
+    quotes = quotes_repo.all_quotes()
+    out: dict[str, float | None] = {}
+    for sym in symbols:
+        q = quotes.get(sym)
+        qd = quote_bar_session(q)
+        out[sym] = CLOSES.lookup(day, sym) or (q.price if q is not None and qd is not None and qd <= day else None)
+    return out
 
 
 def _closing_symbols(m: markets.Market, day: date, symbols: list[str] | None) -> list[str]:

@@ -65,23 +65,22 @@ export function tickCounts(session: LiveSession | undefined, extended: boolean):
 export const MAX_CLOSED = 2000;
 
 /**
- * The session VWAP per bar: the loaded bars' (engine: day-cumulative; outside regular hours null, or with extended
- * hours counted from the pre-market), `liveVwap` for the live candles (they carry none), null without it.
+ * The session VWAP per bar: the loaded bars' (engine: per trade date; outside regular hours null, or with extended
+ * hours counted from the trade date's first session), `liveVwap` for the live candles (they carry none), null without
+ * it — and null for a live candle starting at or after `tradeDateEnd` (the engine's end of the loaded bars' trade date:
+ * that candle belongs to the next trade date, whose VWAP starts afresh on the chart's next reload).
  */
-export function vwapValues(bars: IntradayBar[], liveVwap: number | null | undefined): (number | null)[] {
-  return bars.map((b) => (b.vwap === undefined ? liveVwap ?? null : b.vwap));
+export function vwapValues(bars: IntradayBar[], liveVwap: number | null | undefined, tradeDateEnd?: string | null): (number | null)[] {
+  const end = tradeDateEnd ? Date.parse(tradeDateEnd) : Infinity;
+  return bars.map((b) => (b.vwap === undefined ? (Date.parse(b.ts) >= end ? null : liveVwap ?? null) : b.vwap));
 }
 
 /**
  * The VWAP for the live candles: the quote's (a regular-session VWAP) on a regular-hours chart; with extended hours
- * the newest loaded bar's, carried forward, since the quote's would leave out the extended-hours volume the line counts
- * — but none once the newest live candle (`candleStart`) is past the loaded bars' trade date (`tradeDateEnd`, from
- * the engine): the next trade date's VWAP starts afresh, the chart's next reload brings it.
+ * the newest loaded bar's, carried forward, since the quote's would leave out the extended-hours volume the line counts.
  */
-export function liveVwapFor(bars: IntradayBar[], extended: boolean, quoteVwap: number | null, candleStart?: number,
-  tradeDateEnd?: string | null): number | null {
+export function liveVwapFor(bars: IntradayBar[], extended: boolean, quoteVwap: number | null): number | null {
   if (!extended) return quoteVwap;
-  if (candleStart !== undefined && tradeDateEnd && candleStart >= Date.parse(tradeDateEnd)) return null;
   for (let i = bars.length - 1; i >= 0; i--) if (bars[i].vwap != null) return bars[i].vwap ?? null;
   return null;
 }
