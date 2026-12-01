@@ -308,6 +308,35 @@ def test_R2_1_a_stale_overnight_tick_still_moves_the_change_onto_the_overnight_b
     assert h._latest_q["AAPL"]["change"] == 3.0
 
 
+def test_R3_1_a_fresh_hub_keeps_the_change_of_a_stale_overnight_tick():
+    """Third review: the engine (re)started Sunday 22:00 and the symbol has not traded overnight. The hub holds no price
+    yet, so a stale tick must take its change from the tick's own (last trade) price — not send nulls, which would show
+    '—' for every illiquid symbol all night."""
+    closes = regular_closes.RegularCloses(read=lambda d: {"AAPL": 195.0})
+    clock = Clock(ny(2026, 12, 13, 22, 0).timestamp())
+    h = LiveHub(lambda: FakeDriver(), Bridge(), None, clock=clock, closes=closes)
+    h.subscribe("w", Wanted(frozenset({"AAPL"})))
+    h.reconcile()
+    h.publish("questrade", {"AAPL": {"price": 197.0, "change": 2.0, "prev_close": 195.0, "bid": 196.9,
+                                     "regular_price": 195.0, "last_trade_at": utc(2026, 12, 11, 19, 50)}}, {})
+    p = h._pending_q["AAPL"]
+    assert "price" not in p                                                  # the stale trade stays out of the patch
+    assert (p["change"], p["prev_close"]) == (2.0, 195.0) and p["change_pct"] == pytest.approx(2.0 / 195.0)
+
+
+def test_R3_2_a_fill_prefers_the_sessions_regular_close_over_its_own_post_market_price(tmpdb, monkeypatch):
+    """A fill taken after the close but still in the session's bar window (post-market / weekend) has a post-market
+    lastTradePrice; the session's noted regular close wins, the fill's own volume is kept."""
+    monkeypatch.setattr(chains, "bar_session", lambda sym, at: date(2026, 12, 11))
+    monkeypatch.setattr(chains.CLOSES, "lookup", lambda day, sym, read=True: 195.0)
+    bars = {"date": np.array(["2026-12-10"], dtype="datetime64[D]"), "close": np.array([190.0])}
+    out = chains.fill_values("AAPL", date(2026, 12, 11), ny(2026, 12, 11, 18, 30), 197.0, 0.0368, 5e6, bars)
+    assert out["close"] == 195.0 and out["change_pct"] == pytest.approx(195.0 / 190.0 - 1) and out["volume"] == 5e6
+    monkeypatch.setattr(chains.CLOSES, "lookup", lambda day, sym, read=True: None)   # no regular close known: own price
+    assert chains.fill_values("AAPL", date(2026, 12, 11), ny(2026, 12, 11, 18, 30), 197.0, 0.0368, 5e6, bars) == {
+        "close": 197.0, "change_pct": 0.0368, "volume": 5e6}
+
+
 def test_R2_3_eod_bar_close_prefers_the_closing_price_over_an_intraday_metrics_row(tmpdb, monkeypatch):
     sym = "XYZ"
     symbols_repo.upsert_symbols([{"symbol": sym, "kind": "stock"}])

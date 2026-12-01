@@ -94,19 +94,22 @@ def chain_metrics_row(snap: ChainSnapshot, day: date, now: datetime, after_hours
 
 def fill_values(symbol: str, day: date, taken_at: datetime | None, price: float | None, change_pct: float | None,
                 volume: float | None, bars: dict[str, np.ndarray]) -> dict:
-    """close / change_pct / volume of session `day` for an after-hours fill without the session's stored bar: the
-    observed price, change and volume when they are still `day`'s (bar_session of `taken_at`: e.g. a weekend fill of
-    Friday), else the session's regular-hours price (repo/regular_closes: the closing snapshot, Questrade's
-    lastTradePriceTrHrs) with its change vs the previous stored close and no volume, else nothing — never a later
-    session's (overnight) price."""
-    if price and taken_at is not None and bar_session(symbol, taken_at) == day:
-        return {"close": price, "change_pct": change_pct, "volume": volume}
+    """close / change_pct / volume of session `day` for an after-hours fill without the session's stored bar. The close
+    is the session's regular-hours price when known (repo/regular_closes: the stored bar, the closing snapshot,
+    Questrade's lastTradePriceTrHrs) with its change vs the previous stored close — a fill's own last price after the
+    close can be a post-market trade. The fill's volume is kept when the fill still belongs to `day` (bar_session of
+    `taken_at`: e.g. a weekend fill of Friday). Without a regular close: the fill's own price / change / volume when it
+    is `day`'s, else nothing — never a later session's (overnight) price."""
+    own_session = taken_at is not None and bar_session(symbol, taken_at) == day
     reg = CLOSES.lookup(day, symbol)
-    if not reg:
-        return {}
-    before = bars["close"][bars["date"] < np.datetime64(day)] if len(bars["date"]) else bars["close"]
-    prev = float(before[-1]) if len(before) and before[-1] > 0 else None
-    return {"close": reg, **({"change_pct": reg / prev - 1.0} if prev else {})}
+    if reg:
+        before = bars["close"][bars["date"] < np.datetime64(day)] if len(bars["date"]) else bars["close"]
+        prev = float(before[-1]) if len(before) and before[-1] > 0 else None
+        return {"close": reg, **({"change_pct": reg / prev - 1.0} if prev else {}),
+                **({"volume": volume} if own_session and volume is not None else {})}
+    if price and own_session:
+        return {"close": price, "change_pct": change_pct, "volume": volume}
+    return {}
 
 
 def writes_metrics(day: date, now: datetime, final: bool, cal: TradingCalendar = NYSE) -> bool:

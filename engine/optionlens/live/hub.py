@@ -338,12 +338,16 @@ class LiveHub:
         day = overnight.basis_day(at, market) if session == "overnight" else None
         if day is None:
             return f, session
+        own = f.get("price")
         if overnight.stale_trade(last_trade, at, market):
             f = overnight.without_trade(f)
         if self._closes is not None:
             self._closes.note(day, symbol, regular)
         basis = self._closes.lookup(day, symbol, read=False) if self._closes else None
-        change = overnight.rebased({"price": f.get("price", held)}, basis)
+        # the change of the last price: this tick's, else the one the hub holds, else the stale tick's own last trade
+        # (a hub that holds none yet, e.g. after a restart, must not blank a change that is known)
+        last = f.get("price", held if held is not None else own)
+        change = overnight.rebased({"price": last}, basis)
         return {**f, **{k: change[k] for k in overnight.CHANGE_FIELDS}}, session
 
     def _read_closes(self, at: datetime) -> None:
