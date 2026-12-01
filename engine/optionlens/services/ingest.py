@@ -105,11 +105,14 @@ def register_hooks() -> None:
 
 def _check_final(day: date | None, fetched_at: datetime, cal: TradingCalendar) -> date:
     """The session a closing snapshot belongs to: `day` must be given, be the session of fetched_at in the symbol's
-    market (`cal`), and fetched_at must be at/after that session's close."""
+    market (`cal`), and fetched_at must be at/after that session's close and before its closing-chain deadline
+    (eod_deadline: later the underlying's price is a later session's, e.g. overnight)."""
     if day is None:
         raise BadRequest("session_date is required when final is true")
     if session_date(fetched_at, cal) != day or fetched_at < session_close(day, cal):
         raise BadRequest(f"fetched_at {fetched_at.isoformat()} is not after the close of session {day}")
+    if fetched_at >= eod_deadline(day):
+        raise BadRequest(f"fetched_at {fetched_at.isoformat()} is after the closing-chain deadline of session {day}")
     return day
 
 
@@ -214,7 +217,7 @@ def underlying_stats(body: dict, now: datetime | None = None) -> dict:
     if of_ts != day:
         raise BadRequest(f"stats collected at {ts.isoformat()} are not of session {day} (they are of {of_ts})")
     stats = [{**st, "delayed": body["delayed"]} for st in body["stats"]]
-    n = chains.store_underlying_stats(day, stats, body["source"], after_hours=ts >= eod_deadline(day))
+    n = chains.store_underlying_stats(day, stats, body["source"], after_hours=ts >= eod_deadline(day), taken_at=ts)
     _sweep_done(body["session_date"], [st["symbol"] for st in stats])
     bridge_repo.record_push(now or datetime.now(timezone.utc))
     ctx.invalidate()

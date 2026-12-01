@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Bar, OptionRow } from "../api/types";
 import { LiveConnection, type LiveTransport, type Visibility } from "./connection";
-import { liveKeyOf, rowKeys, withLiveBar, withLiveOption, withLiveQuote } from "./merge";
+import { liveField, liveKeyOf, rowKeys, withLiveBar, withLiveOption, withLiveQuote } from "./merge";
 import { SseParser } from "./sse";
 import { LiveStore, MAX_CHAINS, streamedWord, subscriptionKey, unionOf } from "./store";
 
@@ -80,6 +80,14 @@ describe("merge", () => {
     expect(liveKeyOf(opt, "price")).toEqual(["q", "AAPL"]);
     expect(liveKeyOf(opt, "oi_change")).toBeNull();
     expect(rowKeys([stock, opt, { name: "x" }])).toEqual({ symbols: ["AAPL"], contracts: ["AAPL261218C00350000"] });
+  });
+
+  it("liveField: the live value of a key; an explicit null change clears (report cells and the header alike)", () => {
+    const f = { price: 2, change: null, change_pct: null, prev_close: null, bid: null } as never;
+    expect(liveField(f, "price")).toBe(2);
+    expect([liveField(f, "change"), liveField(f, "change_pct"), liveField(f, "prev_close")]).toEqual([null, null, null]);
+    expect(liveField(f, "bid")).toBeUndefined();                     // other nulls: not live, the row's value stays
+    expect(liveField({ price: 2 }, "change")).toBeUndefined();
   });
 
   it("updates today's bar or appends one", () => {

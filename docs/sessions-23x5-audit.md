@@ -232,7 +232,14 @@ fix commit after it.
 | A | a late EOD archive (`archive_unarchived` → `repo/options.write_option_eod`) took the underlying from `quotes_latest` (an overnight price after 21:00) | `jobs/chains.session_underlying`: the session's regular close from `repo/regular_closes.py` (stored daily close, else the observed closing-snapshot / `lastTradePriceTrHrs` price), else the chain's own quote only when it is not a later session's (`quote_bar_session`), else NULL | F2 | `test_A_a_late_eod_archive_never_takes_an_overnight_underlying`, `test_A_a_late_archive_falls_back_to_the_chains_own_quote_of_the_session` |
 | B | `liveVwapFor` dropped the VWAP of every live candle once the newest one crossed the trade-date end | `vwapValues(bars, liveVwap, trade_date_end)`: only live candles starting at/after the boundary get none; earlier ones keep theirs (`liveVwapFor` back to its original signature) | F2 | `src/live/candles.test.ts` "vwapValues across a trade-date boundary" |
 
-`F2` = the commit after `F` (follow-up review items A and B).
+| R2-1 | a stale overnight tick (trade fields dropped) sent no change fields, so field-wise merges kept the post-market change vs Friday | `LiveHub._quote_rules`: in the overnight session every patch carries change / change_pct / prev_close against the basis, from the tick's price or the price the hub holds; only the stale trade fields are dropped | F3 | `test_R2_1_a_stale_overnight_tick_still_moves_the_change_onto_the_overnight_basis` (ported from the reviewer's scratch test) |
+| R2-2 | `DataTable` `LiveCell` ignored explicit null changes | `merge.liveField` — one rule for `withLiveQuote` and `LiveCell`: a null change / change_pct / prev_close clears the value | F3 | `src/live/live.test.ts` "liveField" |
+| R2-3 | an intraday (15:45) metrics row could become the EOD close | `store_quote_bars`: noted closing price (`RegularCloses.noted`) → a closing snapshot's metrics close (`chain_final`) → the quote | F3 | `test_R2_3_eod_bar_close_prefers_the_closing_price_over_an_intraday_metrics_row` |
+| R2-4 | final pushes after the EOD deadline were accepted | `ingest._check_final` rejects fetched_at ≥ `eod_deadline(day)` | F3 | `test_R2_4_a_final_push_after_the_eod_deadline_is_rejected` |
+| R2-5 | docstring | 5D extended in the overnight session covers 6 trade dates | F3 | — |
+| R2-6 | after-hours fill without a bar stored no close | `chains.fill_values`: the fill's own price / change / volume when observed for that session (`jobs._util.bar_session`), else the session's regular-hours price (`CLOSES.lookup`) with its change and no volume, else none; never overnight | F3 | `test_R2_6_a_fill_without_a_bar_takes_the_regular_hours_price_never_an_overnight_one` |
+
+`F2` = the commit after `F` (follow-up review items A and B); `F3` = the commit after `F2` (second review).
 
 ## Count
 

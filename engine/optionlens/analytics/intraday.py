@@ -64,8 +64,9 @@ def latest_trade_date(now: datetime, extended: bool, market: str = "US") -> date
 def window(rng: str, now: datetime, extended: bool, market: str = "US") -> Span:
     """[start, end] of `rng` as of `now`: from the first trade date's first session (extended hours included: one
     stored series serves both views) to now. The latest trade date is the newest one whose first session (in the view
-    asked for) has started. In the overnight session the extended view keeps the trade date before it as well (1D:
-    the day that just closed plus the night so far), as the regular view still shows that day."""
+    asked for) has started. In the overnight session the extended view keeps the trade date before it as well, so 1D
+    covers 2 trade dates (the day that just closed plus the night so far) and 5D covers 6, as the regular view still
+    shows that day."""
     cal = MARKETS[market].calendar
     last = latest_trade_date(now, extended, market)
     if rng in ("1d", "5d"):

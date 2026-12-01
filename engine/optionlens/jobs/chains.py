@@ -40,8 +40,8 @@ from ..repo._sql import utc_naive
 from ..sources import chain_source
 from ..sources.chain_source import ChainSource, NotListed
 from . import bridge_plan, hooks, optionable, precedence, source_health
-from ._util import (after_session, eod_deadline, final_since, quote_bar_session, report_progress, run_bounded,
-                    session_close, session_date)
+from ._util import (after_session, bar_session, eod_deadline, final_since, quote_bar_session, report_progress,
+                    run_bounded, session_close, session_date)
 
 log = logging.getLogger(__name__)
 
@@ -79,16 +79,34 @@ def session_bar(bars: dict[str, np.ndarray], day: date) -> dict:
 def chain_metrics_row(snap: ChainSnapshot, day: date, now: datetime, after_hours: bool = False) -> dict:
     """metrics_daily values for `day` from a chain + stored closes (today's live price appended if
     today's bar is not stored yet); an after-hours fill takes close / change / volume from the session's
-    stored daily bar, none without one (its price is a later session's: post-market, overnight)."""
+    stored daily bar, else fill_values (never a later session's price)."""
     q = snap.quote
     b = bars_repo.get_bars(q.symbol, start=day - timedelta(days=HV_LOOKBACK_DAYS), end=day)
-    own = {"close": None, "change_pct": None, "volume": None, **session_bar(b, day)} if after_hours else \
-        {"close": q.price, "change_pct": q.change_pct, "volume": q.volume}
+    own = (session_bar(b, day) or fill_values(q.symbol, day, q.ts, q.price, q.change_pct, q.volume, b)) \
+        if after_hours else {"close": q.price, "change_pct": q.change_pct, "volume": q.volume}
+    own = {"close": None, "change_pct": None, "volume": None, **own}
     return {
         **chainmetrics.compute_chain_metrics(snap, now),
-        **vol.hv_snapshot(closes_with_live(b, day, None if after_hours else q.price)),
+        **vol.hv_snapshot(closes_with_live(b, day, own["close"])),
         **own, "delayed": snap.delayed, AFTER_HOURS: after_hours,
     }
+
+
+def fill_values(symbol: str, day: date, taken_at: datetime | None, price: float | None, change_pct: float | None,
+                volume: float | None, bars: dict[str, np.ndarray]) -> dict:
+    """close / change_pct / volume of session `day` for an after-hours fill without the session's stored bar: the
+    observed price, change and volume when they are still `day`'s (bar_session of `taken_at`: e.g. a weekend fill of
+    Friday), else the session's regular-hours price (repo/regular_closes: the closing snapshot, Questrade's
+    lastTradePriceTrHrs) with its change vs the previous stored close and no volume, else nothing — never a later
+    session's (overnight) price."""
+    if price and taken_at is not None and bar_session(symbol, taken_at) == day:
+        return {"close": price, "change_pct": change_pct, "volume": volume}
+    reg = CLOSES.lookup(day, symbol)
+    if not reg:
+        return {}
+    before = bars["close"][bars["date"] < np.datetime64(day)] if len(bars["date"]) else bars["close"]
+    prev = float(before[-1]) if len(before) and before[-1] > 0 else None
+    return {"close": reg, **({"change_pct": reg / prev - 1.0} if prev else {})}
 
 
 def writes_metrics(day: date, now: datetime, final: bool, cal: TradingCalendar = NYSE) -> bool:
@@ -226,7 +244,8 @@ STATS_FIELDS = {"price": "close", "change_pct": "change_pct", "volume": "volume"
                 "put_oi": "put_oi", "iv30": "iv30", "hv30": "hv30", "delayed": "delayed"}
 
 
-def stats_row(stat: Mapping, day: date, stored_bars: dict[str, np.ndarray] | None, after_hours: bool = False) -> dict:
+def stats_row(stat: Mapping, day: date, stored_bars: dict[str, np.ndarray] | None, after_hours: bool = False,
+              taken_at: datetime | None = None) -> dict:
     """metrics values from one pushed stats entry: its fields, plus HV windows from stored closes
     (and the pushed price as today's close) where the push has none; an after-hours fill takes close /
     change / volume from the session's stored daily bar when there is one."""
@@ -236,14 +255,18 @@ def stats_row(stat: Mapping, day: date, stored_bars: dict[str, np.ndarray] | Non
     if stored_bars is not None:
         keep = stored_bars["date"] <= np.datetime64(day)
         upto = {k: v[keep] for k, v in stored_bars.items()}
-        hv = vol.hv_snapshot(closes_with_live(upto, day, None if after_hours else stat.get("price")))
         bar = session_bar(upto, day) if after_hours else {}
-    if after_hours:   # a fill's pushed price / change / volume are a later session's (frozen post-market, overnight)
+        if after_hours and not bar:
+            bar = {k: v for k, v in fill_values(stat["symbol"], day, taken_at, stat.get("price"), stat.get("change_pct"),
+                                                 stat.get("volume"), upto).items() if v is not None}
+        hv = vol.hv_snapshot(closes_with_live(upto, day, bar.get("close") if after_hours else stat.get("price")))
+    if after_hours:   # a fill's own close / change / volume: from `bar` (the session's bar or fill_values) only
         pushed = {k: v for k, v in pushed.items() if k not in ("close", "change_pct", "volume")}
     return {**{k: v for k, v in hv.items() if v is not None}, **pushed, **bar}
 
 
-def store_underlying_stats(session: date, stats: Sequence[Mapping], source: str, after_hours: bool = False) -> int:
+def store_underlying_stats(session: date, stats: Sequence[Mapping], source: str, after_hours: bool = False,
+                           taken_at: datetime | None = None) -> int:
     """Store pushed per-underlying option stats ({symbol, price, change_pct, volume, call_volume,
     put_volume, call_oi, put_oi, iv30, hv30}; missing keys allowed) into session `session`'s
     metrics rows, per the module doc's precedence (`after_hours`: an after-hours fill, which never touches a
@@ -263,7 +286,7 @@ def store_underlying_stats(session: date, stats: Sequence[Mapping], source: str,
         ex = existing.get(sym)
         if not may_touch(ex, after_hours):
             continue
-        new = stats_row(st, session, hist.get(sym), after_hours)
+        new = stats_row(st, session, hist.get(sym), after_hours, taken_at)
         if ex is not None and not is_stats_only(ex.get("source")):
             vals = {c: ex[c] for c in cols}
             vals.update({k: v for k, v in new.items() if vals.get(k) is None})
@@ -539,23 +562,24 @@ def eod_day(now: datetime | None = None, cal: TradingCalendar = NYSE) -> date:
 
 def store_quote_bars(day: date, symbols: list[str] | None, cal: TradingCalendar = NYSE) -> list[Bar]:
     """daily_bars for `day` of the symbols with a chain fetched at/after final_since(day) (the closing snapshot).
-    The close is the session's own metrics close (the closing snapshot's regular-hours price: stored quotes are
-    overwritten after the close by post-market and overnight prices), else the stored quote's price; the quote's
+    The close is the closing price noted for the session (repo/regular_closes: the closing snapshot, Questrade's
+    lastTradePriceTrHrs), else the metrics close of a closing snapshot (`chain_final`; never an intraday sweep's row),
+    else the stored quote's price (stored quotes are overwritten after the close by post-market and overnight prices); the quote's
     open / high / low / volume only when it is not a later session's (quote_bar_session: e.g. an overnight one when
     the EOD runs late). Universe symbols keep any stored bar (Nasdaq / Questrade backfill
     and refresh own their history); other symbols' bars are replaced, so an earlier non-final bar is corrected.
     Returns the bars offered."""
     final = options_repo.fetched_since(final_since(day, cal), symbols)
     universe = set(symbols_repo.universe_symbols(include_unoptionable=True))
-    own_close = {s: r["close"] for s, r in metrics_repo.metrics_on(day).items()
-                 if r.get("close") and not r.get(AFTER_HOURS)}
+    snapshot_close = {s: r["close"] for s, r in metrics_repo.metrics_on(day).items()
+                      if r.get("close") and r.get("chain_final") and not r.get(AFTER_HOURS)}
     quotes = quotes_repo.all_quotes()
     out = []
     for sym in sorted(final):
         q = quotes.get(sym)
         qd = quote_bar_session(q)
         q = q if qd is not None and qd <= day else None     # never a later session's quote (overnight, next day)
-        close = own_close.get(sym) or (q.price if q else None)
+        close = CLOSES.noted(day, sym) or snapshot_close.get(sym) or (q.price if q else None)
         if close:
             out.append(Bar(sym, day, q.open if q else None, q.high if q else None, q.low if q else None, float(close),
                            (q.volume or None) if q else None))

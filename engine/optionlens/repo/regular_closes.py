@@ -53,6 +53,11 @@ class RegularCloses:
             with self._lock:
                 self._noted.setdefault(day, {})[symbol] = float(price)
 
+    def noted(self, day: date, symbol: str) -> float | None:
+        """The regular-hours price observed for `symbol`'s session `day` (closing snapshot, lastTradePriceTrHrs), if
+        any: no stored bar (the EOD bars, which may replace a stored bar, ask this)."""
+        return self._noted.get(day, {}).get(symbol)
+
     def lookup(self, day: date, symbol: str, read: bool = True) -> float | None:
         """The close of `symbol`'s session `day` (stored bar, else an observed regular-hours price); with `read` the
         stored closes are (re)read first when stale (blocking)."""

@@ -40,10 +40,16 @@ def quote_bar_session(q) -> date | None:
     session has not begun, and is no close of the one before). The one rule for every bar taken from a quote."""
     if q is None or not q.price or q.ts is None:
         return None
-    market = market_of(q.symbol)
-    if sessions.kind_at(q.ts, market.code) == "overnight":
+    return bar_session(q.symbol, q.ts)
+
+
+def bar_session(symbol: str, ts: datetime) -> date | None:
+    """The session whose daily values (close, volume) a price of `symbol` observed at `ts` can stand for: the session of
+    `ts` (session_date), None in the overnight session (quote_bar_session)."""
+    market = market_of(symbol)
+    if sessions.kind_at(ts, market.code) == "overnight":
         return None
-    return session_date(q.ts, market.calendar)
+    return session_date(ts, market.calendar)
 
 
 def session_close(day: date, cal: TradingCalendar = NYSE) -> datetime:

@@ -8,7 +8,7 @@ import { badgeTone, displayScale, fmt, isMissing, isNumericFmt, signClass } from
 import { ivhvZClass } from "../lib/ivhv";
 import { applyTable, emptyColumnKeys, filterActive, humanize } from "../lib/table";
 import { Flash, isFlowing, useLive, useLiveCell, useLiveStatus } from "../live";
-import { liveKeyOf, rowKeys } from "../live/merge";
+import { liveField, liveKeyOf, rowKeys } from "../live/merge";
 import { useViewTable, type DataRequest } from "../state/view";
 import { MoneyScope, mixedCurrencies, rowMoney, useMoney } from "./Money";
 import { HaltedBadge, isDataSource, ModelBadge, NullValue, Popover, SourceBadge } from "./ui";
@@ -80,9 +80,9 @@ export function withSourceColumn(columns: ColumnDef[], rows: ReportRow[]): Colum
 function LiveCell({ col, row, flowing }: { col: ColumnDef; row: ReportRow; flowing: boolean }) {
   const key = liveKeyOf(row, col.key);
   const f = useLiveCell(key);
-  const v = f ? (f as Record<string, unknown>)[col.key] : undefined;
+  const v = f ? liveField(f, col.key) : undefined;
   if (!key) return <Cell col={col} row={row} />;
-  const live = v !== undefined && v !== null;
+  const live = v !== undefined;   // null: the engine cleared it (shown as missing, not the row's stale value)
   return <Flash value={live ? v : row[col.key]} active={flowing && live}><Cell col={col} row={live ? { ...row, [col.key]: v } : row} /></Flash>;
 }
 

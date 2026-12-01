@@ -285,7 +285,7 @@ class LiveHub:
                 f = {k2: v for k2, v in f.items() if v is not None}
                 shown = f
                 if latest is self._latest_q:
-                    f, session = self._quote_rules(k, f, now)
+                    f, session = self._quote_rules(k, f, now, (latest.get(k) or {}).get("price"))
                     shown = {**f, "session": session}
                 old = latest.get(k)
                 entry = {**(old or {}), **shown, "source": source, "_at": now}
@@ -326,8 +326,11 @@ class LiveHub:
         return {"symbols": syms[:MAX_BRIDGE_SYMBOLS], "interval_s": BRIDGE_INTERVAL_S,
                 "options_open": {m: options_trade(s) for m, s in self.sessions.items()}}
 
-    def _quote_rules(self, symbol: str, f: Fields, now: float) -> tuple[Fields, Session]:
-        """An underlying's fields after the overnight rules (analytics/overnight.py), and its market's session now."""
+    def _quote_rules(self, symbol: str, f: Fields, now: float, held: float | None) -> tuple[Fields, Session]:
+        """An underlying's fields after the overnight rules (analytics/overnight.py), and its market's session now. In
+        the overnight session every patch carries the change fields, against the overnight basis, of its price or (a
+        tick without one, e.g. a stale trade) of the price the hub holds (`held`): a patch without them would leave the
+        previous session's change in every field-wise merge (here and in the renderer)."""
         at = datetime.fromtimestamp(now, timezone.utc)
         market = market_of(symbol).code
         session = self._session_at(at, market)
@@ -339,9 +342,9 @@ class LiveHub:
             f = overnight.without_trade(f)
         if self._closes is not None:
             self._closes.note(day, symbol, regular)
-        if "price" in f:
-            f = overnight.rebased(f, self._closes.lookup(day, symbol, read=False) if self._closes else None)
-        return f, session
+        basis = self._closes.lookup(day, symbol, read=False) if self._closes else None
+        change = overnight.rebased({"price": f.get("price", held)}, basis)
+        return {**f, **{k: change[k] for k in overnight.CHANGE_FIELDS}}, session
 
     def _read_closes(self, at: datetime) -> None:
         """While a market is in its overnight session, (re)read the stored closes its quotes change against when they

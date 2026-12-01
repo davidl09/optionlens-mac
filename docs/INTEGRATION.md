@@ -179,7 +179,7 @@ Unchanged from the API contract in optionlens-mac `src/api/types.ts` (same paths
   `IntradayBars` (types.ts); without `interval` the endpoint is the daily one, unchanged (`Bar[]`, ranges
   1m…10y|max). Offered combinations (else 422): 1d: 1m/5m/15m; 5d: 5m/15m/1h; 1m: 15m/1h; 3m: 1h. A range is 1 or
   5 trade dates (in the overnight session the extended view adds the trade date that just closed: 1D = that day and the
-  night so far, as the regular view still shows that day), or 1 or 3 calendar months, ending now (the latest trade date
+  night so far, 5D = 6 trade dates, as the regular view still shows that day), or 1 or 3 calendar months, ending now (the latest trade date
   is the newest one whose first session
   has started: its 09:30 ET open, or with `extended` its first extended-hours session — 04:00 ET, or from US 23/5
   trading its overnight session at 21:00 ET the evening before; the window starts at its first trade date's first
@@ -958,8 +958,13 @@ when it is connected (§7).
   `merge_quotes` — where every stored quote passes (live persistence, `POST /api/ingest/quotes`, chain stores) — to the
   stored ones. An overnight quote changes no daily bar (`jobs._util.quote_bar_session`, for `load_bars`, the report
   frame and the EOD bars), is not an after-hours fill (`after_hours` false), and an after-hours fill (chain or stats)
-  takes close / change / volume only from the session's stored bar (none without one). The EOD job's daily bars take
-  the session's own metrics close (the closing snapshot) and never a later session's quote (a late EOD after 21:00);
+  takes close / change / volume from the session's stored bar, else its own price / change / volume when observed
+  for that session (e.g. a weekend fill of Friday), else the session's regular-hours price (regular_closes; change vs
+  the previous close, no volume), else none — never an overnight price (`chains.fill_values`). In the overnight
+  session every live patch carries change / change_pct / prev_close against the basis, from the price the hub holds
+  when the tick has none (a stale trade). The EOD job's daily bars take the closing price noted for the session, else
+  a closing snapshot's metrics close (`chain_final`, never an intraday sweep's), else the quote, and never a later
+  session's quote (a late EOD after 21:00); a final chain push fetched at/after the EOD deadline (20:00) is rejected;
   archives it writes for chains not archived at their closing snapshot take the session's regular close as
   `underlying` (`chains.session_underlying`: stored close, else the observed closing price, else the chain's own quote
   of that session, else null).

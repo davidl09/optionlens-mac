@@ -5,12 +5,25 @@ import type { LiveFields } from "./store";
 
 const has = (f: LiveFields, k: keyof LiveFields) => f[k] !== undefined && f[k] !== null;
 
+/** Fields the engine may send as an explicit null meaning "not known" (an overnight quote before its change basis is
+ * known): the null replaces a stored value instead of leaving a stale one. */
+const CLEARABLE = new Set(["change", "change_pct", "prev_close"]);
+
+/** The live value of `key` (undefined: none, the shown value stays; null: cleared). The one rule for the quote header
+ * (withLiveQuote) and live report cells. */
+export function liveField(f: LiveFields, key: string): unknown {
+  const v = (f as Record<string, unknown>)[key];
+  if (v === null) return CLEARABLE.has(key) && key in f ? null : undefined;
+  return v;
+}
+
 export function withLiveQuote<T extends object>(q: T, f: LiveFields | null): T {
   if (!f) return q;
   const out = { ...q } as Record<string, unknown>;
-  for (const k of ["price", "change", "change_pct", "bid", "ask", "open", "high", "low", "volume", "vwap", "halted"] as const) if (has(f, k)) out[k] = f[k];
-  // the change fields may be sent as null (overnight, no basis known yet): a stale change must not stay
-  for (const k of ["change", "change_pct", "prev_close"] as const) if (k in f && f[k] === null) out[k] = null;
+  for (const k of ["price", "change", "change_pct", "prev_close", "bid", "ask", "open", "high", "low", "volume", "vwap", "halted"] as const) {
+    const v = liveField(f, k);
+    if (v !== undefined) out[k] = v;
+  }
   if (f.ts) out.ts = f.ts;
   if (f.source) out.source = f.source;
   if (f.delayed !== undefined) out.delayed = f.delayed;

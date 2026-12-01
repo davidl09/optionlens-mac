@@ -131,7 +131,7 @@ def test_10_the_basis_is_read_once_per_basis_date(tmpdb, monkeypatch):
 def test_3_a_late_eod_builds_the_bar_from_the_closing_snapshot_not_an_overnight_quote(tmpdb, monkeypatch):
     sym = "XYZ"
     symbols_repo.upsert_symbols([{"symbol": sym, "kind": "stock"}])
-    metrics_repo.upsert_metrics(MON, sym, {"close": 50.0, "after_hours": False}, "questrade")   # the closing snapshot
+    metrics_repo.upsert_metrics(MON, sym, {"close": 50.0, "after_hours": False, "chain_final": True}, "questrade")   # the closing snapshot
     quotes_repo.upsert_quotes([quote(sym, ny(2026, 12, 14, 22, 29), 53.0, open=49.0, high=53.5, low=48.0)], "q")
     monkeypatch.setattr(chains.options_repo, "fetched_since", lambda since, symbols=None: {sym})
     bars = chains.store_quote_bars(MON, None)
@@ -281,3 +281,71 @@ def test_A_a_late_archive_falls_back_to_the_chains_own_quote_of_the_session(tmpd
     quotes_repo.upsert_quotes([s.quote], "ibkr")                         # the chain's own quote, of Monday
     assert chains.archive_unarchived(MON) > 0
     assert {r["u"] for r in db_query("SELECT DISTINCT underlying AS u FROM option_eod WHERE symbol = 'ZZZ'", [])} == {77.0}
+
+
+# ============================================================================= second review
+def test_R2_1_a_stale_overnight_tick_still_moves_the_change_onto_the_overnight_basis():
+    """Ported from the reviewer's scratch test: Monday 19:50 post-market patch +8 vs Friday 195; at 22:00 the next
+    quote carries the same 19:50 last trade (stale, no trade fields) — the change must still move to +3 vs Monday's
+    200 from the price the hub holds, else the renderer's field-wise merge keeps +8 / 195."""
+    closes = regular_closes.RegularCloses(read=lambda d: {"AAPL": 200.0})
+    clock = Clock(ny(2026, 12, 14, 19, 50).timestamp())
+    h = LiveHub(lambda: FakeDriver(), Bridge(), None, clock=clock, closes=closes)
+    h.subscribe("w", Wanted(frozenset({"AAPL"})))
+    h.reconcile()
+    h.publish("questrade", {"AAPL": {"price": 203.0, "change": 8.0, "change_pct": 0.041, "prev_close": 195.0,
+                                     "regular_price": 200.0, "last_trade_at": utc(2026, 12, 14, 19, 50)}}, {})
+    post = dict(h._pending_q["AAPL"])
+    h._pending_q.clear()
+    clock.t = ny(2026, 12, 14, 22, 0).timestamp()
+    h.reconcile()
+    h.publish("questrade", {"AAPL": {"price": 203.0, "change": 8.0, "change_pct": 0.041, "prev_close": 195.0,
+                                     "bid": 203.5, "regular_price": 200.0, "last_trade_at": utc(2026, 12, 14, 19, 50)}}, {})
+    p = h._pending_q.get("AAPL", {})
+    merged = {**post, **p}
+    assert "price" not in p and merged["price"] == 203.0
+    assert (merged["change"], merged["prev_close"]) == (3.0, 200.0) and merged["change_pct"] == pytest.approx(0.015)
+    assert h._latest_q["AAPL"]["change"] == 3.0
+
+
+def test_R2_3_eod_bar_close_prefers_the_closing_price_over_an_intraday_metrics_row(tmpdb, monkeypatch):
+    sym = "XYZ"
+    symbols_repo.upsert_symbols([{"symbol": sym, "kind": "stock"}])
+    monkeypatch.setattr(chains.options_repo, "fetched_since", lambda since, symbols=None: {sym})
+    metrics_repo.upsert_metrics(MON, sym, {"close": 150.0, "after_hours": False, "chain_final": False}, "questrade")
+    quotes_repo.upsert_quotes([quote(sym, ny(2026, 12, 14, 16, 30), 152.0)], "ibkr")       # a later IBKR push
+    assert [b.close for b in chains.store_quote_bars(MON, None)] == [152.0]                  # not the 15:45 sweep's 150
+    metrics_repo.upsert_metrics(MON, sym, {"close": 149.0, "after_hours": False, "chain_final": True}, "questrade")
+    assert [b.close for b in chains.store_quote_bars(MON, None)] == [149.0]                  # the closing snapshot
+    regular_closes.CLOSES.note(MON, sym, 151.0)
+    assert [b.close for b in chains.store_quote_bars(MON, None)] == [151.0]                  # the noted closing price
+
+
+def test_R2_4_a_final_push_after_the_eod_deadline_is_rejected():
+    from optionlens.services.errors import BadRequest
+    assert ingest._check_final(MON, ny(2026, 12, 14, 19, 59), NYSE) == MON
+    with pytest.raises(BadRequest):
+        ingest._check_final(MON, ny(2026, 12, 14, 20, 0), NYSE)
+
+
+def test_R2_6_a_fill_without_a_bar_takes_the_regular_hours_price_never_an_overnight_one(tmpdb):
+    from optionlens.models import ChainSnapshot
+
+    def row(ts, price):
+        q = quote("NEW", ts, price, change_pct=0.01, volume=7)                  # no stored bars
+        return chains.chain_metrics_row(ChainSnapshot(q, [], ts.astimezone(timezone.utc), "ibkr", False), FRI, ts, True)
+    sat = row(ny(2026, 12, 12, 12, 0), 401.0)               # weekend fill: the quote is still Friday's
+    assert (sat["close"], sat["change_pct"], sat["volume"]) == (401.0, 0.01, 7)
+    mon = chains.chain_metrics_row(ChainSnapshot(quote("MSFT", ny(2026, 12, 14, 22, 35), 410.0, volume=5), [],
+                                                 utc(2026, 12, 14, 22, 35), "ibkr", False), MON, ny(2026, 12, 14, 22, 35), True)
+    assert mon["close"] is None and mon["volume"] is None   # an overnight price: nothing
+    regular_closes.CLOSES.note(MON, "MSFT", 405.0)
+    mon = chains.chain_metrics_row(ChainSnapshot(quote("MSFT", ny(2026, 12, 14, 22, 35), 410.0, volume=5), [],
+                                                 utc(2026, 12, 14, 22, 35), "ibkr", False), MON, ny(2026, 12, 14, 22, 35), True)
+    assert mon["close"] == 405.0 and mon["change_pct"] == pytest.approx(405 / 400 - 1) and mon["volume"] is None
+    st = chains.stats_row({"symbol": "NEW", "price": 401.0, "change_pct": 0.01, "volume": 9}, FRI,
+                          bars_repo.get_bars("NEW"), after_hours=True, taken_at=ny(2026, 12, 12, 12, 0))
+    assert (st["close"], st["volume"]) == (401.0, 9)        # weekend stats fill for Friday: kept
+    st = chains.stats_row({"symbol": "MSFT", "price": 410.0, "change_pct": 0.02, "volume": 9}, MON,
+                          bars_repo.get_bars("MSFT"), after_hours=True, taken_at=ny(2026, 12, 14, 22, 35))
+    assert st["close"] == 405.0 and "volume" not in st      # overnight: the noted close, no volume
