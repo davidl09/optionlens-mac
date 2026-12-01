@@ -137,3 +137,13 @@ export function memoryContractStore(): ContractStore & { files: Map<string, stri
   const files = new Map<string, string>();
   return { files, read: (sym) => (files.has(sym) ? JSON.parse(files.get(sym)!) as unknown : null), write: (sym, v) => { files.set(sym, JSON.stringify(v)); } };
 }
+
+/** The engine's live-wants `options_open` in tests (a stand-in for its session definition): options trade Monday–Friday
+ * 09:30–16:00 New York time (holidays aside). */
+export function engineOptionsOpen(now: Date = new Date()): { US: boolean; CA: boolean } {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+    .formatToParts(now).map((x) => [x.type, x.value]));
+  const m = Number(p.hour) * 60 + Number(p.minute);
+  const open = p.weekday !== "Sat" && p.weekday !== "Sun" && m >= 570 && m < 960;
+  return { US: open, CA: open };
+}

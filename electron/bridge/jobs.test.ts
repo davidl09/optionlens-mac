@@ -511,11 +511,11 @@ describe("no OPRA subscription (US options delayed only)", () => {
     m.streamErrors = (id) => (isOption(id) ? new TwsRequestError(354, "Requested market data is not subscribed.") : undefined);
     const s = new FakeSession(m);
     const store = memoryStore();
-    const feed = new OptionsFeed(store);
+    const feed = new OptionsFeed(store, () => false);            // the engine: options do not trade now
     const ctx = ctxFor(s, { optionsFeed: feed, now: () => SATURDAY });
     await expect(pushChain(ctx, req)).rejects.toBeInstanceOf(OptionQuotesClosed);
     expect(feed.mode).toBe("delayed_only");
-    expect(new OptionsFeed(store).mode).toBe("delayed_only");
+    expect(new OptionsFeed(store, () => false).mode).toBe("delayed_only");
     const streamed = s.streams.length;
     await expect(pushChain(ctx, req)).rejects.toBeInstanceOf(OptionQuotesClosed);
     expect(s.streams).toHaveLength(streamed);                  // nothing requested at all
@@ -528,7 +528,7 @@ describe("no OPRA subscription (US options delayed only)", () => {
     const store = memoryStore();
     store.write({ mode: "delayed_only", since: "2026-11-21T17:00:00.000Z", probedDay: null, refusedDay: null });
     const s = new FakeSession(delayedMarket());
-    const ctx = ctxFor(s, { optionsFeed: new OptionsFeed(store), now: () => MONDAY_10AM });
+    const ctx = ctxFor(s, { optionsFeed: new OptionsFeed(store, () => true), now: () => MONDAY_10AM });
     const optionTypes = (from: number) => [...new Set(s.streams.slice(from).filter((x) => x.contract.secType === "OPT").map((x) => x.marketDataType))];
     await pushChain(ctx, req);
     expect(optionTypes(0)).toEqual([undefined]);
@@ -544,7 +544,7 @@ describe("no OPRA subscription (US options delayed only)", () => {
     store.write({ mode: "delayed_only", since: null, probedDay: null, refusedDay: null });
     const m = delayedMarket();
     m.streamErrors = (id, type) => (isOption(id) && type !== 3 ? new TwsRequestError(354, "Requested market data is not subscribed.") : undefined);
-    const feed = new OptionsFeed(store);
+    const feed = new OptionsFeed(store, () => true);
     let now = MONDAY_10AM;
     const ctx = ctxFor(new FakeSession(m), { optionsFeed: feed, now: () => now });
     expect((await pushChain(ctx, req))?.coverage).toBe(1);

@@ -4,6 +4,7 @@
 // Work that depends on the trading session (underlying stats, chain universe, closing chains) comes as one plan per
 // market, each on its market's calendar; a single object (version 1) is read as one plan.
 import type { ChainShape } from "./chain";
+import { MARKET_CODES, type MarketCode } from "./markets";
 import { nyDate } from "./ny";
 import type { TwsContract } from "./tws";
 
@@ -63,6 +64,10 @@ function date(v: unknown, path: string): string {
 }
 function num(v: unknown, path: string, min: number, max: number): number {
   if (typeof v !== "number" || !Number.isFinite(v) || v < min || v > max) throw new WantsError(`${path} must be a number in [${min}, ${max}]`);
+  return v;
+}
+function bool(v: unknown, path: string): boolean {
+  if (typeof v !== "boolean") throw new WantsError(`${path} must be true or false`);
   return v;
 }
 function time(v: unknown, path: string): number {
@@ -202,11 +207,16 @@ export function durationFor(from: string, now: Date): string {
 }
 
 /** GET /api/ingest/live-wants (INTEGRATION.md §9): the symbols on screen to snapshot while the bridge is the live fallback. */
-/** `positions`: the engine wants the IBKR positions feed ("Show my positions" for IBKR; absent = an older engine: no). */
-export interface LiveWants { symbols: string[]; intervalMs: number; positions: boolean }
+/** `positions`: the engine wants the IBKR positions feed ("Show my positions" for IBKR; absent = an older engine: no).
+ * `optionsOpen`: per market, whether its listed options trade now (the engine's session definition; a market it does
+ * not name: no). */
+export interface LiveWants { symbols: string[]; intervalMs: number; positions: boolean; optionsOpen: Partial<Record<MarketCode, boolean>> }
 
 export function parseLiveWants(raw: unknown): LiveWants {
   const w = obj(raw, "live-wants");
+  const open = w.options_open === undefined ? {} : obj(w.options_open, "live-wants.options_open");
+  const optionsOpen: Partial<Record<MarketCode, boolean>> = {};
+  for (const m of MARKET_CODES) if (open[m] !== undefined) optionsOpen[m] = bool(open[m], `live-wants.options_open.${m}`);
   return { symbols: symbols(w.symbols ?? [], "live-wants.symbols").slice(0, 50), intervalMs: num(w.interval_s, "live-wants.interval_s", 1, 3600) * 1000,
-    positions: w.positions === true };
+    positions: w.positions === true, optionsOpen };
 }

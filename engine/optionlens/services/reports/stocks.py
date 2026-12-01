@@ -12,7 +12,7 @@ from datetime import date
 
 import numpy as np
 
-from ...analytics import intraday as intraday_a
+from ...analytics import sessions
 from ...analytics.calendar import NY
 from ...jobs import extended as extended_job
 from ...jobs import ondemand
@@ -353,9 +353,9 @@ def questrade_extended(market: str) -> dict[str, dict]:
     out = {}
     for r in extended_repo.latest_session(market):
         px, reg = r["price"], r["regular_price"]
-        a, b = intraday_a.extended_window(r["session_date"], market)
+        w = sessions.window(r["session_date"], market, "US")
         t = r["last_trade_at"]
-        if px is None or reg is None or not (a <= t < b if t is not None else px != reg):
+        if px is None or reg is None or w is None or not (t in w if t is not None else px != reg):
             continue
         out[r["symbol"]] = {"ext_price": px, "ext_change": px - reg, "ext_change_pct": px / reg - 1.0,
                             "day_volume": r["volume"], "ext_updated": f"{(t or r['ts']).astimezone(NY):%H:%M} ET",

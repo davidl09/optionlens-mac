@@ -47,7 +47,7 @@ test("live candle: streamed quotes update the last bar and roll to a new one at 
   await page.goto("/s/AAPL/chart?range=1d&interval=5m");
   await expect(summary(page)).toHaveAttribute("data-bars", String(6 * 12 + 3));        // 09:30..15:40
   await expect(summary(page)).toContainText("15:40 ET");
-  const quote = (price: number, ts: string, volume: number) => sse("status", STATUS.live) + sse("patch", { quotes: { AAPL: { price, volume, ts, source: "questrade" } } });
+  const quote = (price: number, ts: string, volume: number) => sse("status", STATUS.live) + sse("patch", { quotes: { AAPL: { price, volume, ts, source: "questrade", session: "regular" } } });
   live.serve(quote(240.5, "2026-11-19T20:46:00Z", 48_300_000));                       // 15:46 ET: a new 15:45 bar
   await expect(summary(page)).toHaveAttribute("data-bars", String(6 * 12 + 4));
   await expect(summary(page)).toContainText("15:45 ET: open 240.50, high 240.50, low 240.50, close 240.50, volume 0");
@@ -76,7 +76,7 @@ test("live-built minutes: no gap after the page opened, and a reload with laggin
   });
   await page.goto("/s/DELL/chart?range=1d&interval=1m");
   await expect(summary(page)).toHaveAttribute("data-bars", "360");                    // 09:30..15:29
-  const quote = (price: number, ts: string, volume: number) => sse("status", STATUS.live) + sse("patch", { quotes: { DELL: { price, volume, ts, source: "questrade" } } });
+  const quote = (price: number, ts: string, volume: number) => sse("status", STATUS.live) + sse("patch", { quotes: { DELL: { price, volume, ts, source: "questrade", session: "regular" } } });
   live.serve(quote(230.1, "2026-11-19T20:45:10Z", 9_000_000));
   await expect(summary(page)).toHaveAttribute("data-bars", "361");
   live.serve(quote(230.4, "2026-11-19T20:46:10Z", 9_000_400));

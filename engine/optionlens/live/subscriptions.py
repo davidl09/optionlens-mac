@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from typing import Iterable, Mapping
 
 from ..analytics.markets import market_of
-from .session import Session
+from .session import Session, options_trade
 
 
 @dataclass(frozen=True)
@@ -55,11 +55,9 @@ def diff(old: Wanted, new: Wanted) -> Diff:
 def for_session(w: Wanted, session: Session) -> Wanted:
     """What can be live in `session` (one session for every market): everything in the regular session,
     underlyings only in extended hours (US options trade 09:30-16:00), nothing while the market is closed."""
-    if session == "regular":
-        return w
-    if session == "extended":
-        return Wanted(w.symbols)
-    return EMPTY
+    if session == "closed":
+        return EMPTY
+    return w if options_trade(session) else Wanted(w.symbols)
 
 
 def for_sessions(w: Wanted, sessions: Mapping[str, Session]) -> Wanted:
@@ -68,7 +66,7 @@ def for_sessions(w: Wanted, sessions: Mapping[str, Session]) -> Wanted:
     def s(sym: str) -> Session:
         return sessions.get(market_of(sym).code, "closed")
     return Wanted(frozenset(x for x in w.symbols if s(x) != "closed"),
-                  {o: u for o, u in w.contracts.items() if s(u) == "regular"})
+                  {o: u for o, u in w.contracts.items() if options_trade(s(u))})
 
 
 class Registry:

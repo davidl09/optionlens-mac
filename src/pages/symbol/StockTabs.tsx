@@ -11,11 +11,11 @@ import { StatGrid } from "../../components/StatGrid";
 import { Async, Card, EmptyNotice, InfoBox, Segmented, SourceBadge } from "../../components/ui";
 import { desktop } from "../../desktop";
 import type { IntradayResult } from "../../../electron/shared/api";
-import { barLabel, barTitle, CHART_RANGES, chartView, inRegularHours, INTERVAL_LABEL, INTERVAL_MS, RANGE_INTERVALS, smaOf, type ChartView } from "../../lib/chartRange";
+import { barLabel, barTitle, CHART_RANGES, chartView, INTERVAL_LABEL, INTERVAL_MS, RANGE_INTERVALS, smaOf, type ChartView } from "../../lib/chartRange";
 import { todayNY } from "../../lib/dates";
 import { fmt } from "../../lib/format";
 import { isFlowing, liveStore, useLive, useLiveInterval, useLiveQuote, useLiveStatus, useThrottled } from "../../live";
-import { liveVwapFor, nextCandle, vwapValues, withLiveCandle, type LiveCandle } from "../../live/candles";
+import { liveVwapFor, nextCandle, tickCounts, vwapValues, withLiveCandle, type LiveCandle } from "../../live/candles";
 import { withLiveBar } from "../../live/merge";
 import { useQueryValue, useSym } from "./shared";
 import { useMoney } from "../../components/Money";
@@ -109,7 +109,7 @@ function useLiveCandle(sym: string, bars: IntradayBar[], intervalMs: number, ext
   useEffect(() => {
     if (!flowing || patch?.price == null) return;
     const at = patch.ts ? Date.parse(patch.ts) : Date.now();
-    if (!extended && !inRegularHours(at)) return;
+    if (!tickCounts(patch.session, extended)) return;
     const next = nextCandle(liveStore.candle(series), { price: patch.price, volume: patch.volume ?? null, at }, intervalMs, bars[bars.length - 1]);
     liveStore.keepCandle(series, next);
     setCandle(next);

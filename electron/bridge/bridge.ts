@@ -149,6 +149,8 @@ export class Bridge {
   private chainGaps: ChainGaps | null = null;
   /** The after-hours fill in progress (status), counted as its stats batches and chains are queued and finish. */
   private populate: { sessionDate: string; done: number; total: number } | null = null;
+  /** Per market, whether its listed options trade now: the engine's answer (live-wants `options_open`); none known = closed. */
+  private optionsOpen: Partial<Record<MarketCode, boolean>> = {};
   /** A chain fill wanted while the stats fill still ran: the wants are polled again once the stats are done. */
   private chainFillDeferred = false;
   /** Failure reasons of IBKR work (grouped, last 24 h). */
@@ -165,7 +167,7 @@ export class Bridge {
     this.scheduler = new Scheduler({ now: this.now, onChange: () => this.emit() });
     this.contracts = new ContractCache(d.contractStore ?? null);
     this.contractServer = new ContractServer(() => this.supervisor.state().farms.secDef.state, this.now);
-    this.optionsFeeds = Object.fromEntries(MARKET_CODES.map((m) => [m, new OptionsFeed(d.optionsFeedStore?.(m) ?? null)])) as Record<MarketCode, OptionsFeed>;
+    this.optionsFeeds = Object.fromEntries(MARKET_CODES.map((m) => [m, new OptionsFeed(d.optionsFeedStore?.(m) ?? null, () => this.optionsOpen[m] === true)])) as Record<MarketCode, OptionsFeed>;
     this.permissions = new Permissions(this.now, HIST_RETRY_MS);
     this.positionsFeed = new PositionsFeed({ ingest: d.ingest, log: d.log, now: this.now });
     this.failures = new FailureLog(this.now);
@@ -401,6 +403,7 @@ export class Bridge {
     if (this.polling || !this.session || this.supervisor.state().paused) return;
     this.polling = true;
     try {
+      await this.pollLive();   // the engine's current options hours first: the plan's option work depends on them
       this.wants = parseWants(await this.d.ingest.wants());
       this.enqueuePlan(this.wants);
     } catch (e) {
@@ -424,6 +427,7 @@ export class Bridge {
     } catch {
       return;   // an older engine without live quotes, or not up yet: next poll
     }
+    this.optionsOpen = wants.optionsOpen;
     // Account data (read-only) is not market data: it flows even while market data is paused.
     this.positionsFeed.update(this.session, wants.positions);
     // Symbols of an exchange the account has no market data for are left out (they would hold a line for nothing).

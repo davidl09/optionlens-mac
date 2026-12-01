@@ -4,6 +4,7 @@
 // kept per series in the live store (LiveStore.candle), so a reload or remount of the chart continues them.
 import type { IntradayBar } from "../api/types";
 import { nyParts } from "../lib/chartRange";
+import type { LiveSession } from "./store";
 
 export interface LiveTick { price: number; /** The quote's cumulative day volume. */ volume: number | null; at: number }
 
@@ -52,6 +53,12 @@ export function nextCandle(state: LiveCandle | null, tick: LiveTick, intervalMs:
     baseVolume: base, volumeAnchor: anchor, lastVolume: tick.volume, volume,
     closed: state ? [...state.closed, asBar(state)].slice(-MAX_CLOSED) : [],
   };
+}
+
+/** Whether a live quote goes into a chart's candle: with extended hours always, else only a quote of the regular
+ * session (the engine tags each quote with its market's session; the renderer keeps no session hours of its own). */
+export function tickCounts(session: LiveSession | undefined, extended: boolean): boolean {
+  return extended || session === "regular";
 }
 
 /** Closed live candles kept per series (a day of 1m bars is ~1,000). */

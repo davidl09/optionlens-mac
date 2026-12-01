@@ -1,19 +1,20 @@
-"""extended_quotes: the latest extended-hours quote per symbol and market ('pre' | 'post') of a session."""
+"""extended_quotes: the latest extended-hours quote per symbol and market (the session kind: analytics/sessions.py
+EXTENDED_KINDS) of a trade date."""
 from __future__ import annotations
 
 from datetime import date
 from typing import Iterable
 
 from .. import db
+from ..analytics.sessions import EXTENDED_KINDS
 from ..models import ExtendedQuote
 from ._sql import insert_arrow, query, utc_naive
 
-MARKETS = ("pre", "post")
 
 
 def upsert(market: str, session: date, quotes: Iterable[ExtendedQuote], source: str) -> int:
     """Replace each symbol's `market` row with its quote of `session`. Returns rows written."""
-    if market not in MARKETS:
+    if market not in EXTENDED_KINDS:
         raise ValueError(market)
     uniq = list({q.symbol: q for q in quotes}.values())
     with db.write() as cur:

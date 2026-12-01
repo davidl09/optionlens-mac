@@ -9,7 +9,7 @@ real-time account), so while a symbol is live its quotes are aggregated here int
 - volume: the day-volume delta since the previous quote, counted in the minute of the quote that shows it (a lower day
   volume is a new day: anchored again, not a trade);
 - minutes are clock minutes (US time-zone offsets are whole hours: a UTC minute is a New York minute); ticks outside
-  the 04:00-20:00 ET sessions only anchor;
+  the market's sessions (analytics/sessions.py) only anchor;
 - delayed quotes build no bars (their prices are minutes old: stamping them now would misplace them).
 """
 from __future__ import annotations
@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 
 from ..analytics import intraday
 from ..models import IntradayBar
-from ..analytics.markets import calendar_for
+from ..analytics.markets import market_of
 
 MINUTE_S = 60
 
@@ -60,7 +60,7 @@ class MinuteBars:
         if volume is not None:
             s.volume = volume
         if prev_price is None or delayed or not intraday.in_sessions(datetime.fromtimestamp(at, timezone.utc),
-                                                                     calendar_for(symbol)):
+                                                                     market_of(symbol).code):
             return
         if volume is not None and prev_volume is not None:
             if volume <= prev_volume:

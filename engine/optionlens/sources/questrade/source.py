@@ -36,7 +36,7 @@ from typing import Callable
 import httpx
 
 from ...analytics import intraday
-from ...analytics.markets import calendar_for
+from ...analytics.markets import market_of
 from ...analytics.calendar import NY, now_ny
 from ...fileio import read_json, write_json_atomic
 from ...models import Bar, ChainSnapshot, Dividend, ExtendedQuote, Fundamentals, IntradayBar
@@ -288,7 +288,7 @@ class QuestradeSource:
         sid = await self.symbol_id(symbol)
         step = timedelta(seconds=intraday.INTERVAL_S[interval])
         out: dict[datetime, IntradayBar] = {}
-        for a, b in intraday.request_windows((start, end), interval, MAX_CANDLES, calendar_for(symbol)):
+        for a, b in intraday.request_windows((start, end), interval, MAX_CANDLES, market_of(symbol).code):
             while a < b:
                 got = candles(await self.api.get(f"markets/candles/{sid}", {
                     "startTime": candle_time(a), "endTime": candle_time(b), "interval": CANDLE_INTERVAL[interval]}))

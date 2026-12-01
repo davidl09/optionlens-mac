@@ -193,7 +193,8 @@ def test_falls_back_to_ibkr_only_when_questrade_is_unavailable():
     h, clock = make_hub(driver=FakeDriver("not connected"), bridge=bridge)
     h.subscribe("win-aaaa1", W(["XYZ", "SPY"], [C1]))
     assert h.active == "ibkr" and h.status()["state"] == "connecting"
-    assert h.bridge_wants() == {"symbols": ["SPY", "XYZ"], "interval_s": hub_mod.BRIDGE_INTERVAL_S}
+    assert h.bridge_wants() == {"symbols": ["SPY", "XYZ"], "interval_s": hub_mod.BRIDGE_INTERVAL_S,
+                                "options_open": {"US": True, "CA": True}}
     h.publish("ibkr", {"XYZ": {"price": 100.0, "delayed": False}}, {}, persist=False)
     h.reconcile()
     assert h.status()["state"] == "live" and h.status()["mode"] == "snapshots"

@@ -78,8 +78,8 @@ def _store(symbol: str, interval: str, bars: list[IntradayBar], spans: list[Span
 
 def _gaps(symbol: str, interval: str, want: Span) -> list[Span]:
     """Spans of `want` not fetched yet that hold session hours."""
-    cal = markets.calendar_for(symbol)
-    return [g for g in intraday.missing(repo.spans(symbol, interval), want) if intraday.session_windows(g, cal)]
+    market = markets.market_of(symbol).code
+    return [g for g in intraday.missing(repo.spans(symbol, interval), want) if intraday.session_windows(g, market)]
 
 
 async def _fill(symbol: str, interval: str, gaps: list[Span], now: datetime) -> tuple[list[Span], str | None]:
@@ -128,8 +128,8 @@ async def load(symbol: str, interval: str, rng: str, extended: bool, now: dateti
     """The bars of `rng` at `interval` (any stored interval, not only the ones the chart offers for `rng`): the spans
     not stored yet fetched first, the live-built bars after the source's newest one."""
     sym = (await asyncio.to_thread(ctx.ensure_known, symbol))["symbol"]
-    cal = markets.calendar_for(sym)
-    want = intraday.window(rng, now, extended, cal)
+    market = markets.market_of(sym).code
+    want = intraday.window(rng, now, extended, market)
     lock = _locks.setdefault((sym, interval), asyncio.Lock())
     async with lock:
         gaps = await asyncio.to_thread(_gaps, sym, interval, want)
@@ -138,9 +138,9 @@ async def load(symbol: str, interval: str, rng: str, extended: bool, now: dateti
     source = [r for r in stored if r["source"] != repo.LIVE]
     live_rows = await asyncio.to_thread(_live_rows, sym, want, live.pending_bars(sym))
     rows = intraday.with_live(source, live_rows, interval)
-    shown = rows if extended else [r for r in rows if intraday.is_regular(r["ts"], cal)]
+    shown = rows if extended else [r for r in rows if intraday.is_regular(r["ts"], market)]
     return Series(sym, want, source, rows, shown, missing, problem,
-                  any(not intraday.is_regular(r["ts"], cal) for r in rows))
+                  any(not intraday.is_regular(r["ts"], market) for r in rows))
 
 
 async def bars(symbol: str, interval: str, rng: str, extended: bool, now: datetime | None = None) -> dict:
@@ -152,12 +152,12 @@ async def bars(symbol: str, interval: str, rng: str, extended: bool, now: dateti
     now = now or datetime.now(timezone.utc)
     se = await load(symbol, interval, rng, extended, now)
     sym, want, source, rows, shown, missing = se.symbol, se.want, se.source, se.rows, se.shown, se.missing
-    cal = markets.calendar_for(sym)
+    market = markets.market_of(sym).code
     sources, delayed = source_summary(shown)
     first_live = rows[len(source)]["ts"] if len(rows) > len(source) else None
     gaps = intraday.chart_gaps([r["ts"] for r in shown], source[-1]["ts"] if source else None, first_live, missing,
-                               interval, now, extended, cal)
-    vwap, vwap_how = intraday.day_vwap(shown, extended, cal)
+                               interval, now, extended, market)
+    vwap, vwap_how = intraday.day_vwap(shown, extended, market)
     return {
         "symbol": sym, "interval": interval, "range": rng, "extended": extended,
         "start": want[0], "end": want[1], "has_extended": se.has_extended,

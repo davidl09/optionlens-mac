@@ -153,7 +153,7 @@ def test_extended_movers_cover_every_symbol_questrade_quoted_with_the_nasdaq_fal
     quotes = [ExtendedQuote("AAPL", at, 212.0, 200.0, 1_200_000, at - timedelta(minutes=3), False, False),
               ExtendedQuote("XYZ", at, 50.0, 50.0, 1000, datetime.combine(day - timedelta(days=1), time(15, 59), NY),
                             False, False)]   # XYZ: no pre-market trade
-    n, changed = extended_job.store("pre", at, quotes, "questrade")
+    n, changed = extended_job.store("pre", day, quotes, "questrade")
     assert n == 2 and changed == []
     r = api.get("/api/reports/premarket-movers").json()
     rows = {x["symbol"]: x for x in r["rows"]}

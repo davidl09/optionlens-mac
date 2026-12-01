@@ -16,11 +16,11 @@ from datetime import date, datetime, time, timedelta
 from typing import Any, Awaitable, Callable
 
 from .. import net
-from ..analytics.calendar import CALENDARS, NY, NYSE, any_trading_day, latest_close_time, now_ny
+from ..analytics.calendar import CALENDARS, NY, any_trading_day, latest_close_time, now_ny
 from ..config import get_settings
 from ..repo import jobs as jobs_repo
 from ..sources import chain_source
-from ..analytics.intraday import extended_window
+from ..analytics import sessions
 from . import calendars, chains, extended, maintenance, marketdata, prices, universe, universe_ca
 from ._util import EOD_DEADLINE, FINAL_DELAY_MIN, current_run_id
 
@@ -91,18 +91,23 @@ def intraday(interval_min: int, first: time = time(9, 45)) -> Schedule:
 
 
 def extended_hours(interval_min: int) -> Schedule:
-    """NYSE trading days every interval_min inside the pre-market and after-hours windows (analytics.intraday.
-    extended_window, start inclusive, end exclusive; US listings only: the TSX has no extended-hours trading)."""
+    """Every interval_min inside the US extended-hours sessions (analytics/sessions.py EXTENDED_KINDS, from each
+    session's start, end exclusive; US listings only: Canadian ones trade in the regular session only), on the New York
+    day each time falls on."""
+    step = timedelta(minutes=interval_min)
+
     def times(d: date) -> list[time]:
-        if not NYSE.is_trading_day(d):
-            return []
         out = []
-        for market in ("pre", "post"):
-            a, b = (t.astimezone(NY).replace(tzinfo=None) for t in extended_window(d, market))
-            while a < b:
-                out.append(a.time())
-                a += timedelta(minutes=interval_min)
-        return out
+        for day in (d, d + timedelta(days=1)):   # a session of the next trade date can start on d
+            for w in sessions.windows(day, "US"):
+                if w.kind not in sessions.EXTENDED_KINDS:
+                    continue
+                a, b = (t.astimezone(NY).replace(tzinfo=None) for t in (w.start, w.end))
+                while a < b:
+                    if a.date() == d:
+                        out.append(a.time())
+                    a += step
+        return sorted(out)
     return Schedule(times, f"trading days every {interval_min}m in pre-market and after-hours")
 
 

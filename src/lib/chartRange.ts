@@ -55,14 +55,6 @@ export function barTitle(ts: string): string {
   return `${p.weekday} ${p.month}-${p.day} ${hhmm(p)} ET`;
 }
 
-/** Whether an instant is in the regular session (weekday 09:30–16:00 ET; exchange holidays and early closes are the
- * engine's business: no live ticks arrive then). */
-export function inRegularHours(ms: number): boolean {
-  const p = nyParts(ms);
-  const m = p.hour * 60 + p.minute;
-  return p.weekday !== "Sat" && p.weekday !== "Sun" && m >= 570 && m < 960;
-}
-
 /** Simple moving average of the closes over the series itself (null until `n` bars). */
 export function smaOf(bars: Pick<IntradayBar, "close">[], n: number): (number | null)[] {
   let sum = 0;

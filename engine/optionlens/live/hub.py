@@ -2,7 +2,8 @@
 
 - `subscribe(client_id, wanted)`: a renderer window's visible set, replacing its previous one (Registry);
 - `events(client_id)`: that window's push channel (Server-Sent Event frames): `status` and coalesced `patch` events
-  holding only the keys the window subscribed to;
+  holding only the keys the window subscribed to; an underlying's patch carries `session`, its market's session when
+  the quote arrived (live/session.py), so the renderer never needs session hours of its own;
 - `publish(...)`: a driver's quotes. The Questrade driver (live/questrade.py) runs while it is usable and keeps exactly
   the union of all windows' sets live; when Questrade is unavailable (or failing) and the IBKR bridge is connected, the
   bridge is asked for snapshots of the visible symbols instead (`bridge_wants`, its pushes arrive via
@@ -34,7 +35,7 @@ from ..models import IntradayBar
 from . import background as bg
 from .bars import MinuteBars
 from ..analytics.markets import MARKETS, market_of
-from .session import Session, next_live_start, session_at
+from .session import Session, next_live_start, options_trade, session_at
 from .subscriptions import EMPTY, Registry, Wanted, diff, for_sessions
 
 log = logging.getLogger("optionlens.live")
@@ -255,7 +256,8 @@ class LiveHub:
     # ------------------------------------------------------------------ the sources' side
     def publish(self, source: Source, quotes: Mapping[str, Fields], options: Mapping[str, Fields],
                 persist: bool = True) -> None:
-        """A driver's quotes (event loop). Only changed values are passed on; every value counts as fresh data."""
+        """A driver's quotes (event loop). Only changed values are passed on; every value counts as fresh data. An
+        underlying's values are tagged with its market's session (shown, not stored)."""
         now = self.clock()
         self._last_data[source] = now
         if quotes or options:
@@ -264,14 +266,15 @@ class LiveHub:
                                               (self._latest_o, self._pending_o, self._dirty_o, options)):
             for k, f in items.items():
                 f = {k2: v for k2, v in f.items() if v is not None}
+                shown = {**f, "session": s} if latest is self._latest_q and (s := self._session_of(k)) else f
                 old = latest.get(k)
-                entry = {**(old or {}), **f, "source": source, "_at": now}
+                entry = {**(old or {}), **shown, "source": source, "_at": now}
                 latest[k] = entry
-                if old is not None and all(old.get(k2) == v for k2, v in f.items()) and old.get("source") == source:
+                if old is not None and all(old.get(k2) == v for k2, v in shown.items()) and old.get("source") == source:
                     continue      # unchanged: nothing to show or store
                 if latest is self._latest_q:
                     self.bars.tick(k, entry.get("price"), entry.get("volume"), bool(entry.get("delayed")), now)
-                _merge(pending, k, {**f, "source": source, "ts": iso(now)})
+                _merge(pending, k, {**shown, "source": source, "ts": iso(now)})
                 if persist:
                     _merge(dirty, k, {**f, "source": source, "_at": now})
 
@@ -296,10 +299,16 @@ class LiveHub:
         return self.bars.pending(symbol)
 
     def bridge_wants(self) -> dict:
-        """What the IBKR bridge should snapshot now: the visible symbols while it is the live fallback, else none."""
+        """What the IBKR bridge should snapshot now: the visible symbols while it is the live fallback, else none; and
+        per market whether its listed options trade now (`options_open`: the bridge's only notion of session hours)."""
         syms = sorted(for_sessions(self.registry.union(), self.sessions).symbols) \
             if self.active == "ibkr" else []
-        return {"symbols": syms[:MAX_BRIDGE_SYMBOLS], "interval_s": BRIDGE_INTERVAL_S}
+        return {"symbols": syms[:MAX_BRIDGE_SYMBOLS], "interval_s": BRIDGE_INTERVAL_S,
+                "options_open": {m: options_trade(s) for m, s in self.sessions.items()}}
+
+    def _session_of(self, symbol: str) -> Session | None:
+        """The current session of the symbol's market (None before the first reconcile)."""
+        return self.sessions.get(market_of(symbol).code)
 
     # ------------------------------------------------------------------ control
     def _client(self, client_id: str) -> Client:
@@ -418,7 +427,7 @@ class LiveHub:
                     f"Live quotes resume {nxt:%a %H:%M} ET."}
         if union.empty:
             return {**st, "state": "idle"}
-        if self.session == "extended" and want.empty:
+        if not options_trade(self.session) and want.empty:
             return {**st, "state": "market_closed", "detail": "Options trade 09:30-16:00 ET: showing the last stored "
                     "option quotes."}
         if self.active is None:
@@ -442,7 +451,7 @@ class LiveHub:
                 return {**st, "state": "connecting"}
             if now - at > BRIDGE_STALE_S:
                 return {**st, "state": "stale"}
-        partial = self.session == "extended"
+        partial = not options_trade(self.session)
         state: State = "delayed" if self._delayed.get(self.active) else "live"
         if partial and st["detail"] is None:
             st["detail"] = "Extended hours: stock quotes only."

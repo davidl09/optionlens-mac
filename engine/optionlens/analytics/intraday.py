@@ -1,9 +1,9 @@
 """Intraday bars: intervals, ranges, sessions and the time windows to fetch (pure, no I/O).
 
-A range is a number of sessions (1d, 5d) or calendar months (1m, 3m) ending now. Sources are always asked for
-every hour they have (pre-market 04:00 to after-hours 20:00 ET), so one stored series serves both the regular-hours
-view and the extended-hours view; `is_regular` filters on read. Times are aware datetimes (UTC inside, New York for
-session rules).
+A range is a number of trade dates (1d, 5d) or calendar months (1m, 3m) ending now. Sources are always asked for
+every session of the symbol's market (analytics/sessions.py: the one definition of the hours), so one stored series
+serves both the regular-hours view and the extended-hours view; `is_regular` filters on read. Times are aware datetimes
+(UTC inside, New York for session rules). Session rules take the market code of the symbol (analytics/markets.py).
 """
 from __future__ import annotations
 
@@ -11,7 +11,9 @@ from calendar import monthrange
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Iterable
 
-from .calendar import NY, NYSE, OPEN, TradingCalendar
+from . import sessions
+from .calendar import NY, TradingCalendar
+from .markets import MARKETS
 
 INTERVAL_S: dict[str, int] = {"1m": 60, "5m": 300, "15m": 900, "1h": 3600}
 # The intervals each range offers (the first is its default): a sensible number of bars on screen.
@@ -19,8 +21,6 @@ RANGE_INTERVALS: dict[str, tuple[str, ...]] = {
     "1d": ("1m", "5m", "15m"), "5d": ("5m", "15m", "1h"), "1m": ("15m", "1h"), "3m": ("1h",),
 }
 RETENTION = {"1m": timedelta(days=10), "5m": timedelta(days=60), "15m": timedelta(days=365), "1h": timedelta(days=365)}
-EXTENDED_OPEN = time(4, 0)
-EXTENDED_CLOSE = time(20, 0)
 # Bars this close to now are asked for again on the next request (the current bar is still forming, and a delayed
 # feed delivers the last minutes late), so a stored span never claims them.
 RECENT = timedelta(minutes=20)
@@ -41,10 +41,6 @@ def check(interval: str, rng: str) -> None:
         raise ValueError(f"interval {interval} is not offered for range {rng} (use {', '.join(RANGE_INTERVALS[rng])})")
 
 
-def _at(d: date, t: time) -> datetime:
-    return datetime.combine(d, t, NY).astimezone(timezone.utc)
-
-
 def _sessions_back(today: date, n: int, cal: TradingCalendar) -> date:
     d = today
     for _ in range(n - 1):
@@ -57,42 +53,30 @@ def _months_back(d: date, months: int) -> date:
     return date(y, m + 1, min(d.day, monthrange(y, m + 1)[1]))
 
 
-# Sessions follow the symbol's exchange calendar (`cal`, analytics.markets.calendar_for; default NYSE).
-def window(rng: str, now: datetime, extended: bool, cal: TradingCalendar = NYSE) -> Span:
-    """[start, end] of `rng` as of `now`: from the first session's pre-market open to now. The latest session is today
-    once it has started (04:00 ET in the extended view, 09:30 ET otherwise), else the previous trading day."""
-    ny = now.astimezone(NY)
-    started = cal.is_trading_day(ny.date()) and ny.time() >= (EXTENDED_OPEN if extended else OPEN)
-    last = ny.date() if started else cal.prev_trading_day(ny.date())
+def latest_trade_date(now: datetime, extended: bool, market: str = "US") -> date:
+    """The newest trade date whose first session (only the regular one unless `extended`) has started by `now`."""
+    d = now.astimezone(NY).date() + timedelta(days=1)
+    while (sp := sessions.span(d, market, extended)) is None or sp[0] > now:
+        d -= timedelta(days=1)
+    return d
+
+
+def window(rng: str, now: datetime, extended: bool, market: str = "US") -> Span:
+    """[start, end] of `rng` as of `now`: from the first trade date's first session (extended hours included: one
+    stored series serves both views) to now. The latest trade date is the newest one whose first session (in the view
+    asked for) has started."""
+    cal = MARKETS[market].calendar
+    last = latest_trade_date(now, extended, market)
     if rng in ("1d", "5d"):
         first = _sessions_back(last, int(rng[0]), cal)
     else:
-        first = _months_back(last, int(rng[0]))
-    return _at(first, EXTENDED_OPEN), now.astimezone(timezone.utc)
+        first = cal.add_trading_days(_months_back(last, int(rng[0])), 0)
+    return sessions.span(first, market)[0], now.astimezone(timezone.utc)  # type: ignore[index]
 
 
-def extended_window(day: date, market: str) -> Span:
-    """The extended-hours window of trading day `day`: 'pre' 04:00-09:30, 'post' the close-20:00 ET (US listings: the
-    TSX has no extended-hours trading)."""
-    if market == "pre":
-        return _at(day, EXTENDED_OPEN), _at(day, OPEN)
-    if market == "post":
-        return _at(day, NYSE.close_time(day)), _at(day, EXTENDED_CLOSE)
-    raise ValueError(market)
-
-
-def extended_market(ts: datetime) -> str | None:
-    """'pre' | 'post' when `ts` is in a trading day's extended-hours window (extended_window), else None."""
-    d = ts.astimezone(NY).date()
-    if not NYSE.is_trading_day(d):
-        return None
-    return next((m for m in ("pre", "post") if (w := extended_window(d, m))[0] <= ts < w[1]), None)
-
-
-def is_regular(ts: datetime, cal: TradingCalendar = NYSE) -> bool:
-    """Whether a bar starting at `ts` is in the regular session (09:30 to the close, ET)."""
-    ny = ts.astimezone(NY)
-    return cal.is_trading_day(ny.date()) and OPEN <= ny.time() < cal.close_time(ny.date())
+def is_regular(ts: datetime, market: str = "US") -> bool:
+    """Whether a bar starting at `ts` is in the regular session."""
+    return sessions.kind_at(ts, market) == "regular"
 
 
 def missing(covered: Iterable[Span], want: Span) -> list[Span]:
@@ -114,27 +98,28 @@ def missing(covered: Iterable[Span], want: Span) -> list[Span]:
     return out
 
 
-def session_windows(span: Span, cal: TradingCalendar = NYSE, extended: bool = True) -> list[Span]:
-    """The trading days' 04:00-20:00 ET windows inside `span` (nights, weekends and holidays have no bars); with
-    `extended` False the regular sessions' (09:30 to the close)."""
+def session_windows(span: Span, market: str = "US", extended: bool = True) -> list[Span]:
+    """The trade dates' session hours inside `span` (every session, or the regular ones unless `extended`), one span per
+    trade date: the hours between them (nights, weekends and holidays) have no bars."""
     s, e = span
+    cal = MARKETS[market].calendar
     out = []
-    for d in cal.trading_days(s.astimezone(NY).date(), e.astimezone(NY).date()):
-        lo, hi = (_at(d, EXTENDED_OPEN), _at(d, EXTENDED_CLOSE)) if extended else (_at(d, OPEN), _at(d, cal.close_time(d)))
+    for d in cal.trading_days(s.astimezone(NY).date(), e.astimezone(NY).date() + timedelta(days=1)):
+        lo, hi = sessions.span(d, market, extended)  # type: ignore[misc]
         a, b = max(s, lo), min(e, hi)
         if a < b:
             out.append((a, b))
     return out
 
 
-def request_windows(span: Span, interval: str, max_bars: int, cal: TradingCalendar = NYSE) -> list[Span]:
+def request_windows(span: Span, interval: str, max_bars: int, market: str = "US") -> list[Span]:
     """Request windows covering the session hours of `span`, each holding at most `max_bars` bars of `interval`
     (consecutive days are grouped; a day longer than the limit is cut)."""
     step = timedelta(seconds=INTERVAL_S[interval])
     out: list[Span] = []
     cur: Span | None = None
     bars = 0
-    for a, b in session_windows(span, cal):
+    for a, b in session_windows(span, market):
         while a < b:
             n = -(-(b - a) // step)
             if cur is not None and bars + n <= max_bars:
@@ -158,10 +143,9 @@ def settled(end: datetime, now: datetime) -> datetime:
     return min(end, now - RECENT)
 
 
-def in_sessions(ts: datetime, cal: TradingCalendar = NYSE) -> bool:
-    """Whether `ts` is inside a trading day's 04:00-20:00 ET window (where sources have bars)."""
-    ny = ts.astimezone(NY)
-    return cal.is_trading_day(ny.date()) and EXTENDED_OPEN <= ny.time() < EXTENDED_CLOSE
+def in_sessions(ts: datetime, market: str = "US") -> bool:
+    """Whether `ts` is inside one of the market's sessions (where sources have bars)."""
+    return sessions.window_at(ts, market) is not None
 
 
 def bucket(ts: datetime, interval: str, grid: datetime | None = None) -> datetime:
@@ -216,7 +200,7 @@ def live_only_from(span: Span, source_ts: Iterable[datetime], live_ts: Iterable[
 
 def chart_gaps(bars_ts: Iterable[datetime], source_newest: datetime | None, first_live: datetime | None,
                missing_spans: list[Span], interval: str, now: datetime, extended: bool,
-               cal: TradingCalendar = NYSE) -> list[tuple[str, Span]]:
+               market: str = "US") -> list[tuple[str, Span]]:
     """The holes a chart marks instead of collapsing them, ascending: parts of the hours shown (`extended` or regular
     sessions; nights, weekends and holidays are never holes) without a bar (`bars_ts`: the shown bars' starts), each at
     least one bar long:
@@ -228,7 +212,7 @@ def chart_gaps(bars_ts: Iterable[datetime], source_newest: datetime | None, firs
     covered = [(t, t + step) for t in bars_ts]
 
     def holes(span: Span) -> list[Span]:
-        return [h for w in session_windows(span, cal, extended) for h in missing(covered, w)]
+        return [h for w in session_windows(span, market, extended) for h in missing(covered, w)]
     out = [("missing", h) for sp in missing_spans for h in holes(sp) if h[1] - h[0] >= max(step, MISSING_GAP_MIN)]
     if source_newest is not None:
         lag = (source_newest + step, first_live or bucket(now, interval, source_newest))
@@ -239,11 +223,12 @@ def chart_gaps(bars_ts: Iterable[datetime], source_newest: datetime | None, firs
 
 
 def day_vwap(bars: list[dict], extended: bool = False,
-             cal: TradingCalendar = NYSE) -> tuple[list[float | None], str | None]:
-    """The session VWAP after each bar (ascending bars {ts, high, low, close, volume, vwap}): per New York trading day,
-    Σ(price × volume) / Σ volume over its bars so far, price = the bar's own VWAP when its source sent one, else the
-    typical price (high + low + close) / 3. Regular-hours bars only (None for the others) unless `extended`: then
-    every bar counts, the day's VWAP starting at its first pre-market bar (as charts with extended hours draw it).
+             market: str = "US") -> tuple[list[float | None], str | None]:
+    """The session VWAP after each bar (ascending bars {ts, high, low, close, volume, vwap}): per trade date
+    (sessions.trade_date), Σ(price × volume) / Σ volume over its bars so far, price = the bar's own VWAP when its source
+    sent one, else the typical price (high + low + close) / 3. Regular-hours bars only (None for the others) unless
+    `extended`: then every bar counts, the trade date's VWAP starting at its first bar (its first session's, as charts
+    with extended hours draw it).
     None before any volume.
     -> (values, how: 'candles' when every bar used had its own VWAP, 'computed' when any used the typical price,
     None without a value)."""
@@ -252,10 +237,10 @@ def day_vwap(bars: list[dict], extended: bool = False,
     pv = vol = 0.0
     used_own = used_typical = False
     for b in bars:
-        if not extended and not is_regular(b["ts"], cal):
+        if not extended and not is_regular(b["ts"], market):
             out.append(None)
             continue
-        d = b["ts"].astimezone(NY).date()
+        d = sessions.trade_date(b["ts"], market)
         if d != day:
             day, pv, vol = d, 0.0, 0.0
         v = b.get("volume")

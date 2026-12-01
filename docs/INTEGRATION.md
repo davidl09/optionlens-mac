@@ -427,10 +427,14 @@ POST /api/ingest/refresh-result            // an on-demand refresh's state (§7)
 → 200 RefreshStatus (§7)
 GET /api/ingest/live-wants                 // the symbols on screen to snapshot now (§9): only while the bridge is
 → 200 {"symbols": ["AAPL", ...], "interval_s": 5,  // the live fallback (Questrade unavailable), else []. The bridge
-       "positions": true}                  // polls it every 5 s while connected and runs one "live" task at a time
+       "positions": true,                  // polls it every 5 s while connected (and before each wants poll) and
+       "options_open": {"US": true, "CA": true}}  // runs one "live" task at a time
                                            // (a weighted share of TWS time, weight 6; never pre-empts), posting the
                                            // quotes to /api/ingest/quotes as the stats pass does. `positions`: the
-                                           // engine wants the IBKR positions feed (§11: "Show my positions" for IBKR)
+                                           // engine wants the IBKR positions feed (§11: "Show my positions" for IBKR).
+                                           // `options_open`: per market, whether its listed options trade now (the
+                                           // engine's session definition, analytics/sessions.py): the bridge's only
+                                           // notion of session hours (a market not named: closed)
 POST /api/ingest/positions                 // the IBKR accounts' positions, read-only (§11)
 { "source": "ibkr", "fetched_at": "...",
   "positions": [ { "account": "U1234567", "sec_type": "STK" | "OPT" | ..., "symbol": "AAPL", "currency": "USD",
@@ -898,8 +902,9 @@ when it is connected (§7).
   so no token in a URL): `event: status` `{state, source, session, mode, interval_s, symbols, contracts, background,
   detail}` (`symbols` / `contracts`: the windows' set live now; `background`: the background symbols live now) and
   `event: patch` `{quotes: {SYM: {price, change, change_pct, bid, ask, open, high, low, prev_close, volume, delayed,
-  source, ts}}, options: {OSI: {bid, ask, mid, last, volume, oi, iv, delta, gamma, theta, vega, delayed, source, ts}}}`
-  with only changed fields; a `: keep-alive` comment every 15 s. A window without an open stream for 30 s is dropped.
+  session, source, ts}}, options: {OSI: {bid, ask, mid, last, volume, oi, iv, delta, gamma, theta, vega, delayed,
+  source, ts}}}` with only changed fields (`session`: the symbol's market's session when the quote arrived, so the
+  renderer keeps no session hours of its own: a regular-hours chart takes live ticks of the regular session only); a `: keep-alive` comment every 15 s. A window without an open stream for 30 s is dropped.
   `GET /api/live/status` is the current status.
 - `state`: `live` (data flowing, real-time) · `delayed` (flowing, `delay` set) · `connecting` · `stale` (no success for
   max(10 s, 3 × the poll interval), detail = the last error) · `market_closed` (outside 04:00–20:00 ET on NYSE trading

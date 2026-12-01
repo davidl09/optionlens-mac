@@ -6,10 +6,12 @@ import type { LiveCandle } from "./candles";
 
 export type LiveState = "live" | "delayed" | "connecting" | "stale" | "market_closed" | "not_connected" | "idle";
 
+export type LiveSession = "regular" | "extended" | "closed";
+
 export interface LiveStatus {
   state: LiveState;
   source: "questrade" | "ibkr" | null;
-  session?: "regular" | "extended" | "closed";
+  session?: LiveSession;
   mode?: "poll" | "stream" | "snapshots" | null;
   interval_s?: number | null;
   /** Streaming is chosen but Questrade is polled meanwhile: why (e.g. "handshake failed"). */
@@ -29,6 +31,8 @@ export interface LiveFields {
   delayed?: boolean; source?: "questrade" | "ibkr"; ts?: string;
   /** Underlyings: the session VWAP and the halt flag as Questrade reports them. */
   vwap?: number; halted?: boolean;
+  /** Underlyings: the session of the symbol's market when the quote arrived (the engine's session definition). */
+  session?: LiveSession;
 }
 
 export interface LivePatch { quotes?: Record<string, LiveFields>; options?: Record<string, LiveFields> }

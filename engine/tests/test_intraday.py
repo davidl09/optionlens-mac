@@ -43,8 +43,8 @@ def test_window_starts_at_the_first_session_premarket():
     early = ny(2026, 11, 17, 8, 0)                                               # before the open
     assert intraday.window("1d", early, False)[0] == ny(2026, 11, 16, 4, 0)     # regular view: Monday
     assert intraday.window("1d", early, True)[0] == ny(2026, 11, 17, 4, 0)      # extended: today's pre-market
-    assert intraday.window("1m", TUE, False)[0] == ny(2026, 10, 17, 4, 0)
-    assert intraday.window("3m", ny(2026, 5, 31, 12), False)[0] == ny(2026, 2, 28, 4, 0)   # month-end clamps
+    assert intraday.window("1m", TUE, False)[0] == ny(2026, 10, 19, 4, 0)      # Sat Oct 17 -> its next trade date
+    assert intraday.window("3m", ny(2026, 12, 31, 12), False)[0] == ny(2026, 9, 30, 4, 0)   # month-end clamps (Sep 31)
 
 
 def test_regular_hours_and_missing_spans():

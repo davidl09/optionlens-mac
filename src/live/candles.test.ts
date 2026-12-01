@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { IntradayBar } from "../api/types";
-import { barLabel, chartView, inRegularHours, smaOf } from "../lib/chartRange";
-import { bucketStart, liveVwapFor, nextCandle, vwapValues, withLiveCandle, type LiveCandle } from "./candles";
+import { barLabel, chartView, smaOf } from "../lib/chartRange";
+import { bucketStart, liveVwapFor, nextCandle, tickCounts, vwapValues, withLiveCandle, type LiveCandle } from "./candles";
 import { LiveStore } from "./store";
 
 const M5 = 300_000;
@@ -106,14 +106,19 @@ describe("chart ranges", () => {
     expect(chartView("bogus", null)).toEqual({ kind: "daily", range: "1y" });
   });
 
-  it("labels bars in New York time and knows the regular session", () => {
+  it("labels bars in New York time", () => {
     expect(barLabel("2026-11-17T14:30:00Z", "1d")).toBe("09:30");
     expect(barLabel("2026-11-17T14:30:00Z", "5d")).toBe("Tue 09:30");
     expect(barLabel("2026-07-01T13:30:00Z", "1m")).toBe("07-01 09:30");   // EDT
-    expect(inRegularHours(t("2026-11-17T14:30:00Z"))).toBe(true);
-    expect(inRegularHours(t("2026-11-17T14:29:00Z"))).toBe(false);
-    expect(inRegularHours(t("2026-11-17T21:00:00Z"))).toBe(false);
-    expect(inRegularHours(t("2026-11-21T15:00:00Z"))).toBe(false);   // Saturday
+  });
+
+  it("a live quote counts for a regular-hours chart only in the regular session (the engine's tag)", () => {
+    expect(tickCounts("regular", false)).toBe(true);
+    expect(tickCounts("extended", false)).toBe(false);
+    expect(tickCounts("closed", false)).toBe(false);
+    expect(tickCounts(undefined, false)).toBe(false);
+    expect(tickCounts("extended", true)).toBe(true);
+    expect(tickCounts(undefined, true)).toBe(true);
   });
 
   it("SMA over the series itself", () => {

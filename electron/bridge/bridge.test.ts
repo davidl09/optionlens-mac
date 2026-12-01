@@ -3,7 +3,7 @@ import { silentLogger } from "../main/log";
 import { DEFAULT_BRIDGE } from "../main/settings";
 import type { BridgeStatus } from "../shared/api";
 import { Bridge } from "./bridge";
-import { emptyMarket, FakeConnector, FakeSession, memoryContractStore } from "./fake-tws.test-helper";
+import { emptyMarket, engineOptionsOpen, FakeConnector, FakeSession, memoryContractStore } from "./fake-tws.test-helper";
 import type { ContractStore } from "./contract-cache";
 import type { Heartbeat, IngestApi, IngestChain, IngestPositions, IntradayBarsPush, RefreshResultBody, UnderlyingStats } from "./ingest";
 import { CONTRACTS_UNAVAILABLE, OPTION_QUOTES_CLOSED } from "./jobs";
@@ -36,7 +36,7 @@ function harness(wants: unknown, sessionMarket = market(), o: { pacer?: Historic
   const quoteBodies: unknown[] = [];
   const intraday: IntradayBarsPush[] = [];
   const positionBodies: IngestPositions[] = [];
-  const ingest: IngestApi = { wants: async () => (typeof wants === "function" ? wants() : wants), referencePrice: async () => { throw new Error("404 no price stored"); }, liveWants: async () => (o.live ? o.live() : { symbols: [], interval_s: 5 }), chain: async (b) => { chains.push(b); return rec("chain")(b); }, noOptions: rec("noOptions"), ackWants: async (b) => { calls.push(`ack:${JSON.stringify(b)}`); return {}; }, volHistory: rec("vol"), indexBars: rec("bars"), dividendHistory: rec("divs"), quotes: async (b) => { calls.push("quotes"); quoteBodies.push(b); return {}; },
+  const ingest: IngestApi = { wants: async () => (typeof wants === "function" ? wants() : wants), referencePrice: async () => { throw new Error("404 no price stored"); }, liveWants: async () => (o.live ? o.live() : { symbols: [], interval_s: 5, options_open: engineOptionsOpen() }), chain: async (b) => { chains.push(b); return rec("chain")(b); }, noOptions: rec("noOptions"), ackWants: async (b) => { calls.push(`ack:${JSON.stringify(b)}`); return {}; }, volHistory: rec("vol"), indexBars: rec("bars"), dividendHistory: rec("divs"), quotes: async (b) => { calls.push("quotes"); quoteBodies.push(b); return {}; },
     underlyingStats: async (b) => { calls.push("stats"); statsBodies.push(b); return {}; }, optionBars: rec("obars"), intradayBars: async (b) => { intraday.push(b); return rec("intraday")(b); }, heartbeat: async (b) => { calls.push("heartbeat"); heartbeats.push(b); return {}; },
     refreshResult: async (b) => { reports.push(b); return {}; }, positions: async (b) => { positionBodies.push(b); return {}; } };
   const session = new FakeSession(sessionMarket);

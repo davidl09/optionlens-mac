@@ -11,7 +11,7 @@ import type { BridgeStatus } from "../shared/api";
 import { Bridge } from "./bridge";
 import { optionContractsRequest, optionRows, pickExpiries, underlyingCandidates, underlyingContract } from "./chain";
 import { ContractCache } from "./contract-cache";
-import { contractId, emptyMarket, FakeConnector, FakeSession, memoryContractStore, type FakeMarket } from "./fake-tws.test-helper";
+import { contractId, emptyMarket, engineOptionsOpen, FakeConnector, FakeSession, memoryContractStore, type FakeMarket } from "./fake-tws.test-helper";
 import { ContractServer } from "./farms";
 import type { IngestApi, IngestChain, IngestContract, IngestQuotes, UnderlyingStats } from "./ingest";
 import { pushChain, pushDividendHistory, pushUnderlyingStats, pushVolHistory, resolveUnderlying, type JobContext } from "./jobs";
@@ -334,7 +334,7 @@ function harness(wants: unknown, market: FakeMarket, o: { live?: () => unknown }
   const rec = (name: string) => async (b: unknown) => { calls.push(`${name}:${(b as { symbol?: string })?.symbol ?? ""}`); return {}; };
   const ingest: IngestApi = {
     wants: async () => wants, referencePrice: async () => ({ symbol: "RY.TO", price: 121, ts: "2026-11-26T15:59:00Z", source: "questrade" }),
-    liveWants: async () => (o.live ? o.live() : { symbols: [], interval_s: 5 }),
+    liveWants: async () => (o.live ? o.live() : { symbols: [], interval_s: 5, options_open: engineOptionsOpen() }),
     chain: async (b) => { chains.push(b); return rec("chain")(b); }, noOptions: rec("noOptions"), ackWants: async () => ({}), volHistory: rec("vol"), indexBars: rec("bars"),
     dividendHistory: rec("divs"), quotes: async (b) => { quotes.push(b); return {}; }, underlyingStats: async (b) => { stats.push(b); calls.push(`stats:${b.stats.map((s) => s.symbol).join(",")}`); return {}; },
     optionBars: rec("obars"), intradayBars: rec("intraday"), heartbeat: async () => ({}), refreshResult: async () => ({}), positions: async () => ({}),
@@ -510,7 +510,7 @@ describe("Bridge with US and Canadian work", () => {
 
 describe("OptionsFeed per market", () => {
   it("keeps each market's state apart", () => {
-    const us = new OptionsFeed(null), ca = new OptionsFeed(null);
+    const us = new OptionsFeed(null, () => true), ca = new OptionsFeed(null, () => false);
     ca.refused(new Date("2026-11-28T17:00:00Z"), undefined);
     expect([us.mode, ca.mode]).toEqual(["unknown", "delayed_only"]);
     expect([us.canQuote(new Date("2026-11-28T17:00:00Z")), ca.canQuote(new Date("2026-11-28T17:00:00Z"))]).toEqual([true, false]);
