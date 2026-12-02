@@ -253,8 +253,12 @@ Unchanged from the API contract in optionlens-mac `src/api/types.ts` (same paths
   Intraday SMAs are over the loaded bars
   ("SMA 20 (bars)"); earnings / dividend markers are drawn on daily ranges only; the time axis has one slot per bar
   (nights and weekends collapsed).
-- **Volume profile**: `GET /api/symbol/{sym}/volume-profile?range=1d|5d|1m|3m|6m|1y|3y|5y|10y|max&extended=0|1&bins=N`
-  → `VolumeProfile` (types.ts): volume at price over the chart's range. A separate endpoint rather than an option of
+- **Volume profile**: `GET /api/symbol/{sym}/volume-profile?range=1d|5d|1m|3m|6m|1y|3y|5y|10y|max&extended=0|1&bins=N&start=…&end=…`
+  → `VolumeProfile` (types.ts): volume at price over the chart's range, or over the window `start`..`end` of it
+  (inclusive, on the bars' start; ISO times for intraday ranges, dates for daily ones; either side optional; a bad
+  value is 400): what the chart sends for the part in view once its zoom has rested 200 ms, an open side when the
+  window reaches the range's edge so new bars keep counting. The profile stays computed in one place, the engine,
+  from the finest stored bars, rather than in the renderer from the displayed bars (which may be coarser). A separate endpoint rather than an option of
   `/bars` because it is built from other bars than the chart shows (the finest stored interval for the whole window,
   so the profile does not change with the chart's interval) and answers a small aggregate instead of bars. 1d and 5d
   from 1m bars (kept 10 days), 1m from 5m (60 days), 3m from 15m (a year), loaded exactly as `/bars?interval=…`
@@ -270,12 +274,21 @@ Unchanged from the API contract in optionlens-mac `src/api/types.ts` (same paths
   standard way: each step adds the two bins just above or the two just below, whichever pair holds more volume (above
   on a tie; one side alone at an edge); `value_area_high` / `value_area_low` are its outer bin edges. Without bars or
   volume: `bins` empty, levels null. Unknown symbol: 404, as `/bars`. The chart (toggle "Volume profile", remembered
-  in local storage) draws the bins as a custom series on a hidden 0–1 x axis of the price grid with an empty y
-  dimension, so it follows the price axis (zoom, live updates) without widening it or being filtered by the bars'
-  zoom: anchored to the plot's right edge under the candles, the longest bin a quarter of the plot wide, up volume next
-  to the edge and down volume beyond it, value-area bins stronger; POC solid and VAH / VAL dashed mark lines,
-  labelled; hovering the profile's area adds the bin under the pointer to the tooltip. It reloads with the intraday
-  bars (every 60 s while quotes flow).
+  in local storage) draws the bins in a panel right of the price plot (`src/lib/priceSide.ts`: the plot's grid gives
+  up the panels' width only while they are on): a custom series on a hidden 0–1 x axis of the price grid with an empty
+  y dimension, not clipped to the grid, placed by pixels from the plot's right edge, its rows clipped to the plot's
+  height; so it shares the price axis exactly (scale, zoom, live updates) without widening it or being filtered by the
+  bars' zoom. The longest bin fills the panel, up volume next to the plot and down volume beyond it, value-area bins
+  stronger; POC solid and VAH / VAL dashed mark lines across the plot, labelled; hovering a row shows the bin (an item
+  tooltip of the series). It reloads with the intraday bars (every 60 s while quotes flow) and with the window in view.
+- **Gamma overlays on the chart**: the chart's "Gamma exposure" and "Gamma levels" chips read `GET /gex` (one request
+  for both) with the symbol's Gamma exposure tab settings (its remembered query string, docs/ticker-state.md), else
+  that tab's defaults `expiries=all&range=15&walls=sides`, passing the live `spot` at most every 5 s like the tab
+  (`src/pages/symbol/liveGex.ts`). "Gamma exposure": a second side panel (right of the volume profile), one row per
+  strike, call GEX right of a centre line and put GEX left, scaled to the largest GEX among the strikes in view; item
+  tooltip: strike, call / put / net GEX, OI. "Gamma levels": `call_wall`, `put_wall` and `flip` as mark lines on the
+  price axis (hidden by ECharts outside its range, so they never widen it; null ones omitted), labelled at the plot's
+  right edge. A `no_chain` / `no_options` answer becomes a one-line note under the chart.
 - **Markets** (SPEC §3 "Symbols and markets"): `SymbolRef`, `SymbolSummary` and profile peers carry `market` ("US" |
   "CA"), `exchange` ("TSX" | "TSXV" | null) and `currency` ("USD" | "CAD"); report and watchlist rows of a symbol carry
   `currency`. Universe reports take `market` (US default / CA / all; aggregates US / CA; US-only sources none, SPEC §7).

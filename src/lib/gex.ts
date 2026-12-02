@@ -74,3 +74,40 @@ export function gexStrikeTip(s: GexStrike, money?: MoneyStyle): string {
     line("Call OI / put OI", `${fmt(s.call_oi, "int")} / ${fmt(s.put_oi, "int")}`),
   ].join("<br/>")}</div>`;
 }
+
+/** What the price chart's GEX panel draws: the strikes (ascending) and the smallest strike spacing (a row's height).
+ * null without strikes. */
+export interface GexPanel { strikes: GexStrike[]; step: number }
+
+export function gexPanel(g: Pick<Gex, "strikes">): GexPanel | null {
+  const strikes = [...g.strikes].sort((a, b) => a.strike - b.strike);
+  if (!strikes.length) return null;
+  const gaps = strikes.slice(1).map((s, i) => s.strike - strikes[i].strike).filter((d) => d > 0);
+  return { strikes, step: gaps.length ? Math.min(...gaps) : 1 };
+}
+
+/** The largest call or put GEX of the strikes whose row is in the price range `lo`..`hi` (the longest bar: the panel
+ * scales to the strikes in view, as the price axis does to the bars in view); 0 when none is. */
+export function gexMaxInView(g: GexPanel, lo: number, hi: number): number {
+  const half = g.step / 2;
+  return g.strikes.reduce((m, s) => (s.strike + half >= lo && s.strike - half <= hi ? Math.max(m, Math.abs(s.call_gex), Math.abs(s.put_gex)) : m), 0);
+}
+
+/** Horizontal extent (px) of a strike's bars about the panel's centre line `center`, each side `half` wide at the
+ * largest GEX: call GEX to the right, put GEX to the left (as on the Gamma exposure tab). */
+export function gexSegments(s: GexStrike, center: number, half: number, max: number): { call: [number, number]; put: [number, number] } {
+  const len = (v: number) => (max > 0 ? (half * Math.abs(v)) / max : 0);
+  return { call: [center, center + len(s.call_gex)], put: [center - len(s.put_gex), center] };
+}
+
+export interface GammaLevel { kind: "call" | "put" | "flip"; price: number; label: string }
+
+/** The call wall, put wall and gamma flip as price levels ("Call wall 250", "Put wall 215", "Flip 226.10"); a level the
+ * engine has no value for is left out. */
+export function gammaLevels(g: Pick<Gex, "call_wall" | "put_wall" | "flip">): GammaLevel[] {
+  return [
+    ...(g.call_wall ? [{ kind: "call" as const, price: g.call_wall.strike, label: `Call wall ${fmt(g.call_wall.strike, "num")}` }] : []),
+    ...(g.put_wall ? [{ kind: "put" as const, price: g.put_wall.strike, label: `Put wall ${fmt(g.put_wall.strike, "num")}` }] : []),
+    ...(g.flip !== null ? [{ kind: "flip" as const, price: g.flip, label: `Flip ${fmt(g.flip, "num2")}` }] : []),
+  ];
+}

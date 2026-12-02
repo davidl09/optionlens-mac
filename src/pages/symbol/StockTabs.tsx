@@ -1,9 +1,9 @@
 // Stock group: chart, price action, dividends.
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../api/client";
 import type { Bar, ColumnDef, IntradayBar, IntradayBars, IntradayInterval, PriceAction, ReportRow, TimeSpan } from "../../api/types";
 import { useApi } from "../../api/useApi";
-import { type CandleSeries, CandlesVolume, ChartMarker, dailySeries, SMA_LENGTHS, type SmaLength, smasWithData } from "../../components/charts/Candles";
+import { type CandleSeries, CandlesVolume, ChartMarker, dailySeries, type PriceOverlays, SMA_LENGTHS, type SmaLength, smasWithData } from "../../components/charts/Candles";
 import { LineChart, LineSeries } from "../../components/charts/Charts";
 import { usePalette } from "../../components/charts/EChart";
 import { DataTable } from "../../components/DataTable";
@@ -22,19 +22,23 @@ import { useMoney } from "../../components/Money";
 import { gapText, layoutGaps, spread, type GapLayout } from "../../lib/chartGaps";
 import { loadPref, savePref } from "../../lib/storage";
 import { levelLabels, profileOverlay, type ProfileOverlay } from "../../lib/volumeProfile";
-import { useTabState } from "../../state/tabState";
+import { useTabQuery, useTabState } from "../../state/tabState";
+import { type ChartWindow, sameWindow } from "../../lib/chartWindow";
+import { gammaLevels, GEX_EXPIRY_SETS, GEX_RANGES, GEX_WALLS, gexPanel, gexSettings } from "../../lib/gex";
+import { noChainCode } from "./ChainRefresh";
+import { useLiveGex } from "./liveGex";
 
 /** The candles with today's bar following the live price (at most once a second; only while quotes flow). */
-function LiveDailyCandles({ sym, bars, smas, markers, profile }: { sym: string; bars: Bar[]; smas: SmaLength[]; markers: ChartMarker[]; profile: ProfileOverlay | null }) {
+function LiveDailyCandles({ sym, bars, smas, markers, overlays }: { sym: string; bars: Bar[]; smas: SmaLength[]; markers: ChartMarker[]; overlays: PriceOverlays }) {
   useLive({ symbols: [sym] });
   const flowing = isFlowing(useLiveStatus());
   const patch = useThrottled(useLiveQuote(sym), 1000);
   const shown = useMemo(() => (flowing ? withLiveBar(bars, patch, todayNY()) : bars), [bars, patch, flowing]);
   const series = useMemo(() => dailySeries(shown, smas, markers), [shown, smas, markers]);
-  return <CandlesVolume series={series} live profile={profile} />;
+  return <CandlesVolume series={series} live {...overlays} />;
 }
 
-function DailyChart({ sym, range, smas, profile }: { sym: string; range: string; smas: SmaLength[]; profile: ProfileOverlay | null }) {
+function DailyChart({ sym, range, smas, overlays }: { sym: string; range: string; smas: SmaLength[]; overlays: PriceOverlays }) {
   const bars = useApi(() => api.bars(sym, range), [sym, range]);
   const events = useApi(() => api.events(sym), [sym]);
   const markers = useMemo<ChartMarker[]>(() => (events.data?.items ?? [])
@@ -46,7 +50,7 @@ function DailyChart({ sym, range, smas, profile }: { sym: string; range: string;
       const missing = smas.filter((n) => !smasWithData(b, [n]).length);
       return (
         <>
-          <LiveDailyCandles sym={sym} bars={b} smas={smas} markers={markers} profile={profile} />
+          <LiveDailyCandles sym={sym} bars={b} smas={smas} markers={markers} overlays={overlays} />
           <div className="legend-note small muted">
             <span className="dot e" /> E = earnings · <span className="dot d" /> D = ex-dividend · SMAs use the full stored price history
             {missing.length > 0 && <> · {missing.map((n) => `SMA ${n}`).join(", ")}: not enough stored history yet</>}
@@ -133,6 +137,7 @@ function intradaySeries(bars: IntradayBar[], range: IntradayBars["range"], smas:
   return {
     labels: slots.map((s) => barLabel("bar" in s ? bars[s.bar].ts : s.ts, range)),
     titles: slots.map((s) => ("bar" in s ? barTitle(bars[s.bar].ts) : bands[s.gap].text)),
+    times: slots.map((s) => ("bar" in s ? bars[s.bar].ts : s.ts)),
     bars: spread(slots, bars),
     smas: smas.filter((n) => bars.length >= n).map((n) => ({ label: `SMA ${n} (bars)`, length: n, values: spread(slots, smaOf(bars, n)) })),
     markers: [], lines: vwap && vwap.values.some((v) => v !== null) ? [{ ...vwap, values: spread(slots, vwap.values) }] : [],
@@ -140,7 +145,7 @@ function intradaySeries(bars: IntradayBar[], range: IntradayBars["range"], smas:
   };
 }
 
-function IntradayBody({ sym, d, smas, fill, profile }: { sym: string; d: IntradayBars; smas: SmaLength[]; fill: IntradayResult | "fetching" | null; profile: ProfileOverlay | null }) {
+function IntradayBody({ sym, d, smas, vwap, fill, overlays }: { sym: string; d: IntradayBars; smas: SmaLength[]; vwap: boolean; fill: IntradayResult | "fetching" | null; overlays: PriceOverlays }) {
   const live = useLiveCandle(sym, d.bars, INTERVAL_MS[d.interval], d.extended);
   const shown = live.bars;
   const liveBuilt = (d.lag_s ?? 0) > LAG_NOTE_S && (d.sources.includes("live") || shown.length > d.bars.length);
@@ -149,13 +154,13 @@ function IntradayBody({ sym, d, smas, fill, profile }: { sym: string; d: Intrada
     const ms = INTERVAL_MS[d.interval];
     return layoutGaps(shown, d.gaps ?? [], ms, (g) => gapText(g, d, ms));
   }, [shown, d]);
-  const series = useMemo(() => intradaySeries(shown, d.range, smas, { label: vwapLabel(d), values: vwapValues(shown, liveVwap, d.extended ? d.trade_date_end : null) }, layout), [shown, d, smas, liveVwap, layout]);
+  const series = useMemo(() => intradaySeries(shown, d.range, smas, vwap ? { label: vwapLabel(d), values: vwapValues(shown, liveVwap, d.extended ? d.trade_date_end : null) } : null, layout), [shown, d, smas, vwap, liveVwap, layout]);
   const short = smas.filter((n) => shown.length < n);
   const bridge = fill === "fetching" ? "Fetching the missing bars from IBKR…"
     : fill && fill.status !== "fetched" ? `IBKR: ${fill.message}` : null;
   return (
     <>
-      {d.bars.length > 0 ? <CandlesVolume series={series} live profile={profile} key={`${d.range}|${d.interval}|${d.extended}`} />
+      {d.bars.length > 0 ? <CandlesVolume series={series} live {...overlays} key={`${d.range}|${d.interval}|${d.extended}`} />
         : <EmptyNotice>{bridge ?? `No ${d.interval} bars stored for ${sym} in this range yet${d.problem ? ` (${d.problem})` : ""}. They come from Questrade (Settings → Data sources) or, in the desktop app, from the IBKR bridge.`}</EmptyNotice>}
       <div className="legend-note small muted">
         Times in New York (ET) · {!d.extended ? "regular hours" : d.has_overnight ? "including the overnight session, pre-market and after-hours" : "including pre-market and after-hours"} · {d.extended && d.has_overnight ? "closed hours and weekend gaps collapsed" : "overnight and weekend gaps collapsed"}
@@ -175,41 +180,75 @@ function IntradayBody({ sym, d, smas, fill, profile }: { sym: string; d: Intrada
 /** How often the intraday bars are reloaded while live quotes flow and the window is visible. */
 const BARS_RELOAD_MS = 60_000;
 
-function IntradayChart({ sym, view, extended, smas, onExtended, profile }: {
-  sym: string; view: Extract<ChartView, { kind: "intraday" }>; extended: boolean; smas: SmaLength[]; onExtended: (available: boolean) => void;
-  profile: ProfileOverlay | null;
+function IntradayChart({ sym, view, extended, smas, vwap, onExtended, overlays }: {
+  sym: string; view: Extract<ChartView, { kind: "intraday" }>; extended: boolean; smas: SmaLength[]; vwap: boolean; onExtended: (available: boolean) => void;
+  overlays: PriceOverlays;
 }) {
   const st = useApi(() => api.intradayBars(sym, view.interval, view.range, extended), [sym, view.interval, view.range, extended]);
   const fill = useBridgeFill(sym, st.data, st.reload);
   useLiveInterval(st.reload, BARS_RELOAD_MS);   // settled source bars replace the live-built ones
   const hasExtended = st.data?.has_extended ?? false;
   useEffect(() => onExtended(hasExtended), [hasExtended, onExtended]);
-  return <Async state={st}>{(d) => <IntradayBody sym={sym} d={d} smas={smas} fill={fill} profile={profile} />}</Async>;
+  return <Async state={st}>{(d) => <IntradayBody sym={sym} d={d} smas={smas} vwap={vwap} fill={fill} overlays={overlays} />}</Async>;
 }
 
-/** The volume profile of the range shown (while `on`): reloaded with the bars' cadence, its missing intraday spans
- * asked from the IBKR bridge like the chart's. */
-function useVolumeProfile(sym: string, range: string, extended: boolean, on: boolean) {
-  const st = useApi(on ? () => api.volumeProfile(sym, range, extended) : null, [sym, range, extended, on]);
+/** The volume profile of the range shown, or of its `window` in view (while `on`): reloaded with the bars' cadence,
+ * its missing intraday spans asked from the IBKR bridge like the chart's. While a new window loads, the last profile
+ * stays. */
+function useVolumeProfile(sym: string, range: string, extended: boolean, on: boolean, window: ChartWindow | null) {
+  const { start = null, end = null } = window ?? {};
+  const st = useApi(on ? () => api.volumeProfile(sym, range, extended, { start, end }) : null, [sym, range, extended, on, start, end]);
   const data = on && st.data?.range === range && st.data.extended === extended ? st.data : null;
   const fill = useBridgeFill(sym, data, st.reload);
   useLiveInterval(on ? st.reload : () => undefined, BARS_RELOAD_MS);
-  return { data, error: on ? st.error : null, fill };
+  return { data, error: on ? st.error : null, fill, windowed: window !== null };
 }
 
+/** A profile's first / last bar: a time (ET) for intraday bars, a date for daily ones. */
+const profileEdge = (v: string | null, daily: boolean) => (v === null ? "…" : daily ? v.slice(0, 10) : barTitle(v));
+
 /** What the profile is built from and its levels (the chart draws them; this says so in words). */
-function ProfileNote({ data, error, fill, overlay: o }: ReturnType<typeof useVolumeProfile> & { overlay: ProfileOverlay | null }) {
+function ProfileNote({ data, error, fill, windowed, overlay: o }: ReturnType<typeof useVolumeProfile> & { overlay: ProfileOverlay | null }) {
   if (error) return <div className="legend-note small muted">Volume profile unavailable: {error.message}</div>;
   if (!data) return null;
   const from = data.approximate ? "daily bars (approximate: each day's volume spread over its range)" : `${data.interval} bars${data.extended ? " incl. extended hours" : ""}`;
+  const inView = windowed ? ` in view (${profileEdge(data.start, data.approximate)} – ${profileEdge(data.end, data.approximate)})` : "";
   if (!o) {
-    const why = fill === "fetching" ? "fetching the missing bars from IBKR…" : `no ${data.interval} bars with volume stored for this range yet`;
+    const why = fill === "fetching" ? "fetching the missing bars from IBKR…" : `no ${data.interval} bars with volume stored for this ${windowed ? "window" : "range"} yet`;
     return <div className="legend-note small muted profile-note">Volume profile: {why}</div>;
   }
   return (
     <div className="legend-note small muted profile-note">
-      Volume profile from {from} · {levelLabels(o).poc} · value area {fmt(o.val, "num2")}–{fmt(o.vah, "num2")} ({fmt(data.value_area_share, "pct")} of volume) ·
+      Volume profile from {from}{inView} · {levelLabels(o).poc} · value area {fmt(o.val, "num2")}–{fmt(o.vah, "num2")} ({fmt(data.value_area_share, "pct")} of volume) ·
       {" "}green/red = volume of bars closing up/down (a buy/sell proxy)
+    </div>
+  );
+}
+
+/** The gamma overlays' data (while either is on): the Gamma exposure tab's settings for this symbol if it has been
+ * opened (its remembered query), else that tab's defaults; live like the tab. */
+function useChartGex(sym: string, on: boolean) {
+  const query = useTabQuery("gex");
+  const settings = useMemo(() => gexSettings(query), [query]);
+  return { st: useLiveGex(sym, on ? settings : null), settings };
+}
+
+/** What the gamma overlays show, or why they show nothing (no chain: a short note in place of the tab's notice). */
+function GammaNote({ sym, st, settings }: { sym: string } & ReturnType<typeof useChartGex>) {
+  if (st.error) {
+    const code = noChainCode(st.error);
+    const why = code === "no_options" ? `no listed options for ${sym}` : code === "no_chain" ? `no option chain stored for ${sym} yet` : `unavailable (${st.error.message})`;
+    return <div className="legend-note small muted gamma-note">Gamma exposure: {why}</div>;
+  }
+  const g = st.data;
+  if (!g) return null;
+  const label = <T extends string>(opts: { value: T; label: string }[], v: string) => opts.find((o) => o.value === v)?.label ?? v;
+  const expiries = g.selected_expiries.length === 1 && !GEX_EXPIRY_SETS.some((o) => o.value === settings.expiries) ? g.selected_expiries[0] : label(GEX_EXPIRY_SETS, settings.expiries);
+  return (
+    <div className="legend-note small muted gamma-note">
+      Gamma exposure ({expiries} expiries · strikes {label(GEX_RANGES, settings.range)} · walls {label(GEX_WALLS, settings.walls).toLowerCase()}, as on the Gamma exposure tab)
+      {g.strikes.length ? " · bars right = call GEX, left = put GEX, the longest = the largest in view" : " · no open interest within this strike range"}
+      {" "}· {gammaLevels(g).map((l) => l.label).join(" · ") || "no walls or flip"}
     </div>
   );
 }
@@ -224,13 +263,26 @@ export function ChartTab() {
   const view = chartView(rangeQ, intervalQ);
   const extended = extQ === "1";
   const [smas, setSmas] = useTabState<SmaLength[]>("smas", [50, 200]);
+  const [vwapOn, setVwapOn] = useTabState("vwap", true);
+  const [gexOn, setGexOn] = useTabState("gex", false);
+  const [levelsOn, setLevelsOn] = useTabState("gammaLevels", false);
   const [profileOn, setProfileOn] = useState(() => loadPref(PROFILE_PREF) === "1");
   const toggleProfile = () => setProfileOn((on) => { savePref(PROFILE_PREF, on ? "0" : "1"); return !on; });
-  const prof = useVolumeProfile(sym, view.range, view.kind === "intraday" && extended, profileOn);
-  const overlay = useMemo(() => (prof.data ? profileOverlay(prof.data) : null), [prof.data]);
   const [extAvailable, setExtAvailable] = useState(false);   // the source has pre-market / after-hours bars here
   const offered = RANGE_INTERVALS[view.range];
   const interval = view.kind === "daily" ? "1d" : view.interval;
+  // the window in view, for the chart it was reported by (a new range / interval starts unzoomed)
+  const chartKey = `${view.range}|${interval}|${extended}`;
+  const [inView, setInView] = useState<{ key: string; w: ChartWindow | null }>({ key: chartKey, w: null });
+  const shownWindow = inView.key === chartKey ? inView.w : null;
+  const onWindow = useCallback((w: ChartWindow | null) => setInView((v) => (v.key === chartKey && sameWindow(v.w, w) ? v : { key: chartKey, w })), [chartKey]);
+  const prof = useVolumeProfile(sym, view.range, view.kind === "intraday" && extended, profileOn, shownWindow);
+  const overlay = useMemo(() => (prof.data ? profileOverlay(prof.data) : null), [prof.data]);
+  const gamma = useChartGex(sym, gexOn || levelsOn);
+  const g = gamma.st.error ? null : gamma.st.data;
+  const gex = useMemo(() => (gexOn && g ? gexPanel(g) : null), [gexOn, g]);
+  const levels = useMemo(() => (levelsOn && g ? gammaLevels(g) : []), [levelsOn, g]);
+  const overlays: PriceOverlays = { profile: overlay, gex, levels, onWindow: profileOn ? onWindow : undefined };
   return (
     <Card title="Price chart" actions={
       <div className="toolbar">
@@ -251,15 +303,27 @@ export function ChartTab() {
               SMA {n}{view.kind === "intraday" ? " (bars)" : ""}
             </label>
           ))}
-          <label className={`chip ${profileOn ? "on" : ""}`} title="Traded volume at each price over the range, on the price axis: point of control (POC, most volume) and the value area (VAH–VAL, 70% of the volume)">
+          {view.kind === "intraday" && (
+            <label className={`chip ${vwapOn ? "on" : ""}`} title="The session's volume-weighted average price, as a dashed line">
+              <input type="checkbox" checked={vwapOn} onChange={() => setVwapOn((on) => !on)} />VWAP
+            </label>
+          )}
+          <label className={`chip ${profileOn ? "on" : ""}`} title="Traded volume at each price over the part of the range in view, in a panel beside the price axis: point of control (POC, most volume) and the value area (VAH–VAL, 70% of the volume)">
             <input type="checkbox" checked={profileOn} onChange={toggleProfile} />Volume profile
+          </label>
+          <label className={`chip ${gexOn ? "on" : ""}`} title="Dealer gamma exposure by strike in a panel beside the price axis (call GEX right, put GEX left), with the Gamma exposure tab's settings">
+            <input type="checkbox" checked={gexOn} onChange={() => setGexOn((on) => !on)} />Gamma exposure
+          </label>
+          <label className={`chip ${levelsOn ? "on" : ""}`} title="The call wall, put wall and gamma flip as lines across the price chart (when in its price range)">
+            <input type="checkbox" checked={levelsOn} onChange={() => setLevelsOn((on) => !on)} />Gamma levels
           </label>
         </div>
       </div>
     }>
-      {view.kind === "daily" ? <DailyChart sym={sym} range={view.range} smas={smas} profile={overlay} />
-        : <IntradayChart sym={sym} view={view} extended={extended} smas={smas} onExtended={setExtAvailable} profile={overlay} />}
+      {view.kind === "daily" ? <DailyChart sym={sym} range={view.range} smas={smas} overlays={overlays} />
+        : <IntradayChart sym={sym} view={view} extended={extended} smas={smas} vwap={vwapOn} onExtended={setExtAvailable} overlays={overlays} />}
       {profileOn && <ProfileNote {...prof} overlay={overlay} />}
+      {(gexOn || levelsOn) && <GammaNote sym={sym} {...gamma} />}
     </Card>
   );
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { GEX_DEFAULTS, gexRegimeText, gexSettings, gexStrikeTip, strikeIndexOf } from "./gex";
+import { gammaLevels, GEX_DEFAULTS, gexMaxInView, gexPanel, gexRegimeText, gexSegments, gexSettings, gexStrikeTip, strikeIndexOf } from "./gex";
 
 describe("gamma exposure helpers", () => {
   it("places spot between strikes", () => {
@@ -26,5 +26,34 @@ describe("gamma exposure helpers", () => {
     const tip = gexStrikeTip({ strike: 245, call_gex: 1.2e6, put_gex: -3.4e5, net_gex: 8.6e5, call_oi: 1234, put_oi: 567 });
     expect(tip).toContain("Strike $245.00");
     expect(tip.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim()).toBe("Strike $245.00 Call GEX 1.2M Put GEX -340.0K Net 860.0K Call OI / put OI 1,234 / 567");
+  });
+
+  const strike = (k: number, call: number, put: number) => ({ strike: k, call_gex: call, put_gex: put, net_gex: call + put, call_oi: 1, put_oi: 1 });
+
+  it("sizes the chart's GEX panel rows by the closest strikes and its bars by the largest GEX in view", () => {
+    const p = gexPanel({ strikes: [strike(110, 5, -1), strike(100, 2, -8), strike(102.5, 1, 0)] })!;
+    expect(p.strikes.map((s) => s.strike)).toEqual([100, 102.5, 110]);
+    expect(p.step).toBe(2.5);
+    expect(gexMaxInView(p, 0, 1000)).toBe(8);
+    expect(gexMaxInView(p, 102, 111)).toBe(5);       // 100's row (98.75–101.25) is out of view
+    expect(gexMaxInView(p, 101, 103)).toBe(8);       // ...and in it again: rows count from their half-step edge
+    expect(gexMaxInView(p, 104, 108)).toBe(0);
+    expect(gexPanel({ strikes: [strike(100, 1, -1)] })!.step).toBe(1);
+    expect(gexPanel({ strikes: [] })).toBeNull();
+  });
+
+  it("draws call GEX right of the centre line and put GEX left of it", () => {
+    expect(gexSegments(strike(100, 4, -8), 500, 60, 8)).toEqual({ call: [500, 530], put: [440, 500] });
+    expect(gexSegments(strike(100, 0, 0), 500, 60, 0)).toEqual({ call: [500, 500], put: [500, 500] });
+  });
+
+  it("labels the walls and the flip, leaving out the ones without a value", () => {
+    const wall = (strike: number) => ({ strike, gex: 1 });
+    expect(gammaLevels({ call_wall: wall(745), put_wall: wall(732.5), flip: 738.2 })).toEqual([
+      { kind: "call", price: 745, label: "Call wall 745" },
+      { kind: "put", price: 732.5, label: "Put wall 732.5" },
+      { kind: "flip", price: 738.2, label: "Flip 738.20" },
+    ]);
+    expect(gammaLevels({ call_wall: null, put_wall: wall(735), flip: null })).toEqual([{ kind: "put", price: 735, label: "Put wall 735" }]);
   });
 });

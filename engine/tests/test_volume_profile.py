@@ -87,6 +87,25 @@ async def test_live_built_bars_are_included(tmpdb, monkeypatch):
     assert p["sources"] == ["ibkr", "live"]
 
 
+async def test_a_window_of_the_range_profiles_only_its_bars(tmpdb):
+    store_session()
+    late = minute(ny(2026, 11, 17, 11, 0), 300, 302, 1000)               # a busy half hour at a higher price
+    repo.store("AAPL", "1m", [minute(ny(2026, 11, 17, 11, 0) + timedelta(minutes=i), 300, 302, 1000) for i in range(30)],
+               [(ny(2026, 11, 17, 11, 0), ny(2026, 11, 17, 11, 30))], "ibkr", None, NOW, NOW - intraday.RETENTION["1m"])
+    whole = await service.profile("AAPL", "1d", now=NOW)
+    assert whole["bars"] == 120 and whole["poc"] > 300
+    early = await service.profile("AAPL", "1d", now=NOW, end=ny(2026, 11, 17, 10, 59).isoformat())
+    assert (early["bars"], early["start"], early["end"]) == (90, ny(2026, 11, 17, 9, 30), ny(2026, 11, 17, 10, 59))
+    assert early["bins"][-1]["high"] == 202 and 200 < early["poc"] < 202
+    tail = await service.profile("AAPL", "1d", now=NOW, start=late.ts.isoformat().replace("+00:00", "Z"))
+    assert tail["bars"] == 30 and tail["bins"][0]["low"] == 300 and tail["total_volume"] == pytest.approx(30_000)
+    assert (await service.profile("AAPL", "1d", now=NOW, start="2026-11-18T00:00:00Z"))["bins"] == []
+    days = await service.profile("AAPL", "6m", now=NOW, start="2026-11-02", end="2026-11-06")
+    assert days["bars"] == 5 and (days["start"], days["end"]) == (date(2026, 11, 2), date(2026, 11, 6))
+    with pytest.raises(BadRequest):
+        await service.profile("AAPL", "1d", now=NOW, start="yesterday")
+
+
 async def test_long_ranges_use_daily_bars_and_say_it_is_approximate(tmpdb):
     p = await service.profile("AAPL", "6m", now=NOW)
     assert (p["interval"], p["approximate"], p["extended"], p["missing"]) == ("1d", True, False, [])

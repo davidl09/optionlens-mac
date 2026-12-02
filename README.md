@@ -311,15 +311,31 @@ interest updates once a day (intraday 0DTE flow is not in it), and only the stor
 ## Volume profile
 
 Symbol → Chart → **Volume profile** (a toggle chip beside the SMAs, off until you turn it on; the choice is remembered)
-draws the volume traded at each price over the range shown as horizontal bars on the price axis, anchored to the
-plot's right edge under the candles: the **POC** (point of control, the price with the most volume) as a solid line
-and the **value area** (VAL–VAH, the band around the POC holding 70% of the volume) as dashed lines, its bins drawn
-stronger. Each bar's volume is spread evenly over its low–high into 60 equal price bins; green/red splits it by bars
-closing up / down (a buy/sell proxy, not trades at the bid or ask). Hovering the profile adds the bin's price range,
-volume and share of the total to the tooltip. It is built from the finest bars stored for the whole range, whatever
-interval the chart shows: 1-minute bars for 1D and 5D, 5-minute for 1M, 15-minute for 3M (extended hours with the
-chart's toggle; the minutes built from live quotes included, refreshed every minute while live), and daily bars from
-6M on (approximate: a day's volume spread over its whole range). `GET /api/symbol/{sym}/volume-profile?range=…`.
+draws the volume traded at each price over the part of the range in view as horizontal bars in a panel right of the
+price plot (after the latest candle), on the same price axis: the **POC** (point of control, the price with the most
+volume) as a solid line and the **value area** (VAL–VAH, the band around the POC holding 70% of the volume) as dashed
+lines across the plot, its bins drawn stronger. Each bar's volume is spread evenly over its low–high into 60 equal
+price bins; green/red splits it by bars closing up / down (a buy/sell proxy, not trades at the bid or ask). Hovering a
+row shows the bin's price range, volume and share of the total. Zooming or panning the chart (the slider, the wheel or
+a drag) recomputes it from the bars in view once the zoom settles; the note under the chart names the window. It is
+built from the finest bars stored for the range, whatever interval the chart shows: 1-minute bars for 1D and 5D,
+5-minute for 1M, 15-minute for 3M (extended hours with the chart's toggle; the minutes built from live quotes
+included, refreshed every minute while live), and daily bars from 6M on (approximate: a day's volume spread over its
+whole range). `GET /api/symbol/{sym}/volume-profile?range=…&start=…&end=…`.
+
+## Gamma overlays on the chart
+
+Symbol → Chart → **Gamma exposure** draws the dealers' gamma exposure by strike in a second panel beside the price
+axis (right of the volume profile when both are on): call GEX right of the panel's centre line, put GEX left of it, in
+the Gamma exposure page's colours, the longest bar being the largest GEX among the strikes in view; hovering a row
+shows the strike, call / put / net GEX and the open interest. **Gamma levels** draws the call wall, put wall and gamma
+flip as dash-dot lines across the price plot, labelled at its right edge ("Call wall 250", "Put wall 215", "Flip
+226.10"); a level outside the price range in view is not drawn (it never stretches the price axis), and one the
+engine has no value for is left out. Both use the Gamma exposure page's settings for the symbol (expiries, strike
+range, walls rule) when that page has been opened, else its defaults (all expiries, ±15%, support / resistance), and
+follow the live price like that page. A symbol without an option chain gets a one-line note instead. Intraday
+ranges also have a **VWAP** chip (on by default) that shows or hides the session VWAP line. These chips are kept per
+ticker while you stay on the symbol (docs/ticker-state.md).
 
 ## IV/HV z-score
 

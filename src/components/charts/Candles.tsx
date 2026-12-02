@@ -1,14 +1,19 @@
 // Candlestick + volume (two stacked grids sharing one category axis), SMA overlays, event markers. One category per
 // bar, so nights and weekends take no room on intraday charts; marked gaps (empty categories, shaded and labelled)
-// show holes that should not be collapsed. Optionally a volume profile (volume at price) anchored to the price plot's
-// right edge on the price axis itself, under the candles, with its POC and value area lines.
-import { useCallback, useMemo, useRef } from "react";
-import type * as echarts from "echarts/core";
+// show holes that should not be collapsed. Optionally, in panels right of the price plot on its price axis (shared
+// scale and zoom): the volume profile (volume at price) with its POC and value area lines, and the gamma exposure by
+// strike; and the gamma levels (call / put walls, flip) across the plot.
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import type { Bar } from "../../api/types";
+import { chartWindow, type ChartWindow, zoomIndices } from "../../lib/chartWindow";
 import { fmt } from "../../lib/format";
-import { binAt, binSegments, binText, inProfileArea, levelLabels, type ProfileOverlay } from "../../lib/volumeProfile";
-import { EChart, type Palette, usePalette } from "./EChart";
+import type { GammaLevel, GexPanel } from "../../lib/gex";
+import { sideLayout, type SidePanel } from "../../lib/priceSide";
+import { levelLabels, type ProfileOverlay } from "../../lib/volumeProfile";
+import { useMoney } from "../Money";
+import { EChart, usePalette } from "./EChart";
 import { axisStyle, legendStyle, tooltipStyle } from "./common";
+import { gammaLevelsSeries, gexPanelSeries, profilePanelSeries } from "./priceSide";
 
 export interface ChartMarker { date: string; kind: "E" | "D"; label: string }
 
@@ -22,6 +27,8 @@ export interface CandleBar { open: number; high: number; low: number; close: num
  * SMA lines; markers by category index; gaps. */
 export interface CandleSeries {
   labels: string[];
+  /** Each category's time (a bar's start; a date for daily bars): what a window of the chart is told in. */
+  times: string[];
   titles: string[];
   bars: (CandleBar | null)[];
   smas: { label: string; length: SmaLength; values: (number | null)[] }[];
@@ -47,7 +54,7 @@ export function dailySeries(bars: Bar[], smas: readonly SmaLength[], markers: Ch
   const dates = bars.map((b) => b.date);
   const index = new Map(dates.map((d, i) => [d, i]));
   return {
-    labels: dates, titles: dates, bars,
+    labels: dates, titles: dates, times: dates, bars,
     smas: smasWithData(bars, smas).map((n) => ({ label: `SMA ${n}`, length: n, values: smaSeries(bars, n) })),
     markers: markers.flatMap((m) => {
       const i = index.get(m.date) ?? dates.findIndex((d) => d >= m.date);
@@ -56,52 +63,39 @@ export function dailySeries(bars: Bar[], smas: readonly SmaLength[], markers: Ch
   };
 }
 
-type ProfileBin = ProfileOverlay["bins"][number];
-interface RenderParams { coordSys: { x: number; y: number; width: number; height: number } }
-interface RenderApi { value: (dim: number) => number; coord: (v: [number, number]) => [number, number] }
+/** How long the zoom rests before the window in view is reported (dragging the slider reports once, at its end). */
+const WINDOW_SETTLE_MS = 200;
 
-/** The profile on the price grid: a custom series on its own hidden 0..1 x axis (so the bars' zoom never filters it)
- * whose y dimension is empty (so it never widens the price axis), drawn from the grid's right edge under the candles
- * and clipped to the grid; levels as mark lines (hidden when outside the axis). */
-function profileSeries(o: ProfileOverlay, p: Palette) {
-  const labels = levelLabels(o);
-  const level = (y: number, name: string, color: string, type: "solid" | "dashed") => ({
-    yAxis: y, name, lineStyle: { color, type, width: type === "solid" ? 1.5 : 1 },
-    label: { formatter: "{b}", position: "insideEndTop", color, fontSize: 10, fontWeight: 600, backgroundColor: p.panel, padding: [1, 3], borderRadius: 2 },
-  });
-  return {
-    name: "Volume profile", type: "custom", xAxisIndex: 2, yAxisIndex: 0, z: 1, clip: true, silent: true,
-    encode: { x: 0, y: 1 }, data: o.bins.map((_, i) => [0, null, i]),
-    renderItem: (params: RenderParams, api: RenderApi) => {
-      const b: ProfileBin = o.bins[api.value(2)];
-      const cs = params.coordSys;
-      const top = api.coord([0, b.high])[1];
-      const bottom = api.coord([0, b.low])[1];
-      const h = Math.max(1, bottom - top - (bottom - top > 3 ? 1 : 0));
-      const seg = binSegments(b, cs.x + cs.width, cs.width);
-      const opacity = b.inValueArea ? 0.45 : 0.22;
-      const rect = ([x0, x1]: [number, number], fill: string) => ({ type: "rect", shape: { x: x0, y: top, width: x1 - x0, height: h }, style: { fill, opacity } });
-      return { type: "group", children: [rect(seg.up, p.up), rect(seg.down, p.down)] };
-    },
-    markLine: {
-      silent: true, symbol: "none", animation: false,
-      data: [level(o.poc, labels.poc, p.accent, "solid"), level(o.vah, labels.vah, p.fg2, "dashed"), level(o.val, labels.val, p.fg2, "dashed")],
-    },
-  };
+interface CandlesProps {
+  series: CandleSeries;
+  height?: number;
+  /** The series updates in place (live candle): the user's zoom is kept across updates. */
+  live?: boolean;
+  /** The volume profile panel (null: none). */
+  profile?: ProfileOverlay | null;
+  /** The gamma exposure by strike panel (null: none). */
+  gex?: GexPanel | null;
+  /** Gamma levels drawn across the plot. */
+  levels?: GammaLevel[];
+  /** The window in view (null: the whole range), once the zoom settles. */
+  onWindow?: (w: ChartWindow | null) => void;
 }
 
-/** `live`: the series updates in place (live candle): the user's zoom is kept across updates. `profile`: the volume
- * profile drawn over the price plot (null: none). */
-export function CandlesVolume({ series, height = 460, live = false, profile = null }: { series: CandleSeries; height?: number; live?: boolean; profile?: ProfileOverlay | null }) {
+/** What is drawn with the candles beside the bars (the page passes it through unchanged). */
+export type PriceOverlays = Pick<CandlesProps, "profile" | "gex" | "levels" | "onWindow">;
+
+export function CandlesVolume({ series, height = 460, live = false, profile = null, gex = null, levels = [], onWindow }: CandlesProps) {
   const p = usePalette();
-  // the profile bin under the pointer (over the profile's area only), read by the tooltip
-  const hovered = useRef<ProfileBin | null>(null);
-  const onPointer = useCallback((c: echarts.ECharts, at: { x: number; y: number } | null) => {
-    hovered.current = null;
-    if (!profile || !at || !c.containPixel({ gridIndex: 0 }, [at.x, at.y])) return;
-    if (!inProfileArea(Number(c.convertFromPixel({ xAxisIndex: 2 }, at.x)))) return;
-    hovered.current = binAt(profile, Number(c.convertFromPixel({ yAxisIndex: 0 }, at.y)));
-  }, [profile]);
+  const money = useMoney();
+  const settle = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(settle.current), []);
+  const windowRef = useRef(onWindow);
+  windowRef.current = onWindow;
+  const times = series.times;
+  const onZoom = useCallback(({ start, end }: { start: number; end: number }) => {
+    clearTimeout(settle.current);
+    settle.current = setTimeout(() => windowRef.current?.(chartWindow(times, ...zoomIndices(times.length, start, end))), WINDOW_SETTLE_MS);
+  }, [times]);
   const option = useMemo(() => {
     const { labels, titles, bars, smas } = series;
     const lines = series.lines ?? [];
@@ -118,6 +112,8 @@ export function CandlesVolume({ series, height = 460, live = false, profile = nu
         label: { color: "#fff", fontSize: 10, fontWeight: 600, formatter: m.kind, offset: [0, m.kind === "E" ? 0 : 3] },
       };
     });
+    const side = sideLayout([...(profile ? ["profile" as SidePanel] : []), ...(gex ? ["gex" as SidePanel] : [])]);
+    const right = 16 + side.reserve;
     return {
       animation: false,
       legend: legend.length ? { ...legendStyle(p), data: legend } : undefined,
@@ -126,22 +122,22 @@ export function CandlesVolume({ series, height = 460, live = false, profile = nu
         formatter: (items: { dataIndex: number }[]) => {
           const i = items[0]?.dataIndex ?? -1;
           const b = bars[i];
-          const at = profile && hovered.current ? `<div class="vp-tip"><b>Volume at price</b><br/>${binText(profile, hovered.current)}</div>` : "";
-          if (!b) return `${titles[i] ?? ""}${at}`;
+          if (!b) return titles[i] ?? "";
           const prev = bars[i - 1];
           const chg = prev ? b.close / prev.close - 1 : null;
-          return `<b>${titles[i]}</b><br/>O ${fmt(b.open, "num2")} H ${fmt(b.high, "num2")}<br/>L ${fmt(b.low, "num2")} C ${fmt(b.close, "num2")}<br/>Chg ${fmt(chg, "pct_signed")} · Vol ${fmt(b.volume, "int")}${at}`;
+          return `<b>${titles[i]}</b><br/>O ${fmt(b.open, "num2")} H ${fmt(b.high, "num2")}<br/>L ${fmt(b.low, "num2")} C ${fmt(b.close, "num2")}<br/>Chg ${fmt(chg, "pct_signed")} · Vol ${fmt(b.volume, "int")}`;
         },
       },
       axisPointer: { link: [{ xAxisIndex: [0, 1] }] },
       grid: [
-        { left: 8, right: 16, top: 30, height: "62%", containLabel: true },
-        { left: 8, right: 16, top: "76%", bottom: 34, containLabel: true },
+        { left: 8, right, top: 30, height: "62%", containLabel: true },
+        { left: 8, right, top: "76%", bottom: 34, containLabel: true },
       ],
       xAxis: [
         { type: "category", data: labels, ...axisStyle(p), axisLabel: { show: false }, splitLine: { show: false }, boundaryGap: true },
         { type: "category", data: labels, gridIndex: 1, ...axisStyle(p), splitLine: { show: false }, boundaryGap: true },
-        ...(profile ? [{ type: "value", gridIndex: 0, min: 0, max: 1, show: false, axisPointer: { show: false } }] : []),
+        // the side panels' (priceSide.PANEL_X_AXIS): placed by pixels, outside the bars' zoom
+        ...(side.reserve ? [{ type: "value", gridIndex: 0, min: 0, max: 1, show: false, axisPointer: { show: false } }] : []),
       ],
       yAxis: [
         { type: "value", scale: true, ...axisStyle(p, "money") },
@@ -183,17 +179,19 @@ export function CandlesVolume({ series, height = 460, live = false, profile = nu
             return i === mid ? { value: 1, label: { show: true, formatter: g.label, rotate: 90, position: "inside", color: p.fg2, fontSize: 10, opacity: 1 } } : 1;
           }),
         }] : []),
-        ...(profile ? [profileSeries(profile, p)] : []),
+        ...(levels.length ? [gammaLevelsSeries(levels, p)] : []),
+        ...(profile && side.at.profile ? [profilePanelSeries(profile, side.at.profile, p)] : []),
+        ...(gex && side.at.gex ? [gexPanelSeries(gex, side.at.gex, p, money)] : []),
       ],
     };
-  }, [p, series, profile]);
+  }, [p, money, series, profile, gex, levels]);
   const shown = series.bars.flatMap((b, i) => (b ? [i] : []));
   const n = shown.length;
   const li = shown[n - 1];
   const last = li === undefined ? null : series.bars[li];
   return (
     <>
-      <EChart option={option} height={height} keepZoom={live} ariaLabel="Price candlestick chart with volume" onPointer={profile ? onPointer : undefined} />
+      <EChart option={option} height={height} keepZoom={live} ariaLabel="Price candlestick chart with volume" onZoom={onWindow ? onZoom : undefined} />
       {last && (
         <p className="sr-only chart-summary" data-bars={n} data-gaps={series.gaps?.length ?? 0}>
           {n} bars; last bar {series.titles[li]}: open {fmt(last.open, "num2")}, high {fmt(last.high, "num2")}, low {fmt(last.low, "num2")},
@@ -205,6 +203,8 @@ export function CandlesVolume({ series, height = 460, live = false, profile = nu
           Volume profile: {Object.values(levelLabels(profile)).join(", ")}
         </p>
       )}
+      {gex && <p className="sr-only gex-summary" data-strikes={gex.strikes.length}>Gamma exposure by strike: {gex.strikes.length} strikes</p>}
+      {levels.length > 0 && <p className="sr-only gamma-summary">Gamma levels: {levels.map((l) => l.label).join(", ")}</p>}
     </>
   );
 }

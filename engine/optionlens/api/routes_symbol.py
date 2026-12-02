@@ -56,12 +56,13 @@ async def bars(sym: str = Sym, range: BarsRange = "1y", interval: Interval | Non
 
 @router.get("/volume-profile")
 async def volume_profile_(sym: str = Sym, range: BarsRange = "1d", extended: bool = False,
-                          bins: int = volume_profile.DEFAULT_BINS):
+                          bins: int = volume_profile.DEFAULT_BINS, start: str | None = None, end: str | None = None):
     """Volume at price (VolumeProfile) over `range` in `bins` (10..200) equal price bins: volume per bin (each bar's
     volume spread evenly over its low-high range), the point of control and the 70% value area. 1d/5d from 1m bars,
     1m from 5m, 3m from 15m (regular hours unless `extended`, live-built bars included); 6m and longer from daily bars
-    (`approximate`)."""
-    return ApiJSON(await volume_profile.profile(sym, range, extended, bins))
+    (`approximate`). `start` / `end` (ISO times; dates for daily ranges; either optional): only the bars of that window
+    of the range (the part of a chart in view)."""
+    return ApiJSON(await volume_profile.profile(sym, range, extended, bins, start=start, end=end))
 
 
 def _literal(value: str, allowed) -> str:

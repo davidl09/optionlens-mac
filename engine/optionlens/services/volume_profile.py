@@ -6,11 +6,14 @@ the profile does not change with the chart's interval: 1m bars for 1d and 5d (ke
 after the source's newest one, regular hours unless extended). Ranges from 6m on use daily bars: a day's volume spread
 over its whole range is a coarse approximation (`approximate`). Intraday spans no engine-side source could fill come
 back as `missing`, as from /bars, so the desktop app can ask the IBKR bridge for them.
+
+`start` / `end` narrow it to the bars of a window of the range (the part of the chart in view): bars starting at or
+after `start` and at or before `end` (ISO times for intraday ranges, dates for daily ones; either may be left open).
 """
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from ..analytics import volume_profile as vp
 from . import context as ctx
@@ -35,9 +38,28 @@ def _daily_rows(symbol: str, rng: str) -> tuple[str, list[dict]]:
              "volume": b.volume} for b in ctx.load_bars(sym, range_start(rng))]
 
 
+def _bound(value: str | None, daily: bool) -> datetime | date | None:
+    if value is None or value == "":
+        return None
+    try:
+        if daily:
+            return date.fromisoformat(value[:10])
+        t = datetime.fromisoformat(value)
+    except ValueError:
+        raise BadRequest(f"start / end must be ISO {'dates' if daily else 'times'}: {value!r}") from None
+    return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+
+
+def _within(rows: list[dict], key: str, start: str | None, end: str | None) -> list[dict]:
+    """The rows whose `key` (their start) lies in [start, end]."""
+    daily = key == "date"
+    a, b = _bound(start, daily), _bound(end, daily)
+    return [r for r in rows if (a is None or r[key] >= a) and (b is None or r[key] <= b)]
+
+
 async def profile(symbol: str, rng: str, extended: bool = False, bins: int = DEFAULT_BINS,
-                  now: datetime | None = None) -> dict:
-    """VolumeProfile (types.ts) of `symbol` over `rng`, in `bins` equal price bins."""
+                  now: datetime | None = None, start: str | None = None, end: str | None = None) -> dict:
+    """VolumeProfile (types.ts) of `symbol` over `rng` (or its `start`..`end` window), in `bins` equal price bins."""
     if rng not in INTRADAY_INTERVAL and rng not in RANGES:
         raise BadRequest(f"range must be one of {', '.join(dict.fromkeys([*INTRADAY_INTERVAL, *RANGES]))}")
     if not vp.MIN_BINS <= bins <= vp.MAX_BINS:
@@ -53,6 +75,7 @@ async def profile(symbol: str, rng: str, extended: bool = False, bins: int = DEF
         sym, rows = await asyncio.to_thread(_daily_rows, symbol, rng)
         meta = {"interval": "1d", "approximate": True, "extended": False, "sources": [], "missing": [], "problem": None}
     key = "date" if meta["interval"] == "1d" else "ts"
+    rows = _within(rows, key, start, end)
     return {"symbol": sym, "range": rng, **meta, "bars": len(rows), "start": rows[0][key] if rows else None,
             "end": rows[-1][key] if rows else None, "value_area_share": vp.VALUE_AREA_SHARE,
             **await asyncio.to_thread(_of, rows, bins)}

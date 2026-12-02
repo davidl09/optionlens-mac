@@ -141,7 +141,9 @@ CURATED: dict[str, Curated] = {
                                                     "volume spread evenly over its low-high; up/down = bar closed "
                                                     "at/above vs below its open, a buy/sell proxy). Built from 1m bars "
                                                     "(1d, 5d), 5m (1m), 15m (3m), live-built bars included; daily bars "
-                                                    "from 6m on, `approximate` true. `missing` = intraday spans not "
+                                                    "from 6m on, `approximate` true. start/end (ISO times, dates for "
+                                                    "daily ranges; optional): only the bars of that window of the "
+                                                    "range. `missing` = intraday spans not "
                                                     f"stored. {U_PRICE}"),
     "GET /api/symbol/{sym}/price-action": Curated("symbol_price_action", f"Daily moves (newest first), gap and "
                                                   f"intraday vs overnight statistics. {U_PRICE} {U_FRAC}"),

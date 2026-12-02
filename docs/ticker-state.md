@@ -21,6 +21,9 @@ symbol gets a new, empty memory. Each tab route is wrapped in `<TabView tab=…>
   remembered one. URL state stays in the URL, so the current view reported to agents (INTEGRATION.md §10) still
   shows it.
 
+A tab can read another tab's remembered query with **`useTabQuery(tab)`** (empty when it has none): the chart's gamma
+overlays use the Gamma exposure tab's settings that way.
+
 The calculator's legs stay in `LegsProvider` (`src/state/legs.tsx`), scoped to the symbol the same way.
 
 ## Inventory
@@ -33,8 +36,10 @@ Control → where it lives → stateful per ticker now? ("table" = the table's s
 | Summary | Top trade ideas table | `table.ideas` (useTabState) | yes |
 | Chart | Range, interval, extended hours | URL `range`, `interval`, `ext` (TabView) | yes |
 | Chart | SMA chips | `smas` (useTabState) | yes |
+| Chart | VWAP chip (intraday, on by default) | `vwap` | yes |
+| Chart | Gamma exposure and Gamma levels chips | `gex`, `gammaLevels` (their GEX settings: the Gamma exposure tab's remembered query) | yes |
 | Chart | Volume profile chip | saved preference `chart.volumeProfile` (all symbols) | unchanged (saved) |
-| Chart | Zoom / pan inside the chart | the chart component | no (resets with the range) |
+| Chart | Zoom / pan inside the chart (and the volume profile's window, which follows it) | the chart component | no (resets with the range) |
 | Price action | Range | URL `range` | yes |
 | Price action | Daily history table | `table.history` | yes |
 | Dividends | Capture and history tables | `table.capture`, `table.dividends` | yes |

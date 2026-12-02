@@ -1,6 +1,7 @@
 // Volume profile on the price chart (symbol → Chart) against a mocked engine: the toggle loads GET /volume-profile for
-// the range shown and draws it on the price axis with its POC / value area levels, and hovering the profile's area adds
-// the bin under the pointer to the tooltip. VP_SHOTS=<dir> also saves screenshots (1D and 5D, dark and light).
+// the range shown and draws it in a panel right of the price plot, on its price axis, with its POC / value area levels;
+// hovering the panel shows the bin's tooltip; zooming the chart reloads it for the bars in view. VP_SHOTS=<dir> also
+// saves screenshots (1D and 5D, dark and light).
 import { expect, type Page, test } from "@playwright/test";
 import { sse, STATUS } from "./mocks/live";
 import { setup } from "./mocks/stream";
@@ -30,21 +31,31 @@ test("the toggle shows the range's volume profile with its levels, and the toolt
   await expect(page.locator(".profile-note")).toContainText("a buy/sell proxy");
   expect(asked).toEqual(["?range=1d&extended=0"]);
 
-  // hover the profile's area (the plot's right part) at the POC's height: the tooltip names that bin
+  // hover the panel (right of the plot) at the POC's height: the tooltip names that bin
   const canvas = page.locator(".echart canvas").first();
   const box = (await canvas.boundingBox())!;
-  // the price axis' pixel for the POC: found by moving down the plot's right edge until the tooltip names the POC bin
   const pocBin = p.bins.reduce((a, b) => (b.volume > a.volume ? b : a));
   const want = `${num2(pocBin.low)}–${num2(pocBin.high)} · Vol `;
-  let found = false;
-  for (let y = box.y + 35; y < box.y + box.height * 0.65 && !found; y += 2) {
-    await page.mouse.move(box.x + box.width - 60, y);
-    const tip = await page.locator(".vp-tip").textContent({ timeout: 200 }).catch(() => null);
-    found = !!tip && tip.includes(want);
+  const panelX = box.x + box.width - 16 - 10;                                     // inside the panel, near its right end
+  const vpTip = () => page.locator(".vp-tip").textContent({ timeout: 200 }).catch(() => null);
+  let pocY = -1;
+  for (let y = box.y + 35; y < box.y + box.height * 0.65 && pocY < 0; y += 2) {
+    await page.mouse.move(panelX, y);
+    const tip = await vpTip();
+    if (tip && tip.includes(want)) pocY = y;
   }
-  expect(found).toBe(true);
+  expect(pocY).toBeGreaterThan(0);
   await expect(page.locator(".vp-tip")).toContainText(/Volume at price.*\(\d+\.\d+%\)/);
-  // over the candles (left part) the tooltip has no profile line
+  // the panel is right of the last candle, not over it: moving left along the POC row, the bin's tooltip ends at the
+  // panel's left edge; just left of that (past the gap) is the plot, whose tooltip is the last bar's
+  let panelLeft = panelX;
+  while (panelLeft > box.x && (await vpTip())?.includes(want)) { panelLeft -= 2; await page.mouse.move(panelLeft, pocY); }
+  expect(panelLeft).toBeLessThan(panelX - 100);                                   // the panel is ~120 px wide
+  const lastTitle = /last bar (.+?):/.exec((await page.locator(".chart-summary").textContent())!)![1];
+  await page.mouse.move(panelLeft - 14, pocY);
+  await expect(page.locator(".echart").first().getByText(lastTitle)).toBeVisible();
+  await expect(page.locator(".vp-tip")).toHaveCount(0);
+  // over the candles the tooltip has no profile line
   await page.mouse.move(box.x + box.width * 0.3, box.y + box.height * 0.3);
   await expect(page.locator(".vp-tip")).toHaveCount(0);
 
@@ -60,6 +71,43 @@ test("the toggle shows the range's volume profile with its levels, and the toolt
   await chip(page).click();
   await expect(page.locator(".profile-summary")).toHaveCount(0);
   await expect(page.locator(".profile-note")).toHaveCount(0);
+  expect(live.errors).toEqual([]);
+});
+
+test("zooming the chart profiles only the bars in view", async ({ page }) => {
+  const live = await setup(page);
+  live.serve(sse("status", STATUS.closed));
+  const asked: string[] = [];
+  page.on("request", (r) => { if (r.url().includes("/volume-profile")) asked.push(new URL(r.url()).search); });
+  await page.goto("/s/AAPL/chart?range=1d");
+  await chip(page).click();
+  const whole = volumeProfile("AAPL", "1d", false);
+  const text = (v: typeof whole) => `Volume profile: POC ${num2(v.poc!)}, VAH ${num2(v.value_area_high!)}, VAL ${num2(v.value_area_low!)}`;
+  await expect(page.locator(".profile-summary")).toHaveText(text(whole));
+  expect(asked).toEqual(["?range=1d&extended=0"]);
+
+  // zoom into the last part of the day (the wheel over the plot's right end): one request, once the zoom settles
+  const box = (await page.locator(".echart canvas").first().boundingBox())!;
+  await page.mouse.move(box.x + box.width - 16 - 120 - 10 - 8, box.y + box.height * 0.3);
+  for (let i = 0; i < 8; i++) await page.mouse.wheel(0, -200);
+  await expect.poll(() => asked.length).toBe(2);
+  const q = new URLSearchParams(asked[1]);
+  const start = q.get("start");
+  expect(start).toMatch(/^2026-.*T/);
+  const bars = Number(/^(\d+) bars/.exec((await page.locator(".chart-summary").textContent())!)![1]);
+  const windowed = volumeProfile("AAPL", "1d", false, start, q.get("end"));
+  expect(windowed.bars).toBeLessThan(bars / 2);                                 // the last part of the day only
+  await expect(page.locator(".profile-summary")).toHaveText(text(windowed));
+  expect(text(windowed)).not.toBe(text(whole));
+  await expect(page.locator(".profile-note")).toContainText(`Volume profile from 1m bars in view (`);
+  await expect(page.locator(".profile-note")).toContainText(`POC ${num2(windowed.poc!)} · value area ${num2(windowed.value_area_low!)}–${num2(windowed.value_area_high!)}`);
+  await page.waitForTimeout(500);
+  expect(asked).toHaveLength(2);                                                // settled: no more requests
+
+  // another range starts unzoomed: the whole range again
+  await radio(page, "Range", "5D").click();
+  await expect(page.locator(".profile-summary")).toHaveText(text(volumeProfile("AAPL", "5d", false)));
+  expect(asked.at(-1)).toBe("?range=5d&extended=0");
   expect(live.errors).toEqual([]);
 });
 

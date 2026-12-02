@@ -50,11 +50,21 @@ export function intradayBars(sym: string, interval: IntradayInterval, range: Int
  * on, POC and the 70% value area grown by pairs of bins. Intraday from the range's default chart interval (the engine
  * uses its finest stored bars; here each interval is its own random walk, so the chart's bars keep the levels in
  * view). */
-export function volumeProfile(sym: string, range: string, extended: boolean): VolumeProfile {
+export function volumeProfile(sym: string, range: string, extended: boolean, start: string | null = null, end: string | null = null): VolumeProfile {
   const intervals: Record<string, IntradayInterval> = { "1d": "1m", "5d": "5m", "1m": "15m", "3m": "1h" };
   const interval = intervals[range];
-  const rows: { open: number; high: number; low: number; close: number; volume: number | null }[] = interval
+  const all: { open: number; high: number; low: number; close: number; volume: number | null; ts?: string; date?: string }[] = interval
     ? intradayBars(sym, interval, range as IntradayRange, extended).bars : bars(sym, range);
+  // the window: bars starting in [start, end] (times compared as instants, dates as strings)
+  const at = (r: { ts?: string; date?: string }) => (r.ts ? Date.parse(r.ts) : r.date!);
+  const bound = (v: string | null) => (v === null ? null : interval ? Date.parse(v) : v.slice(0, 10));
+  const [a, b] = [bound(start), bound(end)];
+  const rows = all.filter((r) => (a === null || at(r) >= a) && (b === null || at(r) <= b));
+  const meta = { symbol: sym, range, extended: interval ? extended : false, interval: interval ?? "1d", approximate: !interval, bars: rows.length,
+    sources: interval ? ["questrade" as const] : [], missing: [], problem: null, value_area_share: 0.7 };
+  if (!rows.length) {
+    return { ...meta, start: null, end: null, bins: [], total_volume: 0, bin_size: null, poc: null, value_area_high: null, value_area_low: null, value_area_volume: null };
+  }
   const n = 60;
   const lo = Math.min(...rows.map((r) => r.low));
   const hi = Math.max(...rows.map((r) => r.high));
@@ -79,11 +89,10 @@ export function volumeProfile(sym: string, range: string, extended: boolean): Vo
     if (above >= below) { last = Math.min(n - 1, last + 2); inside += above; } else { first = Math.max(0, first - 2); inside += below; }
   }
   return {
-    symbol: sym, range, extended: interval ? extended : false, interval: interval ?? "1d", approximate: !interval, bars: rows.length,
-    start: null, end: null, sources: interval ? ["questrade"] : [], missing: [], problem: null,
+    ...meta, start: rows[0].ts ?? rows[0].date!, end: rows[rows.length - 1].ts ?? rows[rows.length - 1].date!,
     bins: vol.map((v, i) => ({ low: lo + i * size, high: lo + (i + 1) * size, volume: v, up_volume: up[i], down_volume: down[i] })),
     total_volume: total, bin_size: size, poc: lo + (poc + 0.5) * size, value_area_high: lo + (last + 1) * size, value_area_low: lo + first * size,
-    value_area_volume: vol.slice(first, last + 1).reduce((a, b) => a + b, 0), value_area_share: 0.7,
+    value_area_volume: vol.slice(first, last + 1).reduce((a, b) => a + b, 0),
   };
 }
 

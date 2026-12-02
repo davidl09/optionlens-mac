@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { VolumeProfile } from "../api/types";
-import { binAt, binSegments, binText, inProfileArea, levelLabels, PROFILE_WIDTH, profileOverlay } from "./volumeProfile";
+import { binSegments, binText, levelLabels, profileOverlay } from "./volumeProfile";
 
 const bin = (low: number, volume: number, up: number) => ({ low, high: low + 0.5, volume, up_volume: up, down_volume: volume - up });
 const PROFILE: VolumeProfile = {
@@ -23,27 +23,12 @@ describe("volume profile overlay", () => {
     expect(profileOverlay({ ...PROFILE, bins: [], total_volume: 0, poc: null, value_area_high: null, value_area_low: null })).toBeNull();
   });
 
-  it("finds the bin at a price (an edge belongs to the bin above it; the top edge to the last bin)", () => {
+  it("fills its panel from the left: up volume next to the price plot, down volume beyond", () => {
     const o = profileOverlay(PROFILE)!;
-    expect(binAt(o, 100.2)?.low).toBe(100);
-    expect(binAt(o, 100.5)?.low).toBe(100.5);
-    expect(binAt(o, 102)?.low).toBe(101.5);
-    expect(binAt(o, 99.99)).toBeNull();
-    expect(binAt(o, 102.01)).toBeNull();
-  });
-
-  it("anchors the bars to the right edge: up volume next to it, down volume beyond", () => {
-    const o = profileOverlay(PROFILE)!;
-    const width = 800, right = 1000, longest = width * PROFILE_WIDTH;   // 200 px
-    expect(binSegments(o.bins[1], right, width)).toEqual({ up: [1000 - 150, 1000], down: [1000 - 200, 1000 - 150] });
-    expect(binSegments(o.bins[2], right, width)).toEqual({ up: [1000, 1000], down: [1000 - longest / 2, 1000] });
-    expect(binSegments(o.bins[3], right, width)).toEqual({ up: [1000 - 150, 1000], down: [1000 - 150, 1000 - 150] });
-  });
-
-  it("is hovered over the right part of the plot only", () => {
-    expect(inProfileArea(0.9)).toBe(true);
-    expect(inProfileArea(1 - PROFILE_WIDTH)).toBe(true);
-    expect(inProfileArea(0.5)).toBe(false);
+    const left = 1000, width = 200;   // the longest bin (bins[1]) fills the panel
+    expect(binSegments(o.bins[1], left, width)).toEqual({ up: [1000, 1150], down: [1150, 1200] });
+    expect(binSegments(o.bins[2], left, width)).toEqual({ up: [1000, 1000], down: [1000, 1100] });
+    expect(binSegments(o.bins[3], left, width)).toEqual({ up: [1000, 1150], down: [1150, 1150] });
   });
 
   it("formats the hover line and the level labels", () => {
