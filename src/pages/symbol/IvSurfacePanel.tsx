@@ -12,6 +12,7 @@ import { cellText, isClickable, MODE_OPTIONS, ROW_OPTIONS, rowLabel, scaleKind, 
 import { contractKey, heldQty, useLegs } from "../../state/legs";
 import { useViewDetails } from "../../state/view";
 import { LegToast, shortDate, type LegChange } from "./shared";
+import { useTabState } from "../../state/tabState";
 
 const rowHeight = (n: number) => (n <= 20 ? 24 : 18);
 
@@ -72,8 +73,8 @@ function SurfaceBody({ s, sym }: { s: IvSurface; sym: string }) {
 }
 
 export function IvSurfacePanel({ sym }: { sym: string }) {
-  const [rows, setRows] = useState<SurfaceRows>("delta");
-  const [mode, setMode] = useState<SurfaceMode>("iv");
+  const [rows, setRows] = useTabState<SurfaceRows>("surface.rows", "delta");
+  const [mode, setMode] = useTabState<SurfaceMode>("surface.colour", "iv");
   const st = useApi(() => api.ivSurface(sym, rows, mode), [sym, rows, mode]);
   useViewDetails({ surface_rows: rows, surface_colour: mode });
   const s = st.data;

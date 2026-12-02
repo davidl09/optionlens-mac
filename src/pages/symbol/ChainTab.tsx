@@ -14,6 +14,7 @@ import { withLiveOption } from "../../live/merge";
 import { contractKey, heldQty, useLegs } from "../../state/legs";
 import { ExpiryPills, LegToast, useQueryValue, useSym, type LegChange } from "./shared";
 import { moneyStyleOf } from "../../lib/markets";
+import { useTabState } from "../../state/tabState";
 
 type Side = "both" | "calls" | "puts";
 type RangeOpt = "10" | "20" | "all";
@@ -185,9 +186,9 @@ function FragmentRow({ spotLine, spot, left, right, children }: { spotLine: bool
 export default function ChainTab() {
   const sym = useSym();
   const [expiry, setExpiry] = useQueryValue("expiry");
-  const [side, setSide] = useState<Side>("both");
-  const [range, setRange] = useState<RangeOpt>("10");
-  const [greeks, setGreeks] = useState(false);
+  const [side, setSide] = useTabState<Side>("side", "both");
+  const [range, setRange] = useTabState<RangeOpt>("strikes", "10");
+  const [greeks, setGreeks] = useTabState("greeks", false);
   const { legs, addLeg, removeContract } = useLegs();
   const held = useMemo(() => heldQty(legs), [legs]);
   const [lastChange, setLastChange] = useState<LegChange | null>(null);

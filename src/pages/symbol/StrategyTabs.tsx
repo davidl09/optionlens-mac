@@ -1,5 +1,5 @@
 // Options group: trade ideas, straddle.
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { api } from "../../api/client";
 import type { ColumnDef, ReportRow, TradeIdea } from "../../api/types";
 import { useApi } from "../../api/useApi";
@@ -10,6 +10,7 @@ import { Async, Card, InfoBox, Segmented } from "../../components/ui";
 import { openInCalculator } from "../../state/legs";
 import { IDEA_COLUMNS, ideasAsRows, shortDate, useSym } from "./shared";
 import { unlimitedCell } from "./SummaryTab";
+import { useTabState } from "../../state/tabState";
 
 type Family = "all" | TradeIdea["family"];
 const FAMILIES: { value: Family; label: string }[] = [
@@ -21,7 +22,7 @@ const FAMILIES: { value: Family; label: string }[] = [
 export function IdeasTab() {
   const sym = useSym();
   const st = useApi(() => api.ideas(sym), [sym]);
-  const [family, setFamily] = useState<Family>("all");
+  const [family, setFamily] = useTabState<Family>("family", "all");
   const pick = (xs: TradeIdea[]) => ideasAsRows(family === "all" ? xs : xs.filter((x) => x.family === family));
   return (
     <Async state={st}>{(t) => (
@@ -29,10 +30,10 @@ export function IdeasTab() {
         <div className="toolbar"><Segmented label="Strategy family" value={family} onChange={setFamily} options={FAMILIES} /></div>
         <InfoBox>Ideas are drawn from the strategy screeners for {sym}. “Edge” = expected value under 30-day historical volatility (plus the implied move when earnings fall before expiry) ÷ max loss; “win rate” = probability of profit under implied volatility. Edge ideas need a probability of profit of at least 20%; win-rate ideas need a non-negative edge. These are model estimates, not recommendations.</InfoBox>
         <Card title="Ranked by edge (EV under HV ÷ risk)">
-          <DataTable columns={IDEA_COLUMNS} rows={pick(t.by_edge)} rowLink={(r) => openInCalculator(sym, r.leg_list)} renderCell={unlimitedCell} csvName={`${sym}-ideas-edge`} emptyState={family === "all" ? "No ideas: none of the strategy screeners found a candidate in the stored chain." : "No ideas in this family."} />
+          <DataTable stateKey="edge" columns={IDEA_COLUMNS} rows={pick(t.by_edge)} rowLink={(r) => openInCalculator(sym, r.leg_list)} renderCell={unlimitedCell} csvName={`${sym}-ideas-edge`} emptyState={family === "all" ? "No ideas: none of the strategy screeners found a candidate in the stored chain." : "No ideas in this family."} />
         </Card>
         <Card title="Ranked by win rate (PoP)">
-          <DataTable columns={IDEA_COLUMNS} rows={pick(t.by_win_rate)} rowLink={(r) => openInCalculator(sym, r.leg_list)} renderCell={unlimitedCell} csvName={`${sym}-ideas-pop`} emptyState={family === "all" ? "No ideas: none of the strategy screeners found a candidate in the stored chain." : "No ideas in this family."} />
+          <DataTable stateKey="winRate" columns={IDEA_COLUMNS} rows={pick(t.by_win_rate)} rowLink={(r) => openInCalculator(sym, r.leg_list)} renderCell={unlimitedCell} csvName={`${sym}-ideas-pop`} emptyState={family === "all" ? "No ideas: none of the strategy screeners found a candidate in the stored chain." : "No ideas in this family."} />
         </Card>
       </div>
     )}</Async>
@@ -65,7 +66,7 @@ function StraddleBody({ rows, raw, sym }: { rows: ReportRow[]; raw: Awaited<Retu
     <div className="stack">
       <div className="grid-main-side">
         <Card title="ATM straddle by expiry">
-          <DataTable minimal columns={STRADDLE_COLUMNS} rows={rows} rowLink={false} maxHeight={380} />
+          <DataTable stateKey="straddles" minimal columns={STRADDLE_COLUMNS} rows={rows} rowLink={false} maxHeight={380} />
         </Card>
         <Card title="Straddle % of spot">
           <BarChart categories={cats} series={[{ name: "Straddle %", data: raw.rows.map((r) => r.straddle_pct) }]} yFmt="pct" height={320} />

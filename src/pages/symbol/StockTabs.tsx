@@ -22,6 +22,7 @@ import { useMoney } from "../../components/Money";
 import { gapText, layoutGaps, spread, type GapLayout } from "../../lib/chartGaps";
 import { loadPref, savePref } from "../../lib/storage";
 import { levelLabels, profileOverlay, type ProfileOverlay } from "../../lib/volumeProfile";
+import { useTabState } from "../../state/tabState";
 
 /** The candles with today's bar following the live price (at most once a second; only while quotes flow). */
 function LiveDailyCandles({ sym, bars, smas, markers, profile }: { sym: string; bars: Bar[]; smas: SmaLength[]; markers: ChartMarker[]; profile: ProfileOverlay | null }) {
@@ -222,7 +223,7 @@ export function ChartTab() {
   const [extQ, setExt] = useQueryValue("ext", null);
   const view = chartView(rangeQ, intervalQ);
   const extended = extQ === "1";
-  const [smas, setSmas] = useState<SmaLength[]>([50, 200]);
+  const [smas, setSmas] = useTabState<SmaLength[]>("smas", [50, 200]);
   const [profileOn, setProfileOn] = useState(() => loadPref(PROFILE_PREF) === "1");
   const toggleProfile = () => setProfileOn((on) => { savePref(PROFILE_PREF, on ? "0" : "1"); return !on; });
   const prof = useVolumeProfile(sym, view.range, view.kind === "intraday" && extended, profileOn);
@@ -310,7 +311,7 @@ function PriceActionBody({ pa, sym }: { pa: PriceAction; sym: string }) {
       </div>
       <Card title="Cumulative overnight vs intraday return"><LineChart series={series} yFmt="pct_signed" height={240} /></Card>
       <Card title="Daily history">
-        <DataTable columns={PA_COLUMNS} rows={pa.rows as unknown as ReportRow[]} csvName={`${sym}-price-action`} rowLink={false} maxHeight={520} />
+        <DataTable stateKey="history" columns={PA_COLUMNS} rows={pa.rows as unknown as ReportRow[]} csvName={`${sym}-price-action`} rowLink={false} maxHeight={520} />
       </Card>
     </div>
   );
@@ -376,10 +377,10 @@ export function DividendsTab() {
             { label: "Win rate", value: d.capture_stats.win_rate, fmt: "pct" },
             { label: "Avg recovery (days)", value: d.capture_stats.avg_recovery_days, fmt: "num" },
           ]} />
-          <DataTable columns={CAPTURE_COLUMNS} rows={d.capture as unknown as ReportRow[]} csvName={`${sym}-dividend-capture`} rowLink={false} maxHeight={360} />
+          <DataTable stateKey="capture" columns={CAPTURE_COLUMNS} rows={d.capture as unknown as ReportRow[]} csvName={`${sym}-dividend-capture`} rowLink={false} maxHeight={360} />
         </Card>
         <Card title="History">
-          <DataTable columns={DIV_COLUMNS} rows={d.history as unknown as ReportRow[]} csvName={`${sym}-dividends`} rowLink={false} maxHeight={420} />
+          <DataTable stateKey="dividends" columns={DIV_COLUMNS} rows={d.history as unknown as ReportRow[]} csvName={`${sym}-dividends`} rowLink={false} maxHeight={420} />
         </Card>
       </div>
     )}</Async>

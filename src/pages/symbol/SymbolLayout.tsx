@@ -10,6 +10,7 @@ import { atPrice, vsVwap } from "../../lib/keyStats";
 import { Flash, isFlowing, useLive, useLiveQuote, useLiveStatus } from "../../live";
 import { withLiveQuote } from "../../live/merge";
 import { LegsProvider, useLegs, type SymbolNavState } from "../../state/legs";
+import { TabView } from "../../state/tabState";
 import CalculatorTab from "./CalculatorTab";
 import { RefreshChip, SymbolRefreshProvider } from "./ChainRefresh";
 import ChainTab from "./ChainTab";
@@ -171,7 +172,7 @@ export default function SymbolLayout() {
             <div className="symbol-content">
               <Routes>
                 <Route index element={<Navigate to="summary" replace />} />
-                {ALL_TABS.map((t) => <Route key={t.path} path={t.path} element={<t.component />} />)}
+                {ALL_TABS.map((t) => <Route key={t.path} path={t.path} element={<TabView key={t.path} tab={t.path}><t.component /></TabView>} />)}
                 <Route path="contract/:osi" element={<ContractPage />} />
                 <Route path="*" element={<ErrorBox error={`Unknown tab for ${sym}.`} />} />
               </Routes>

@@ -41,11 +41,11 @@ function SeasonalityBody({ s }: { s: Seasonality }) {
       <div className="grid-2">
         <Card title="Average return by month">
           <BarChart categories={MONTHS} yFmt="pct_signed" signColors height={240} series={[{ name: "Avg return", data: s.by_month.map((m) => m.avg) }]} />
-          <DataTable minimal rowLink={false} columns={MONTH_COLUMNS} rows={s.by_month.map((m) => ({ ...m, name: MONTHS[m.month - 1] })) as unknown as ReportRow[]} />
+          <DataTable stateKey="months" minimal rowLink={false} columns={MONTH_COLUMNS} rows={s.by_month.map((m) => ({ ...m, name: MONTHS[m.month - 1] })) as unknown as ReportRow[]} />
         </Card>
         <Card title="Day of week">
           <BarChart categories={WEEKDAYS} yFmt="pct_signed" signColors height={240} series={[{ name: "Avg return", data: s.by_weekday.map((d) => d.avg) }]} />
-          <DataTable minimal rowLink={false} columns={[{ key: "name", label: "Day", fmt: "text" }, { key: "avg", label: "Avg return", fmt: "pct_signed" }, { key: "pos_pct", label: "% positive", fmt: "pct" }, { key: "n", label: "Days", fmt: "int" }]}
+          <DataTable stateKey="weekdays" minimal rowLink={false} columns={[{ key: "name", label: "Day", fmt: "text" }, { key: "avg", label: "Avg return", fmt: "pct_signed" }, { key: "pos_pct", label: "% positive", fmt: "pct" }, { key: "n", label: "Days", fmt: "int" }]}
             rows={s.by_weekday.map((d) => ({ ...d, name: WEEKDAYS[d.weekday] ?? String(d.weekday) })) as unknown as ReportRow[]} />
         </Card>
       </div>

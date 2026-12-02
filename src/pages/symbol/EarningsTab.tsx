@@ -1,5 +1,5 @@
 // Earnings: next event, history, charts, and the per-symbol earnings option-strategy backtest.
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { api } from "../../api/client";
 import type { ColumnDef, Earnings, EarningsEventRow, EarningsStats, ReportRow } from "../../api/types";
 import { useApi } from "../../api/useApi";
@@ -11,6 +11,7 @@ import { StatGrid, StatItem } from "../../components/StatGrid";
 import { Async, Card, InfoBox, Segmented, SourceBadge } from "../../components/ui";
 import { nextEarningsSub, noNextEarningsText } from "../../lib/earnings";
 import { useSym } from "./shared";
+import { useTabState } from "../../state/tabState";
 
 const EVENT_COLUMNS: ColumnDef[] = [
   { key: "date", label: "Date", fmt: "date" },
@@ -103,10 +104,10 @@ function Charts({ events }: { events: EarningsEventRow[] }) {
 }
 
 function StrategyPanel({ sym }: { sym: string }) {
-  const [lookback, setLookback] = useState(12);
-  const [entry, setEntry] = useState(-1);
-  const [exit, setExit] = useState(1);
-  const [strategy, setStrategy] = useState<string | null>(null);
+  const [lookback, setLookback] = useTabState("lookback", 12);
+  const [entry, setEntry] = useTabState("entry", -1);
+  const [exit, setExit] = useTabState("exit", 1);
+  const [strategy, setStrategy] = useTabState<string | null>("strategy", null);
   const params = { lookback, entry, exit };
   const res = useApi(() => api.earningsStrategies(sym, params), [sym, lookback, entry, exit]);
   const trades = useApi(strategy ? () => api.earningsStrategyTrades(sym, strategy, params) : null, [sym, strategy, lookback, entry, exit]);
@@ -127,7 +128,7 @@ function StrategyPanel({ sym }: { sym: string }) {
       </div>
       <Async state={res}>{(r) => (
         <>
-          <DataTable columns={STRAT_COLUMNS} rows={r.rows as unknown as ReportRow[]} csvName={`${sym}-earnings-strategies`} defaultSort={{ key: "avg_return", dir: "desc" }}
+          <DataTable stateKey="strategies" columns={STRAT_COLUMNS} rows={r.rows as unknown as ReportRow[]} csvName={`${sym}-earnings-strategies`} defaultSort={{ key: "avg_return", dir: "desc" }}
             onRowClick={(row) => setStrategy(String(row.strategy))} rowClass={(row) => (row.strategy === strategy ? "row-selected" : undefined)} maxHeight={420} />
           {r.notes.length > 0 && <div className="top-gap"><InfoBox title="Model pricing:">{r.notes.join(" ")}</InfoBox></div>}
         </>
@@ -135,7 +136,7 @@ function StrategyPanel({ sym }: { sym: string }) {
       {strategy && (
         <div className="top-gap">
           <h4 className="sub-title">Trades · {label} <button className="link-btn" onClick={() => setStrategy(null)}>close</button></h4>
-          <Async state={trades}>{(t) => <DataTable columns={TRADE_COLUMNS} rows={tradesAsRows(t)} rowLink={false} csvName={`${sym}-${strategy}-trades`}
+          <Async state={trades}>{(t) => <DataTable stateKey="trades" columns={TRADE_COLUMNS} rows={tradesAsRows(t)} rowLink={false} csvName={`${sym}-${strategy}-trades`}
             emptyState="No trades for this strategy: none of the past events had the prices it needs." />}</Async>
         </div>
       )}
@@ -144,7 +145,7 @@ function StrategyPanel({ sym }: { sym: string }) {
 }
 
 function EarningsBody({ e, sym }: { e: Earnings; sym: string }) {
-  const [scope, setScope] = useState<"recent" | "all">("recent");
+  const [scope, setScope] = useTabState<"recent" | "all">("scope", "recent");
   const n = e.next;
   if (e.unavailable) return <InfoBox title="Not available:">{e.unavailable}</InfoBox>;
   return (
@@ -163,7 +164,7 @@ function EarningsBody({ e, sym }: { e: Earnings; sym: string }) {
       </Card>
       {e.events.length ? <Charts events={e.events} /> : <InfoBox>No past earnings events found.</InfoBox>}
       <Card title="Earnings history">
-        <DataTable columns={EVENT_COLUMNS} rows={e.events.map((x) => ({ ...x, timing_label: x.timing_label ?? (x.timing === "unknown" ? "n/a" : x.timing.toUpperCase()) })) as unknown as ReportRow[]}
+        <DataTable stateKey="history" columns={EVENT_COLUMNS} rows={e.events.map((x) => ({ ...x, timing_label: x.timing_label ?? (x.timing === "unknown" ? "n/a" : x.timing.toUpperCase()) })) as unknown as ReportRow[]}
           rowLink={false} csvName={`${sym}-earnings`} maxHeight={480} emptyState="No past earnings events with price history are stored." />
       </Card>
       <StrategyPanel sym={sym} />

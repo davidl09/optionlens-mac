@@ -18,6 +18,7 @@ import { useLegs } from "../../state/legs";
 import { ExpiryFetchStatus, useExpiryPick, useSym } from "./shared";
 import { moneyStyleOf } from "../../lib/markets";
 import { MoneyText } from "../../components/Money";
+import { useTabState } from "../../state/tabState";
 
 /** The expiries with a stored chain (the expiry lists also hold listed ones not fetched yet). */
 const storedOnly = (expiries: ExpiryInfo[]) => expiries.filter((e) => e.stored !== false);
@@ -275,10 +276,10 @@ const latest = (a: string | null, b: string | null | undefined) => (b && (!a || 
 function CalculatorBody({ sym, chain, base, setBase }: { sym: string; chain: Chain; base: string; setBase: (e: string) => void }) {
   const { legs, setLegs, replaced, undoHandover, dismissHandover } = useLegs();
   const templates = useApi(api.strategyTemplates, []);
-  const [templateId, setTemplateId] = useState("");
-  const [evalDays, setEvalDays] = useState(0);
-  const [ivShift, setIvShift] = useState(0);
-  const [crush, setCrush] = useState(true);
+  const [templateId, setTemplateId] = useTabState("template", "");
+  const [evalDays, setEvalDays] = useTabState("evalDays", 0);
+  const [ivShift, setIvShift] = useTabState("ivShift", 0);
+  const [crush, setCrush] = useTabState("crush", true);
   const today = todayNY();
   const storedSpot = chain.underlying.price;
   const pickBase = useExpiryPick(chain.expiries, setBase);
@@ -431,7 +432,7 @@ function CalculatorBody({ sym, chain, base, setBase }: { sym: string; chain: Cha
                 <Card title="Position metrics"><Metrics r={result} /></Card>
               </div>
               <Card title="P/L by underlying price" className="top-gap">
-                <DataTable minimal rowLink={false} columns={PL_COLUMNS} rows={result.table as unknown as ReportRow[]} renderCell={plCell} />
+                <DataTable stateKey="pl" minimal rowLink={false} columns={PL_COLUMNS} rows={result.table as unknown as ReportRow[]} renderCell={plCell} />
               </Card>
             </div>
           )}
@@ -443,7 +444,7 @@ function CalculatorBody({ sym, chain, base, setBase }: { sym: string; chain: Cha
 
 export default function CalculatorTab() {
   const sym = useSym();
-  const [base, setBase] = useState<string | null>(null);
+  const [base, setBase] = useTabState<string | null>("base", null);
   // first load the default chain to learn the expiries, then the chain of the base expiry (strikes for templates)
   const first = useApi(() => api.chain(sym, null), [sym]);
   const baseExp = base ?? (first.data ? defaultBase(first.data.expiries) ?? first.data.expiry : null);

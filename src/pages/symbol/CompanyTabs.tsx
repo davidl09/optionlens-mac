@@ -1,5 +1,4 @@
 // Company group: fundamentals, insiders, news, about.
-import { useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../../api/client";
 import type { ColumnDef, FinTable, Insiders, KeyStats, ReportRow } from "../../api/types";
@@ -10,6 +9,7 @@ import { AsOf, Async, Card, Empty, InfoBox, NullValue, Segmented, SourceBadge } 
 import { fmtDateTime, fundamentalText } from "../../lib/format";
 import { insiderText, sellSplit } from "../../lib/insiders";
 import { useSym } from "./shared";
+import { useTabState } from "../../state/tabState";
 
 function FinTableView({ t }: { t: FinTable | null }) {
   if (!t) return <Empty>Not provided by the source for this symbol.</Empty>;
@@ -46,8 +46,8 @@ function KeyStatsCard({ ks }: { ks: KeyStats }) {
 
 export function FundamentalsTab() {
   const sym = useSym();
-  const [period, setPeriod] = useState<"annual" | "quarterly">("annual");
-  const [statement, setStatement] = useState<"income" | "balance" | "cashflow" | "ratios">("income");
+  const [period, setPeriod] = useTabState<"annual" | "quarterly">("period", "annual");
+  const [statement, setStatement] = useTabState<"income" | "balance" | "cashflow" | "ratios">("statement", "income");
   const st = useApi(() => api.fundamentals(sym, period), [sym, period]);
   const peers = useApi(() => api.peers(sym), [sym]);
   const ks = useApi(() => api.keyStats(sym), [sym]);
@@ -74,7 +74,7 @@ export function FundamentalsTab() {
         </>
       )}</Async>
       <Card title="Peer comparison" subtitle="same industry, top 10 by market cap · OptionLens figures">
-        <Async state={peers}>{(r) => <DataTable columns={r.columns} rows={r.rows} csvName={`${sym}-peers`} minimal />}</Async>
+        <Async state={peers}>{(r) => <DataTable stateKey="peers" columns={r.columns} rows={r.rows} csvName={`${sym}-peers`} minimal />}</Async>
       </Card>
     </div>
   );
@@ -100,13 +100,13 @@ export function InsidersTab() {
       return (
         <div className="stack">
           <Card title="Insider activity summary" subtitle={text.summary}>
-            <DataTable minimal rowLink={false} rows={d.summary.map((r) => ({ ...r, label: /^number of sells$/i.test(r.label) ? "Number of sells (all kinds)" : r.label })) as unknown as ReportRow[]}
+            <DataTable stateKey="summary" minimal rowLink={false} rows={d.summary.map((r) => ({ ...r, label: /^number of sells$/i.test(r.label) ? "Number of sells (all kinds)" : r.label })) as unknown as ReportRow[]}
               columns={[{ key: "label", label: "", fmt: "text" }, { key: "m3", label: "3 months", fmt: "text" }, { key: "m12", label: "12 months", fmt: "text" }]}
               emptyState={text.noSummary} />
             <SellSplitLine trades={d.trades} />
           </Card>
           <Card title="Transactions" subtitle={text.trades}>
-            <DataTable columns={INSIDER_COLUMNS} rows={d.trades as unknown as ReportRow[]} rowLink={false} csvName={`${sym}-insiders`}
+            <DataTable stateKey="transactions" columns={INSIDER_COLUMNS} rows={d.trades as unknown as ReportRow[]} rowLink={false} csvName={`${sym}-insiders`}
               emptyState={text.noTrades} />
           </Card>
         </div>

@@ -84,7 +84,7 @@ function ActivityBody({ a, sym, setExpiry }: { a: Activity; sym: string; setExpi
         {a.history.length ? <LineChart series={hist} yFmt="int" height={220} /> : <InfoBox>History starts on the first day the collector ran.</InfoBox>}
       </Card>
       <Card title="Top 20 contracts by volume">
-        <DataTable columns={CONTRACT_COLUMNS} rows={withSymbol(a.top_contracts, sym)} csvName={`${sym}-top-contracts`} rowLink={(r) => `/s/${sym}/contract/${encodeURIComponent(String(r.osi))}`} />
+        <DataTable stateKey="topContracts" columns={CONTRACT_COLUMNS} rows={withSymbol(a.top_contracts, sym)} csvName={`${sym}-top-contracts`} rowLink={(r) => `/s/${sym}/contract/${encodeURIComponent(String(r.osi))}`} />
       </Card>
     </div>
   );
@@ -125,14 +125,14 @@ function OIBody({ o, sym }: { o: OpenInterest; sym: string }) {
       </Card>
       <div className="grid-3">
         <Card title="Max pain by expiry">
-          <DataTable minimal rowLink={false} rows={o.max_pain as unknown as ReportRow[]}
+          <DataTable stateKey="maxPain" minimal rowLink={false} rows={o.max_pain as unknown as ReportRow[]}
             columns={[{ key: "expiry", label: "Expiry", fmt: "date" }, { key: "strike", label: "Max pain strike", fmt: "num" }]} maxHeight={360} />
         </Card>
         <Card title="Largest OI increases">
-          {o.prior_date ? <DataTable minimal columns={OI_CHANGE_COLUMNS} rows={withSymbol(o.top_increases, sym)} rowLink={false} maxHeight={360} /> : <InfoBox>{changeHint}</InfoBox>}
+          {o.prior_date ? <DataTable stateKey="increases" minimal columns={OI_CHANGE_COLUMNS} rows={withSymbol(o.top_increases, sym)} rowLink={false} maxHeight={360} /> : <InfoBox>{changeHint}</InfoBox>}
         </Card>
         <Card title="Largest OI decreases">
-          {o.prior_date ? <DataTable minimal columns={OI_CHANGE_COLUMNS} rows={withSymbol(o.top_decreases, sym)} rowLink={false} maxHeight={360} /> : <InfoBox>{changeHint}</InfoBox>}
+          {o.prior_date ? <DataTable stateKey="decreases" minimal columns={OI_CHANGE_COLUMNS} rows={withSymbol(o.top_decreases, sym)} rowLink={false} maxHeight={360} /> : <InfoBox>{changeHint}</InfoBox>}
         </Card>
       </div>
     </div>

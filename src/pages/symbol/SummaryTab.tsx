@@ -141,7 +141,7 @@ function SummaryBody({ s }: { s: SymbolSummary }) {
         <Card title="IV30 vs HV20, 1 year" subtitle={`IV history: ${s.iv_history_days} ${plural(s.iv_history_days, "day")}`}><LineChart series={vol} yFmt="vol" height={220} /></Card>
       </div>
       <Card title="Top trade ideas" actions={<Link to={`/s/${s.symbol}/ideas`} className="small">All ideas →</Link>}>
-        <DataTable columns={IDEA_COLUMNS} rows={ideasAsRows(s.ideas)} minimal rowLink={(r) => openInCalculator(s.symbol, r.leg_list)} renderCell={unlimitedCell}
+        <DataTable stateKey="ideas" columns={IDEA_COLUMNS} rows={ideasAsRows(s.ideas)} minimal rowLink={(r) => openInCalculator(s.symbol, r.leg_list)} renderCell={unlimitedCell}
           emptyState={s.optionable === false ? "No trade ideas: no listed options." : "No trade ideas yet: they are built from a stored option chain."} />
       </Card>
     </div>

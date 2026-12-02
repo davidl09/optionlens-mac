@@ -9,6 +9,7 @@ import { ivhvZClass } from "../lib/ivhv";
 import { applyTable, emptyColumnKeys, filterActive, humanize } from "../lib/table";
 import { Flash, isFlowing, useLive, useLiveCell, useLiveStatus } from "../live";
 import { liveField, liveKeyOf, rowKeys } from "../live/merge";
+import { useTabState } from "../state/tabState";
 import { useViewTable, type DataRequest } from "../state/view";
 import { MoneyScope, mixedCurrencies, rowMoney, useMoney } from "./Money";
 import { HaltedBadge, isDataSource, ModelBadge, NullValue, Popover, SourceBadge } from "./ui";
@@ -31,6 +32,8 @@ export interface DataTableProps {
   rows: ReportRow[];
   state?: TableState;
   onStateChange?: (s: TableState) => void;
+  /** Names the table within its symbol tab: its sort, filters and columns are then the tab's view state (useTabState). */
+  stateKey?: string;
   defaultSort?: SortState | null;
   /** Where a row click goes; default `/s/:symbol` when the row has a symbol. `false` disables. */
   rowLink?: ((row: ReportRow) => RowTarget | null) | false;
@@ -227,7 +230,7 @@ export function DataTable(props: DataTableProps) {
   const { rows, minimal = false, csvName, toolbar, maxHeight, emptyText = "No rows match the filters.", emptyState, renderCell, rowClass } = props;
   const navigate = useNavigate();
   const columns = useMemo(() => withSourceColumn(props.columns, rows), [props.columns, rows]);
-  const [inner, setInner] = useState<TableState>(() => initialTableState(columns, props.defaultSort));
+  const [inner, setInner] = useTabState<TableState>(props.stateKey ? `table.${props.stateKey}` : null, () => initialTableState(columns, props.defaultSort));
   const state = props.state ?? inner;
   const setState = useCallback((s: TableState) => { if (props.onStateChange) props.onStateChange(s); else setInner(s); }, [props]);
   const [openFilter, setOpenFilter] = useState<string | null>(null);

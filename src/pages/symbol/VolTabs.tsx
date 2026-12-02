@@ -1,5 +1,5 @@
 // Volatility group: volatility, skew (smile, IV surface), implied moves, vol seasonality.
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { api } from "../../api/client";
 import type { ColumnDef, ReportRow, Skew, TermPoint, Volatility } from "../../api/types";
 import { useApi } from "../../api/useApi";
@@ -15,6 +15,7 @@ import { ivhvZTitle } from "../../lib/ivhv";
 import { ivHistoryHint } from "./SummaryTab";
 import { IvSurfacePanel } from "./IvSurfacePanel";
 import { MoneyText } from "../../components/Money";
+import { useTabState } from "../../state/tabState";
 
 const CM_COLUMNS: ColumnDef[] = [
   { key: "tenor", label: "Tenor (days)", fmt: "int" },
@@ -29,7 +30,7 @@ function termSeries(name: string, pts: TermPoint[] | null, color: string, dashed
 
 function VolatilityBody({ v }: { v: Volatility }) {
   const p = usePalette();
-  const [extra, setExtra] = useState<string[]>([]);
+  const [extra, setExtra] = useTabState<string[]>("hv", []);
   const hint = ivHistoryHint(v.history_days);
   const hist = useMemo<LineSeries[]>(() => {
     const s: LineSeries[] = [
@@ -85,7 +86,7 @@ function VolatilityBody({ v }: { v: Volatility }) {
           {v.asof === null ? <NoChainNotice /> : <LineChart series={term} xType="value" xFmt="int" yFmt="vol" height={260} />}
         </Card>
         <Card title="Constant-maturity IV">
-          <DataTable minimal rowLink={false} columns={CM_COLUMNS} rows={v.constant_maturity as unknown as ReportRow[]} />
+          <DataTable stateKey="constantMaturity" minimal rowLink={false} columns={CM_COLUMNS} rows={v.constant_maturity as unknown as ReportRow[]} />
         </Card>
       </div>
       <div className="grid-2">
@@ -108,7 +109,7 @@ export function VolatilityTab() {
 
 function SkewBody({ s, setExpiry }: { s: Skew; setExpiry: (e: string) => void }) {
   const p = usePalette();
-  const [mode, setMode] = useState<"strike" | "delta">("strike");
+  const [mode, setMode] = useTabState<"strike" | "delta">("smile", "strike");
   const smile = useMemo<LineSeries[]>(() => mode === "strike"
     ? [
       { name: "Call IV", data: s.points.map((x) => [x.strike, x.call_iv]), color: p.series[0] },
@@ -167,7 +168,7 @@ export function ImpliedMovesTab() {
             series={[{ name: "Straddle %", data: m.rows.map((r) => r.straddle_pct), color: p.series[0] }, { name: "±1σ IV move %", data: m.rows.map((r) => r.iv_move_pct), color: p.series[2] }]} />
         </Card>
         <Card>
-          <DataTable columns={IM_COLUMNS} rows={m.rows as unknown as ReportRow[]} rowLink={false} csvName={`${sym}-implied-moves`}
+          <DataTable stateKey="moves" columns={IM_COLUMNS} rows={m.rows as unknown as ReportRow[]} rowLink={false} csvName={`${sym}-implied-moves`}
             rowClass={(r) => (r.earnings_in_window ? "row-flag" : undefined)} />
         </Card>
       </div>
@@ -187,7 +188,7 @@ export function VolSeasonalityTab() {
             series={[{ name: "Avg IV30", data: v.months.map((m) => m.avg_iv30), color: p.series[0] }, { name: "Avg HV20", data: v.months.map((m) => m.avg_hv20), color: p.series[1] }]} />
         </Card>
         <Card>
-          <DataTable minimal rowLink={false} rows={v.months.map((m) => ({ ...m, month_name: MONTHS[m.month - 1] })) as unknown as ReportRow[]} columns={[
+          <DataTable stateKey="months" minimal rowLink={false} rows={v.months.map((m) => ({ ...m, month_name: MONTHS[m.month - 1] })) as unknown as ReportRow[]} columns={[
             { key: "month_name", label: "Month", fmt: "text" }, { key: "avg_iv30", label: "Avg IV30", fmt: "vol" },
             { key: "iv_samples", label: "IV samples (days)", fmt: "int" }, { key: "avg_hv20", label: "Avg HV20", fmt: "vol" }, { key: "hv_years", label: "HV years", fmt: "int" },
           ]} />
