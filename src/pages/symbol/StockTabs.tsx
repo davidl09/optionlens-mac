@@ -168,7 +168,7 @@ function IntradayBody({ sym, d, smas, vwap, fill, overlays }: { sym: string; d: 
         {layout.bands.map((b) => <span key={b.from}> · <span className="gap-note">{b.text}</span></span>)}
         {liveBuilt && <> · <span className="live-built" title={`The source's newest bar ended ${Math.round((d.lag_s ?? 0) / 60)} min ago; the minutes since are built from live quotes until its own bars arrive`}>latest minutes built from live quotes</span></>}
         {smas.length > 0 && <> · SMAs over the loaded bars</>}
-        {series.lines?.length ? <> · {d.vwap_source === "computed" ? "VWAP computed from the bars (typical price × volume)" : "Session VWAP"}{!d.extended && live.vwap !== null && " · live point from the quote's VWAP"}{d.extended && " · extended hours included"}</> : null}
+        {series.lines?.length ? <> · VWAP computed from the bars (typical price × volume){d.extended && " · extended hours included"}</> : null}
         {short.length > 0 && <> · {short.map((n) => `SMA ${n}`).join(", ")}: fewer than {short[0]} bars loaded</>}
         {d.bars.length > 0 && bridge && <> · {bridge}</>}
         {d.bars.length > 0 && d.problem && !bridge && d.missing.length > 0 && <> · Some bars missing ({d.problem})</>}
