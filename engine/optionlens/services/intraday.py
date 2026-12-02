@@ -51,14 +51,20 @@ def _candle_sources() -> list[CandleSource]:
     return [s for s in chain_source.server_sources() if hasattr(s, "fetch_candles")]
 
 
-def _live_rows(symbol: str, want: Span, pending: list[IntradayBar]) -> list[dict]:
-    """The live 1m bars of `symbol` in `want`: stored ones and the not yet stored `pending` ones (ascending)."""
-    rows = {r["ts"]: r for r in repo.live_bars(symbol, *want)}
+def with_pending(stored: list[dict], want: Span, pending: list[IntradayBar]) -> list[dict]:
+    """Stored live 1m bars with the not yet stored `pending` ones in `want` (ascending; a pending bar replaces the
+    stored one of its start)."""
+    rows = {r["ts"]: r for r in stored}
     for b in pending:
         if want[0] <= b.ts <= want[1]:
             rows[b.ts] = {"ts": b.ts, "open": b.open, "high": b.high, "low": b.low, "close": b.close,
                           "volume": b.volume, "source": repo.LIVE, "delayed": False}
     return [rows[t] for t in sorted(rows)]
+
+
+def _live_rows(symbol: str, want: Span, pending: list[IntradayBar]) -> list[dict]:
+    """The live 1m bars of `symbol` in `want`: stored ones and the not yet stored `pending` ones (ascending)."""
+    return with_pending(repo.live_bars(symbol, *want), want, pending)
 
 
 def _store(symbol: str, interval: str, bars: list[IntradayBar], spans: list[Span], source: str,
@@ -111,6 +117,14 @@ def source_summary(rows: list[dict]) -> tuple[list[str], bool | None]:
     return sources, flags.pop() if len(flags) == 1 else None
 
 
+async def ensure(symbol: str, interval: str, want: Span, now: datetime) -> tuple[list[Span], str | None]:
+    """Fetches the parts of `want` not stored yet (one fetch per series at a time). -> (spans no engine-side source
+    could fill, why)."""
+    async with _locks.setdefault((symbol, interval), asyncio.Lock()):
+        gaps = await asyncio.to_thread(_gaps, symbol, interval, want)
+        return await _fill(symbol, interval, gaps, now) if gaps else ([], None)
+
+
 @dataclass(frozen=True)
 class Series:
     """The bars of one series for a window: what bars() and the volume profile build on."""
@@ -130,10 +144,7 @@ async def load(symbol: str, interval: str, rng: str, extended: bool, now: dateti
     sym = (await asyncio.to_thread(ctx.ensure_known, symbol))["symbol"]
     market = markets.market_of(sym).code
     want = intraday.window(rng, now, extended, market)
-    lock = _locks.setdefault((sym, interval), asyncio.Lock())
-    async with lock:
-        gaps = await asyncio.to_thread(_gaps, sym, interval, want)
-        missing, problem = await _fill(sym, interval, gaps, now) if gaps else ([], None)
+    missing, problem = await ensure(sym, interval, want, now)
     stored = await asyncio.to_thread(repo.bars, sym, interval, *want)
     source = [r for r in stored if r["source"] != repo.LIVE]
     live_rows = await asyncio.to_thread(_live_rows, sym, want, live.pending_bars(sym))
