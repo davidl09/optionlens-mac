@@ -331,6 +331,10 @@ from yours). When earnings fall before the first expiry, EV is taken under HV30 
 ("EV (HV + earnings)"). Trade ideas and the strategy screeners price every candidate with this same model, so a row
 opened in the calculator shows the same max profit / loss, PoP and EV (at the chain's prices and time).
 
+Click a row of **Trade ideas** (or the Summary's top ideas, or a **Strategies** screener report) to open that exact
+strategy — its option legs and stock legs — in the symbol's calculator, priced at the live mid / IV. It replaces the
+calculator's legs; a note offers **Undo** to bring the earlier legs back.
+
 ## Portfolio (read-only)
 
 **My → Portfolio** shows your positions from Questrade and IBKR: totals (net liquidation, cash, buying power, market

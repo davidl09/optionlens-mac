@@ -16,6 +16,7 @@ import { isFlowing, useLiveQuote, useLiveStatus } from "../../live";
 import { IDEA_COLUMNS, ideasAsRows, ivAsOf, IvHvZValue, useSym } from "./shared";
 import { ivhvZTitle } from "../../lib/ivhv";
 import { MoneyText } from "../../components/Money";
+import { openInCalculator } from "../../state/legs";
 
 export const MIN_IV_HISTORY = 20;
 const OPT_HINT = "Collected by the IBKR bridge during market hours; none stored for the latest session yet.";
@@ -140,7 +141,7 @@ function SummaryBody({ s }: { s: SymbolSummary }) {
         <Card title="IV30 vs HV20, 1 year" subtitle={`IV history: ${s.iv_history_days} ${plural(s.iv_history_days, "day")}`}><LineChart series={vol} yFmt="vol" height={220} /></Card>
       </div>
       <Card title="Top trade ideas" actions={<Link to={`/s/${s.symbol}/ideas`} className="small">All ideas →</Link>}>
-        <DataTable columns={IDEA_COLUMNS} rows={ideasAsRows(s.ideas)} minimal rowLink={false} renderCell={unlimitedCell}
+        <DataTable columns={IDEA_COLUMNS} rows={ideasAsRows(s.ideas)} minimal rowLink={(r) => openInCalculator(s.symbol, r.leg_list)} renderCell={unlimitedCell}
           emptyState={s.optionable === false ? "No trade ideas: no listed options." : "No trade ideas yet: they are built from a stored option chain."} />
       </Card>
     </div>

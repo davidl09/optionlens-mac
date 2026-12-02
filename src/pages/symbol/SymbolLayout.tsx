@@ -1,6 +1,6 @@
 // /s/:sym/* — quote header, grouped tab sub-nav, and tab routes (registry is the single source).
-import { ComponentType } from "react";
-import { Link, NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { ComponentType, useEffect, useRef } from "react";
+import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { api } from "../../api/client";
 import { useApi } from "../../api/useApi";
 import { AddToWatchlist } from "../../components/AddToWatchlist";
@@ -9,7 +9,7 @@ import { fmt, signClass } from "../../lib/format";
 import { atPrice, vsVwap } from "../../lib/keyStats";
 import { Flash, isFlowing, useLive, useLiveQuote, useLiveStatus } from "../../live";
 import { withLiveQuote } from "../../live/merge";
-import { LegsProvider, type SymbolNavState } from "../../state/legs";
+import { LegsProvider, useLegs, type SymbolNavState } from "../../state/legs";
 import CalculatorTab from "./CalculatorTab";
 import { RefreshChip, SymbolRefreshProvider } from "./ChainRefresh";
 import ChainTab from "./ChainTab";
@@ -140,12 +140,28 @@ function SubNav({ sym }: { sym: string }) {
   );
 }
 
+/** Calculator legs a navigation hands over ("Open in calculator") replace the legs, once: the location state is
+ *  cleared, so back / forward do not hand them over again. */
+function LegsHandover() {
+  const loc = useLocation();
+  const navigate = useNavigate();
+  const { handOver } = useLegs();
+  const handled = useRef<string | null>(null);
+  const handed = (loc.state as SymbolNavState | null)?.legs;
+  useEffect(() => {
+    if (!handed || handled.current === loc.key) return;
+    handled.current = loc.key;
+    handOver(handed);
+    navigate({ pathname: loc.pathname, search: loc.search }, { replace: true, state: null });
+  }, [handed, loc, handOver, navigate]);
+  return null;
+}
+
 export default function SymbolLayout() {
   const sym = useSym();
-  // calculator legs a navigation hands over (Portfolio → "Open in calculator"): read once when the symbol's pages mount
-  const handed = (useLocation().state as SymbolNavState | null)?.legs;
   return (
-    <LegsProvider key={sym} initial={handed}>
+    <LegsProvider key={sym}>
+      <LegsHandover />
       <MoneyScope currency={currencyOf(sym)}>
       <SymbolRefreshProvider sym={sym}>
         <div className="symbol-page">

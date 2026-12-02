@@ -1,4 +1,5 @@
-// Calculator legs shared between the Chain and Calculator tabs of one symbol (and handed over by the Portfolio page).
+// Calculator legs shared by one symbol's tabs (Chain, IV surface, Calculator), and handed over by a navigation
+// ("Open in calculator": Portfolio positions, trade ideas, strategy screener rows) — replacing the legs, with an Undo.
 import { createContext, ReactNode, useCallback, useContext, useMemo, useState } from "react";
 import type { Leg, Right } from "../api/types";
 
@@ -6,6 +7,11 @@ interface LegsState {
   legs: Leg[]; setLegs: (legs: Leg[]) => void; addLeg: (leg: Leg) => void;
   /** Remove every leg of one option contract (the chain / surface toggle of a marked contract). */
   removeContract: (expiry: string, strike: number, right: Right) => void;
+  /** Replace the legs with handed-over ones (a strategy opened in the calculator). */
+  handOver: (legs: Leg[]) => void;
+  /** The legs the last handover replaced (none: null), until undone, dismissed or the legs change otherwise. */
+  replaced: Leg[] | null;
+  undoHandover: () => void; dismissHandover: () => void;
 }
 
 const LegsCtx = createContext<LegsState | null>(null);
@@ -18,13 +24,31 @@ export function calculatorLink(sym: string, legs: Leg[]): { to: string; state: S
   return { to: `/s/${encodeURIComponent(sym)}/calculator`, state: { legs } };
 }
 
-/** `initial`: legs to start with (e.g. the Portfolio's "Open in calculator": positions at their cost basis, pinned). */
-export function LegsProvider({ children, initial }: { children: ReactNode; initial?: Leg[] }) {
-  const [legs, setLegs] = useState<Leg[]>(() => initial ?? []);
-  const addLeg = useCallback((leg: Leg) => setLegs((ls) => [...ls, leg]), []);
+/** A row with structured legs (`leg_list`: trade ideas, strategy screener rows) as a link opening them in its symbol's
+ *  calculator; null without legs (not clickable). */
+export function openInCalculator(sym: string | null, legs: unknown): { to: string; state: SymbolNavState; title: string } | null {
+  if (!sym || !Array.isArray(legs) || !legs.length) return null;
+  return { ...calculatorLink(sym, legs as Leg[]), title: "Open in calculator" };
+}
+
+interface Held { legs: Leg[]; replaced: Leg[] | null }
+
+/** A handover replaces the legs; the previous ones stay restorable (Undo) when there were any. */
+export function handOverLegs(cur: Held, legs: Leg[]): Held {
+  return { legs, replaced: cur.legs.length ? cur.legs : null };
+}
+
+export function LegsProvider({ children }: { children: ReactNode }) {
+  const [held, setHeld] = useState<Held>({ legs: [], replaced: null });
+  const setLegs = useCallback((legs: Leg[]) => setHeld({ legs, replaced: null }), []);
+  const addLeg = useCallback((leg: Leg) => setHeld((h) => ({ legs: [...h.legs, leg], replaced: null })), []);
   const removeContract = useCallback((expiry: string, strike: number, right: Right) =>
-    setLegs((ls) => withoutContract(ls, contractKey(expiry, strike, right))), []);
-  const value = useMemo(() => ({ legs, setLegs, addLeg, removeContract }), [legs, addLeg, removeContract]);
+    setHeld((h) => ({ legs: withoutContract(h.legs, contractKey(expiry, strike, right)), replaced: null })), []);
+  const handOver = useCallback((legs: Leg[]) => setHeld((h) => handOverLegs(h, legs)), []);
+  const undoHandover = useCallback(() => setHeld((h) => ({ legs: h.replaced ?? h.legs, replaced: null })), []);
+  const dismissHandover = useCallback(() => setHeld((h) => ({ ...h, replaced: null })), []);
+  const value = useMemo(() => ({ legs: held.legs, replaced: held.replaced, setLegs, addLeg, removeContract, handOver, undoHandover, dismissHandover }),
+    [held, setLegs, addLeg, removeContract, handOver, undoHandover, dismissHandover]);
   return <LegsCtx.Provider value={value}>{children}</LegsCtx.Provider>;
 }
 

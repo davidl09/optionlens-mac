@@ -273,7 +273,7 @@ function useLiveTicks(sym: string, osis: string[], flowing: boolean, ms: number)
 const latest = (a: string | null, b: string | null | undefined) => (b && (!a || b > a) ? b : a);
 
 function CalculatorBody({ sym, chain, base, setBase }: { sym: string; chain: Chain; base: string; setBase: (e: string) => void }) {
-  const { legs, setLegs } = useLegs();
+  const { legs, setLegs, replaced, undoHandover, dismissHandover } = useLegs();
   const templates = useApi(api.strategyTemplates, []);
   const [templateId, setTemplateId] = useState("");
   const [evalDays, setEvalDays] = useState(0);
@@ -347,6 +347,13 @@ function CalculatorBody({ sym, chain, base, setBase }: { sym: string; chain: Cha
 
   return (
     <div className="stack">
+      {replaced && (
+        <div className="leg-toast" role="status">
+          Opened {legs.length} leg{legs.length === 1 ? "" : "s"} in the calculator · replaced {replaced.length} earlier leg{replaced.length === 1 ? "" : "s"}
+          <button className="btn btn-sm btn-primary" onClick={undoHandover}>Undo</button>
+          <button className="btn btn-sm btn-ghost" onClick={dismissHandover} aria-label="Dismiss">×</button>
+        </div>
+      )}
       <Card title="Legs" subtitle={<>
         Spot <MoneyText value={spot} /> <span className={`leg-origin ${market.liveSpot !== null ? word : "stored"}`} data-testid="spot-origin">{market.liveSpot !== null ? word : "stored"}</span>
         {" · "}{market.liveTs ? <AsOf ts={market.liveTs} label={`${word} as of`} /> : <AsOf ts={chain.asof} />}

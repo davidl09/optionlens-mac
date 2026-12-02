@@ -23,6 +23,9 @@ export function initialTableState(columns: ColumnDef[], sort?: SortState | null)
 /** Where a row click goes: a path, or a path with navigation state and a row tooltip. */
 export type RowTarget = string | { to: string; state?: unknown; title?: string };
 
+/** The default row link: the row's symbol page. */
+export const symbolRowLink = (r: ReportRow): RowTarget | null => (typeof r.symbol === "string" && r.symbol ? `/s/${encodeURIComponent(r.symbol)}` : null);
+
 export interface DataTableProps {
   columns: ColumnDef[];
   rows: ReportRow[];
@@ -255,7 +258,7 @@ export function DataTable(props: DataTableProps) {
   const money = useMoney();
   const mixed = useMemo(() => mixedCurrencies(rows), [rows]);
 
-  const rowLink = props.rowLink === false ? null : props.rowLink ?? ((r: ReportRow): RowTarget | null => (typeof r.symbol === "string" && r.symbol ? `/s/${encodeURIComponent(r.symbol)}` : null));
+  const rowLink = props.rowLink === false ? null : props.rowLink ?? symbolRowLink;
 
   const toggleSort = (key: string) => {
     const cur = state.sort;
@@ -276,7 +279,12 @@ export function DataTable(props: DataTableProps) {
     if (typeof to === "string") navigate(to);
     else if (to) navigate(to.to, { state: to.state });
   };
-  const clickable = Boolean(props.onRowClick || rowLink);
+  /** A row is clickable when it has somewhere to go. */
+  const rowTarget = (r: ReportRow): { clickable: boolean; title?: string } => {
+    if (props.onRowClick) return { clickable: true };
+    const t = rowLink?.(r);
+    return { clickable: Boolean(t), title: t && typeof t === "object" ? t.title : undefined };
+  };
 
   return (
     <MoneyScope currency={money.currency} explicit={money.explicit || mixed}>
@@ -338,8 +346,8 @@ export function DataTable(props: DataTableProps) {
             </tr>
           </thead>
           <tbody>
-            {pageRows.map((r, i) => (
-              <tr key={i} className={`${clickable ? "clickable" : ""} ${rowClass?.(r) ?? ""}`} onClick={(e) => onRow(r, e)}>
+            {pageRows.map((r, i) => { const target = rowTarget(r); return (
+              <tr key={i} className={`${target.clickable ? "clickable" : ""} ${rowClass?.(r) ?? ""}`} title={target.title} onClick={(e) => onRow(r, e)}>
                 {visible.map((c, ci) => {
                   const custom = renderCell?.(c, r);
                   return (
@@ -350,7 +358,7 @@ export function DataTable(props: DataTableProps) {
                   );
                 })}
               </tr>
-            ))}
+            ); })}
             {!pageRows.length && (
               <tr><td colSpan={Math.max(1, visible.length)} className="dt-empty">{rows.length ? emptyText : emptyState ?? "No rows returned."}</td></tr>
             )}

@@ -163,6 +163,12 @@ Unchanged from the API contract in optionlens-mac `src/api/types.ts` (same paths
   sign on a 201-point lognormal grid (±6σ); EV = the closed form of the expiring legs + stock − debit plus the grid
   integral of the later legs; extremes over 0, every strike, the grid and 5 × max(spot, strikes). Screener rows and
   `TradeIdea` carry `ev_hv_basis` too; edge = `ev_hv` / max loss.
+- **Structured legs** (`leg_list`, `analytics/strategies.leg_spec`): every strategy screener row and `TradeIdea`
+  (the Seasonality idea included) carries its legs as the calculator takes them, `Leg[]` — option legs
+  `{kind: "option", qty, right, strike, expiry}`, stock legs `{kind: "stock", qty}` (shares, ±100 per unit) — next
+  to the `legs` display text, which renderers never parse. No price / IV: opened in the calculator they follow the
+  live mid and IV. A row with `leg_list` opens in the Calculator tab of its symbol (Trade ideas, Summary ideas, the
+  Strategies screener reports), replacing the calculator's legs with an Undo.
 - **IV surface** (`GET /api/symbol/{sym}/iv-surface?rows=delta|moneyness|strike&mode=iv|vs_atm|chg_1d` → `IvSurface`,
   `analytics/surface.py`; Skew page "IV surface" panel): IV per expiry (columns: 1 ≤ DTE ≤ 366) × row from the stored
   chain, `cells[row][column]`, rows ascending in strike. Rows: `delta` (default) — 10…45Δ puts, ATM, 45…10Δ calls,
