@@ -2,7 +2,6 @@
 import { ComponentType } from "react";
 import { Link, NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { api } from "../../api/client";
-import type { Leg } from "../../api/types";
 import { useApi } from "../../api/useApi";
 import { AddToWatchlist } from "../../components/AddToWatchlist";
 import { AfterHoursBadge, AsOf, ErrorBox, HaltedBadge, SourceBadge, Spinner } from "../../components/ui";
@@ -10,7 +9,7 @@ import { fmt, signClass } from "../../lib/format";
 import { atPrice, vsVwap } from "../../lib/keyStats";
 import { Flash, isFlowing, useLive, useLiveQuote, useLiveStatus } from "../../live";
 import { withLiveQuote } from "../../live/merge";
-import { LegsProvider } from "../../state/legs";
+import { LegsProvider, type SymbolNavState } from "../../state/legs";
 import CalculatorTab from "./CalculatorTab";
 import { RefreshChip, SymbolRefreshProvider } from "./ChainRefresh";
 import ChainTab from "./ChainTab";
@@ -141,12 +140,9 @@ function SubNav({ sym }: { sym: string }) {
   );
 }
 
-/** Calculator legs a navigation hands over (Portfolio → "Open in calculator"): read once when the symbol's pages mount
- * (switching tabs keeps the legs, as before). */
-export interface SymbolNavState { legs?: Leg[] }
-
 export default function SymbolLayout() {
   const sym = useSym();
+  // calculator legs a navigation hands over (Portfolio → "Open in calculator"): read once when the symbol's pages mount
   const handed = (useLocation().state as SymbolNavState | null)?.legs;
   return (
     <LegsProvider key={sym} initial={handed}>

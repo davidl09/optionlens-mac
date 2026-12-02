@@ -17,7 +17,7 @@ import { fmt, signClass } from "../lib/format";
 import { currencyOf } from "../lib/markets";
 import { anySourceUsable, calculatorLegs, instrumentText, MAX_CALC_LEGS, money, priceSourceText, SOURCE_TONE, sourceStateText, sumText, sumValue, unknownCount } from "../lib/portfolio";
 import { Flash, isFlowing, useLive, useLiveStatus } from "../live";
-import type { SymbolNavState } from "./symbol/SymbolLayout";
+import { calculatorLink } from "../state/legs";
 
 const LIVE_MS = 3_000;
 const IDLE_MS = 60_000;
@@ -124,7 +124,7 @@ function GroupRow({ u, open, onToggle, onRisk, riskOpen, flowing }: { u: Portfol
       <td>
         {u.risk && <button className="btn btn-sm" aria-pressed={riskOpen} onClick={onRisk}>Risk graph</button>}{" "}
         {u.linkable && <button className="btn btn-sm" disabled={!legs} title={legs ? "The positions at their cost basis (pinned prices) in the calculator" : `Needs every position's cost and at most ${MAX_CALC_LEGS} distinct legs`}
-          onClick={() => legs && navigate(`/s/${encodeURIComponent(u.underlying)}/calculator`, { state: { legs } satisfies SymbolNavState })}>Open in calculator</button>}
+          onClick={() => { if (!legs) return; const to = calculatorLink(u.underlying, legs); navigate(to.to, { state: to.state }); }}>Open in calculator</button>}
       </td>
       <td /><td />
       <td className="num" title="The underlying's price">{u.spot !== null ? money(u.spot, u.currencies[0] ?? "USD") : "—"}</td>

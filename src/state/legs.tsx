@@ -10,6 +10,14 @@ interface LegsState {
 
 const LegsCtx = createContext<LegsState | null>(null);
 
+/** Calculator legs a navigation hands over to a symbol's pages (the location state). */
+export interface SymbolNavState { legs?: Leg[] }
+
+/** Where "Open in calculator" goes: the symbol's Calculator tab, handing `legs` over. */
+export function calculatorLink(sym: string, legs: Leg[]): { to: string; state: SymbolNavState } {
+  return { to: `/s/${encodeURIComponent(sym)}/calculator`, state: { legs } };
+}
+
 /** `initial`: legs to start with (e.g. the Portfolio's "Open in calculator": positions at their cost basis, pinned). */
 export function LegsProvider({ children, initial }: { children: ReactNode; initial?: Leg[] }) {
   const [legs, setLegs] = useState<Leg[]>(() => initial ?? []);

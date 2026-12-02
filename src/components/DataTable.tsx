@@ -20,6 +20,9 @@ export function initialTableState(columns: ColumnDef[], sort?: SortState | null)
   return { sort: sort ?? null, filters: {}, hidden: columns.filter((c) => c.default_hidden).map((c) => c.key) };
 }
 
+/** Where a row click goes: a path, or a path with navigation state and a row tooltip. */
+export type RowTarget = string | { to: string; state?: unknown; title?: string };
+
 export interface DataTableProps {
   columns: ColumnDef[];
   rows: ReportRow[];
@@ -27,7 +30,7 @@ export interface DataTableProps {
   onStateChange?: (s: TableState) => void;
   defaultSort?: SortState | null;
   /** Where a row click goes; default `/s/:symbol` when the row has a symbol. `false` disables. */
-  rowLink?: ((row: ReportRow) => string | null) | false;
+  rowLink?: ((row: ReportRow) => RowTarget | null) | false;
   onRowClick?: (row: ReportRow) => void;
   renderCell?: (col: ColumnDef, row: ReportRow) => ReactNode | undefined;
   csvName?: string;
@@ -252,7 +255,7 @@ export function DataTable(props: DataTableProps) {
   const money = useMoney();
   const mixed = useMemo(() => mixedCurrencies(rows), [rows]);
 
-  const rowLink = props.rowLink === false ? null : props.rowLink ?? ((r: ReportRow) => (typeof r.symbol === "string" && r.symbol ? `/s/${encodeURIComponent(r.symbol)}` : null));
+  const rowLink = props.rowLink === false ? null : props.rowLink ?? ((r: ReportRow): RowTarget | null => (typeof r.symbol === "string" && r.symbol ? `/s/${encodeURIComponent(r.symbol)}` : null));
 
   const toggleSort = (key: string) => {
     const cur = state.sort;
@@ -270,7 +273,8 @@ export function DataTable(props: DataTableProps) {
     if ((e.target as HTMLElement).closest("a,button,input,select")) return;
     if (props.onRowClick) { props.onRowClick(r); return; }
     const to = rowLink?.(r);
-    if (to) navigate(to);
+    if (typeof to === "string") navigate(to);
+    else if (to) navigate(to.to, { state: to.state });
   };
   const clickable = Boolean(props.onRowClick || rowLink);
 
