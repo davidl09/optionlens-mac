@@ -1,7 +1,7 @@
 // Per-ticker view state: one memory per symbol, values per tab control, a tab's query string restored when the tab is
 // opened without one.
 import { describe, expect, it } from "vitest";
-import { controlKey, initialValue, rememberSearch, searchToRestore, ViewMemory } from "./tabState";
+import { controlKey, initialValue, rememberedSearch, rememberSearch, searchToRestore, ViewMemory } from "./tabState";
 
 describe("ViewMemory", () => {
   it("keeps each tab's controls apart", () => {
@@ -43,5 +43,13 @@ describe("a tab's query string", () => {
     rememberSearch(m, "chart", "?range=5d&interval=5m");
     rememberSearch(m, "chart", "");
     expect(searchToRestore(m, "chart", "")).toBeNull();
+  });
+
+  it("is read by other tabs of the symbol (the chart reads the Gamma exposure tab's settings)", () => {
+    const m = new ViewMemory();
+    expect(rememberedSearch(m, "gex")).toBe("");
+    expect(rememberedSearch(null, "gex")).toBe("");
+    rememberSearch(m, "gex", "?range=25");
+    expect(rememberedSearch(m, "gex")).toBe("?range=25");
   });
 });

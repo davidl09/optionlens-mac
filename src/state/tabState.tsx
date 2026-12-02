@@ -30,6 +30,11 @@ export function rememberSearch(memory: ViewMemory, tab: string, search: string):
   memory.set(searchKey(tab), search === "?" ? "" : search);
 }
 
+/** Another tab's remembered query string ("" when none): e.g. the chart reads the Gamma exposure tab's settings. */
+export function rememberedSearch(memory: ViewMemory | null, tab: string): string {
+  return memory?.get<string>(searchKey(tab)) ?? "";
+}
+
 /** A control's starting value: the remembered one, else `initial`. */
 export function initialValue<T>(memory: ViewMemory | null, key: string | null, initial: T | (() => T)): T {
   if (memory && key !== null && memory.has(key)) return memory.get<T>(key) as T;
@@ -66,4 +71,9 @@ export function useTabState<T>(key: string | null, initial: T | (() => T)): [T, 
   const [value, setValue] = useState<T>(() => initialValue(memory, k, initial));
   useEffect(() => { if (memory && k !== null) memory.set(k, value); }, [memory, k, value]);
   return [value, setValue];
+}
+
+/** The remembered query string of another tab of this symbol ("" when none, or outside a symbol's pages). */
+export function useTabQuery(tab: string): string {
+  return rememberedSearch(useContext(MemoryCtx), tab);
 }

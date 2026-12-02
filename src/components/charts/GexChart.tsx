@@ -3,7 +3,7 @@
 import { useMemo } from "react";
 import type { GexStrike } from "../../api/types";
 import { fmt } from "../../lib/format";
-import { strikeIndexOf } from "../../lib/gex";
+import { gexStrikeTip, strikeIndexOf } from "../../lib/gex";
 import { useMoney } from "../Money";
 import { EChart, usePalette } from "./EChart";
 import { axisStyle, GRID, legendStyle, tooltipStyle } from "./common";
@@ -42,12 +42,7 @@ export function GexChart({ strikes, spot, callWall, putWall }: GexChartProps) {
         formatter: (raw: { dataIndex: number }[] | { dataIndex: number }) => {
           const it = Array.isArray(raw) ? raw[0] : raw;
           const s = it ? strikes[it.dataIndex] : undefined;
-          if (!s) return "";
-          const line = (label: string, v: string) => `${label}<b style="float:right;margin-left:16px">${v}</b>`;
-          return `<div style="min-width:170px"><div style="opacity:.7;margin-bottom:2px">Strike ${fmt(s.strike, "money", money)}</div>${[
-            line("Call GEX", big(s.call_gex)), line("Put GEX", big(s.put_gex)), line("Net", big(s.net_gex)),
-            line("Call OI / put OI", `${fmt(s.call_oi, "int")} / ${fmt(s.put_oi, "int")}`),
-          ].join("<br/>")}</div>`;
+          return s ? gexStrikeTip(s, money) : "";
         },
       },
       xAxis: { type: "value", ...axisStyle(p), axisLabel: { ...axisStyle(p).axisLabel, formatter: (v: number) => big(v) } },

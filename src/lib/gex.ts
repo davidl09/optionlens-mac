@@ -1,6 +1,13 @@
 // Gamma exposure page helpers (engine: analytics.gex): filter choices, the regime sentence, the spot's place on the
 // strike axis.
-import type { Gex, GexExpiries, GexRange, GexWalls } from "../api/types";
+import type { Gex, GexExpiries, GexRange, GexStrike, GexWalls } from "../api/types";
+import { fmt, type MoneyStyle } from "./format";
+
+/** What GET /gex is asked for: an expiry set (or one listed expiry), the strike range and the walls rule. */
+export interface GexSettings { expiries: string; range: GexRange; walls: GexWalls }
+
+/** The Gamma exposure tab's settings when its URL query names none. */
+export const GEX_DEFAULTS: GexSettings = { expiries: "all", range: "15", walls: "sides" };
 
 export const GEX_EXPIRY_SETS: { value: GexExpiries; label: string; title: string }[] = [
   { value: "all", label: "All", title: "Every stored expiry" },
@@ -19,6 +26,18 @@ export const GEX_RANGES: { value: GexRange; label: string; title: string }[] = [
   { value: "25", label: "±25%", title: "Strikes within 25% of spot" },
   { value: "all", label: "All", title: "Every stored strike" },
 ];
+
+/** The settings in a Gamma exposure tab query string ("?expiries=week&range=25"), the defaults for the rest. */
+export function gexSettings(search: string): GexSettings {
+  const q = new URLSearchParams(search);
+  const range = q.get("range");
+  const walls = q.get("walls");
+  return {
+    expiries: q.get("expiries") || GEX_DEFAULTS.expiries,
+    range: GEX_RANGES.some((r) => r.value === range) ? (range as GexRange) : GEX_DEFAULTS.range,
+    walls: GEX_WALLS.some((w) => w.value === walls) ? (walls as GexWalls) : GEX_DEFAULTS.walls,
+  };
+}
 
 export const GEX_CONVENTION = "Estimate: assumes customers are net long puts and short calls, so dealers are long call gamma (bars right) and short put gamma (bars left). GEX = gamma × OI × 100 × spot² × 1%.";
 
@@ -44,4 +63,14 @@ export function strikeIndexOf(strikes: number[], spot: number): number {
   if (spot >= strikes[last]) return last;
   const i = strikes.findIndex((k, j) => k <= spot && spot <= strikes[j + 1]);
   return i + (spot - strikes[i]) / (strikes[i + 1] - strikes[i]);
+}
+
+/** Tooltip of one strike's bars: strike, call / put / net GEX and the open interest. */
+export function gexStrikeTip(s: GexStrike, money?: MoneyStyle): string {
+  const big = (v: number) => fmt(v, "bigmoney", money);
+  const line = (label: string, v: string) => `${label}<b style="float:right;margin-left:16px">${v}</b>`;
+  return `<div class="gex-tip" style="min-width:170px"><div style="opacity:.7;margin-bottom:2px">Strike ${fmt(s.strike, "money", money)}</div>${[
+    line("Call GEX", big(s.call_gex)), line("Put GEX", big(s.put_gex)), line("Net", big(s.net_gex)),
+    line("Call OI / put OI", `${fmt(s.call_oi, "int")} / ${fmt(s.put_oi, "int")}`),
+  ].join("<br/>")}</div>`;
 }

@@ -170,13 +170,16 @@ function RefreshFailed({ text, details }: { text: string; details: string[] }) {
   );
 }
 
-/** The engine answers chain endpoints of a known symbol without a stored chain with these codes. */
-const NO_CHAIN_CODES = new Set(["no_chain", "no_options"]);
+/** The code the engine answers chain endpoints of a known symbol without a stored chain with ("no_options": it lists
+ * none); null: another error. */
+export function noChainCode(error: Error): "no_chain" | "no_options" | null {
+  return error instanceof ApiError && (error.code === "no_chain" || error.code === "no_options") ? error.code : null;
+}
 
 const noChainView: ErrorView = (error, retry) => {
-  if (!(error instanceof ApiError) || error.code === null) return null;
-  if (error.code === "expiry_not_stored" && error.expiry) return <ExpiryFetchNotice expiry={error.expiry} />;
-  return NO_CHAIN_CODES.has(error.code) ? <NoChainNotice noOptions={error.code === "no_options"} onReload={retry} /> : null;
+  if (error instanceof ApiError && error.code === "expiry_not_stored" && error.expiry) return <ExpiryFetchNotice expiry={error.expiry} />;
+  const code = noChainCode(error);
+  return code ? <NoChainNotice noOptions={code === "no_options"} onReload={retry} /> : null;
 };
 
 /**
