@@ -279,6 +279,14 @@ figures. Pre-market / after-hours / overnight
 quotes are US-only (the TSX has no extended-hours trading). The IBKR bridge covers Canadian listings too (see
 "Canadian listings on IBKR" under Connect IB Gateway).
 
+## Symbol pages keep their settings
+
+While you stay on a ticker, each of its tabs keeps what you set — chart range, interval, extended hours and SMAs,
+the chain's expiry, side, strike range and greeks, gamma-exposure expiries / strikes / walls, skew and IV-surface
+views, the Trade ideas filter, calculator settings, table sorting, filters and columns — when you move to another tab
+and back. Another symbol starts at the defaults. Nothing is saved between sessions (see
+[docs/ticker-state.md](docs/ticker-state.md)).
+
 ## IV surface
 
 Symbol → Skew shows, under the smile, the implied volatility of every expiry up to a year out as a heatmap: rows by

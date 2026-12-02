@@ -10,7 +10,7 @@ import { atPrice, vsVwap } from "../../lib/keyStats";
 import { Flash, isFlowing, useLive, useLiveQuote, useLiveStatus } from "../../live";
 import { withLiveQuote } from "../../live/merge";
 import { LegsProvider, useLegs, type SymbolNavState } from "../../state/legs";
-import { TabView } from "../../state/tabState";
+import { SymbolViewState, TabView } from "../../state/tabState";
 import CalculatorTab from "./CalculatorTab";
 import { RefreshChip, SymbolRefreshProvider } from "./ChainRefresh";
 import ChainTab from "./ChainTab";
@@ -163,6 +163,7 @@ export default function SymbolLayout() {
   return (
     <LegsProvider key={sym}>
       <LegsHandover />
+      <SymbolViewState>
       <MoneyScope currency={currencyOf(sym)}>
       <SymbolRefreshProvider sym={sym}>
         <div className="symbol-page">
@@ -181,6 +182,7 @@ export default function SymbolLayout() {
         </div>
       </SymbolRefreshProvider>
       </MoneyScope>
+      </SymbolViewState>
     </LegsProvider>
   );
 }

@@ -1,23 +1,7 @@
 // "Open in calculator" from a strategy row: a trade idea (Trade ideas tab, Summary) or a strategy screener report row
 // opens that exact strategy in the symbol's calculator — replacing the legs, with an Undo restoring the earlier ones.
 import { expect, type Page, test } from "@playwright/test";
-import { handle } from "./mocks";
-import { NOW } from "./mocks/gen";
-
-async function setup(page: Page): Promise<string[]> {
-  const errors: string[] = [];
-  page.on("pageerror", (e) => errors.push(e.message));
-  await page.clock.setFixedTime(new Date(NOW));
-  await page.route("**/api/**", async (route) => {
-    const req = route.request();
-    let body: unknown = null;
-    try { body = req.postDataJSON(); } catch { body = null; }
-    const res = handle(req.method(), new URL(req.url()), body);
-    if (!res) { errors.push(`unmocked ${req.url()}`); await route.fulfill({ status: 501, json: { detail: "not mocked" } }); return; }
-    await route.fulfill(res.text !== undefined ? { status: res.status, body: res.text, contentType: res.contentType } : { status: res.status, json: res.body });
-  });
-  return errors;
-}
+import { mockEngine } from "./mocks/engine";
 
 const legRows = (page: Page) => page.locator(".legs-table tbody tr");
 
@@ -36,7 +20,7 @@ const ideaRow = (page: Page, card: string, text: string) =>
   page.locator(".card", { has: page.getByText(card, { exact: true }) }).locator("tbody tr", { hasText: text });
 
 test("a trade idea opens in the calculator, replacing the legs; Undo restores them", async ({ page }) => {
-  const errors = await setup(page);
+  const errors = await mockEngine(page);
   await page.goto("/s/AAPL/chain");
   await page.locator('button.quote-btn[title^="Buy 1 call 230 @"]').first().click();
   await page.getByRole("link", { name: "Open calculator →" }).click();
@@ -74,7 +58,7 @@ test("a trade idea opens in the calculator, replacing the legs; Undo restores th
 });
 
 test("Summary ideas and strategy screener report rows open in the calculator", async ({ page }) => {
-  const errors = await setup(page);
+  const errors = await mockEngine(page);
   await page.goto("/s/AAPL/summary");
   await ideaRow(page, "Top trade ideas", "+1 C 240 2027-01-15").click();
   await expect(page).toHaveURL(/\/s\/AAPL\/calculator$/);
