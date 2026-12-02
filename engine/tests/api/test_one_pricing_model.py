@@ -142,7 +142,7 @@ GOLDEN = Path(__file__).resolve().parents[1] / "fixtures" / "golden_screeners_AA
 # (was the debit) — with it return on risk.
 GOLDEN_CHANGED = {"calendar-calls": {"ev_iv", "ev_hv", "max_loss", "return_on_risk", "annualized_return"},
                   "calendar-puts": {"ev_iv", "ev_hv", "max_loss", "return_on_risk", "annualized_return"}}
-GOLDEN_NEW = {"ev_hv_basis"}
+GOLDEN_NEW = {"ev_hv_basis", "leg_list"}   # leg_list: the legs text as data (analytics.strategies.leg_spec)
 
 
 def _summary(rows: list[dict]) -> dict:
@@ -150,7 +150,9 @@ def _summary(rows: list[dict]) -> dict:
     out: dict[str, list] = {}
     for r in rows:
         for k, v in r.items():
-            if isinstance(v, list):
+            if k == "leg_list":
+                v = len(v)
+            elif isinstance(v, list):
                 v = sum(x for x in v if x is not None) if v else None
             c = out.setdefault(k, [0, 0.0])
             if v is not None:

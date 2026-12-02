@@ -83,3 +83,17 @@ def test_todays_earnings_opportunities_on_a_weekend_say_which_session(api, monke
     monkeypatch.setattr(earnings, "today", lambda: date(2026, 11, 21))      # Saturday
     notes = api.get("/api/reports/earnings-todays-opportunities").json()["notes"]
     assert any("Markets are closed today (Saturday)" in n and "2026-11-23" in n for n in notes)
+
+
+@pytest.mark.parametrize("report", ["bull-put-spreads", "covered-calls", "calendar-calls"])
+def test_strategy_screener_rows_carry_calculator_legs(api, report):
+    """A strategy screener row opens in the calculator: `leg_list` is the legs text as types.ts Leg[] (stock legs too)."""
+    rows = api.get(f"/api/reports/{report}?dte_min=0&dte_max=120").json()["rows"]
+    assert rows
+    for r in rows[:20]:
+        check(r["leg_list"], "Leg[]")
+        options = [l for l in r["leg_list"] if l["kind"] == "option"]
+        assert options and all(l["expiry"] in (r["expiry"], r.get("back_expiry")) for l in options)
+        assert all("price" not in l for l in r["leg_list"])
+    if report == "covered-calls":
+        assert rows[0]["leg_list"][0] == {"kind": "stock", "qty": 100}

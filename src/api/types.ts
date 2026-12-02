@@ -482,6 +482,7 @@ export type EvHvBasis = "hv30" | "hv30+earnings";
 export interface TradeIdea {
   strategy: string; label: string; family: "vertical" | "condor_fly" | "single" | "straddle" | "calendar" | "seasonality";
   legs: string; expiry: ISODate | null; cost: number | null; max_profit: number | null; max_loss: number | null;
+  leg_list: Leg[];                 // the legs as the calculator takes them (no price: the live mid applies)
   pop: number | null; ev_hv: number | null; edge: number | null; // ev_hv / max_loss
   ev_hv_basis: EvHvBasis | null;   // the EV(HV) distribution; null when ev_hv is null
   note: string | null;

@@ -312,8 +312,24 @@ def test_screen_universe_sort_and_truncate(ca):
     assert not tr and len(rows) == 20 and {r["symbol"] for r in rows} == {"TEST", "OTHER"}
 
 
+def test_rows_carry_structured_legs(ca):
+    """leg_list: the legs as the calculator takes them (no price: the live mid applies), matching the legs text."""
+    row = st.screen("iron-condors-short", ca, P).rows([0])[0]
+    legs = row["leg_list"]
+    assert [l["kind"] for l in legs] == ["option"] * 4 and [l["right"] for l in legs] == ["P", "P", "C", "C"]
+    assert [l["qty"] for l in legs] == [1, -1, -1, 1] and all(isinstance(l["qty"], int) for l in legs)
+    assert [l["strike"] for l in legs] == row["strikes"] and {l["expiry"] for l in legs} == {row["expiry"].isoformat()}
+    assert all("price" not in l for l in legs)
+    text = pr.describe_legs([pr.Leg(l["kind"], l["qty"], l["right"], l["strike"], date.fromisoformat(l["expiry"])) for l in legs])
+    assert text == row["legs"]
+    cal = st.screen("calendar-calls", ca, st.ScreenParams(dte_min=20, dte_max=40, pricing="mid")).rows([0])[0]
+    assert [l["expiry"] for l in cal["leg_list"]] == [cal["expiry"].isoformat(), cal["back_expiry"].isoformat()]
+    cc = st.screen("covered-calls", ca, P).rows([0])[0]
+    assert cc["leg_list"][0] == {"kind": "stock", "qty": 100} and cc["leg_list"][1]["qty"] == -1
+
+
 def test_every_screener_runs_and_keys_consistent(ca):
-    common = {"symbol", "strategy", "legs", "expiry", "back_expiry", "dte", "spot", "strikes", "price",
+    common = {"symbol", "strategy", "legs", "leg_list", "expiry", "back_expiry", "dte", "spot", "strikes", "price",
               "price_natural", "price_mid", "pricing", "cost", "is_credit", "max_profit", "max_loss",
               "breakevens", "breakeven_low", "breakeven_high", "return_on_risk", "annualized_return", "pop",
               "prob_max_profit", "ev_iv", "ev_hv", "delta", "gamma", "theta", "vega", "iv", "atm_iv",
@@ -383,11 +399,14 @@ def test_rank_trade_ideas(ca):
     assert edges == sorted(edges, reverse=True) and len(edges) == 5
     for i in ideas["by_edge"][:-1]:
         assert i["edge"] == pytest.approx(i["ev_hv"] / i["max_loss"])
-        assert set(i) == {"strategy", "label", "family", "legs", "expiry", "cost", "max_profit", "max_loss",
+        assert set(i) == {"strategy", "label", "family", "legs", "leg_list", "expiry", "cost", "max_profit", "max_loss",
                           "pop", "ev_hv", "ev_hv_basis", "edge", "note"}
     pops = [i["pop"] for i in ideas["by_win_rate"][:-1]]
     assert pops == sorted(pops, reverse=True)
     assert ideas["by_edge"][-1]["family"] == "seasonality" and ideas["by_edge"][-1]["pop"] == 0.7
+    assert ideas["by_edge"][-1]["leg_list"] == [{"kind": "stock", "qty": 100}]            # a stock leg
+    bear = st.rank_trade_ideas(ca, P, n=1, seasonality={"month": 1, "avg": -0.02, "median": -0.01, "pos_pct": 0.3, "n": 10})
+    assert bear["by_edge"][-1]["leg_list"] == [{"kind": "stock", "qty": -100}]
     only = st.rank_trade_ideas(ca, P, n=3, families=["vertical"])
     assert {i["family"] for i in only["by_edge"]} == {"vertical"}
     risks = [i["max_loss"] for i in ideas["by_edge"] + ideas["by_win_rate"] if i["family"] != "seasonality"]

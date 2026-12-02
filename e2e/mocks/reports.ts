@@ -120,7 +120,10 @@ export function reportResult(id: string, params: Record<string, string>): Report
       empty_reason: "No stored option chain matches these settings." };
   }
   let rows = rowsFor(def.columns, n, id.length);
-  if (id === "covered-calls") rows = rows.map((r, i) => ({ ...r, source: i % 3 === 0 ? "reconstructed" : "ibkr" }));
+  if (id === "covered-calls") {   // a strategy screener: each row carries its legs for the calculator (leg_list)
+    rows = rows.map((r, i) => ({ ...r, source: i % 3 === 0 ? "reconstructed" : "ibkr",
+      leg_list: [{ kind: "stock", qty: 100 }, { kind: "option", qty: -1, right: "C", strike: 240 + 5 * (i % 3), expiry: "2026-12-18" }] }));
+  }
   if (id === "market-movers") rows = rows.map((r) => ({ ...r, iv30: null }));   // a column no row has a value for
   return {
     id, title: def.title, asof: NOW, params: effective, columns: def.columns,

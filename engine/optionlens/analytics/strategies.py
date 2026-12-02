@@ -10,7 +10,8 @@ Units
 
 Screener row keys (every strategy)
 ----------------------------------
-symbol, strategy, legs (text), expiry, back_expiry (calendars, else None), dte, spot, strikes
+symbol, strategy, legs (text), leg_list (the legs as the calculator takes them: [{kind, qty, right, strike, expiry}],
+stock legs {kind, qty}; no price: they follow the live mid), expiry, back_expiry (calendars, else None), dte, spot, strikes
 (list, leg order), price (per share, chosen pricing), price_natural, price_mid, pricing, cost,
 is_credit, max_profit, max_loss, breakevens (list), breakeven_low, breakeven_high,
 return_on_risk (max_profit/max_loss), annualized_return (return_on_risk·365/dte), pop,
@@ -527,8 +528,21 @@ class ScreenResult:
                 legs.append(Leg("option", q, "C" if ic else "P", strikes[j],
                                 row["expiry"] if e == 0 else row["back_expiry"]))
             row["legs"] = describe_legs(legs)
+            row["leg_list"] = [leg_spec(l) for l in legs]
             out.append(row)
         return out
+
+
+def _num(x: float) -> int | float:
+    return int(x) if float(x).is_integer() else float(x)
+
+
+def leg_spec(leg: Leg) -> dict:
+    """A leg as the strategy calculator takes it (types.ts Leg, no price / IV: the live mid and IV apply)."""
+    if leg.kind == "stock":
+        return {"kind": "stock", "qty": _num(leg.qty)}
+    return {"kind": "option", "qty": _num(leg.qty), "right": leg.right, "strike": _num(leg.strike),
+            "expiry": leg.expiry.isoformat()}
 
 
 def _row_nanmean(a: np.ndarray) -> np.ndarray:
@@ -719,7 +733,7 @@ def _idea(row: dict) -> dict:
     tid = SCREENERS[row["strategy"]]
     return {"strategy": row["strategy"], "label": TEMPLATES[tid].label,
             "family": _IDEA_FAMILY.get(FAMILY_OF[row["strategy"]], "single"), "legs": row["legs"],
-            "expiry": row["expiry"], "cost": row["cost"], "max_profit": row["max_profit"], "max_loss": ml,
+            "leg_list": row["leg_list"], "expiry": row["expiry"], "cost": row["cost"], "max_profit": row["max_profit"], "max_loss": ml,
             "pop": row["pop"], "ev_hv": row["ev_hv"], "ev_hv_basis": row["ev_hv_basis"], "edge": edge, "note": None}
 
 
@@ -757,7 +771,8 @@ def rank_trade_ideas(ca: ChainArrays, params: ScreenParams = ScreenParams(), n: 
     if seasonality and seasonality.get("n", 0) >= 5 and seasonality.get("avg") is not None:
         bull = seasonality["avg"] > 0
         idea = {"strategy": "seasonality", "label": "Seasonal " + ("long" if bull else "short"),
-                "family": "seasonality", "legs": "+100 sh" if bull else "-100 sh", "expiry": None,
+                "family": "seasonality", "legs": "+100 sh" if bull else "-100 sh",
+                "leg_list": [leg_spec(Leg("stock", UNIT_SHARES if bull else -UNIT_SHARES))], "expiry": None,
                 "cost": None, "max_profit": None, "max_loss": None, "pop": seasonality.get("pos_pct") if bull
                 else (1 - seasonality["pos_pct"] if seasonality.get("pos_pct") is not None else None),
                 "ev_hv": None, "ev_hv_basis": None, "edge": None,
