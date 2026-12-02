@@ -28,6 +28,7 @@ from ...repo import user as user_repo
 from ...repo import vol_history as vol_history_repo
 from .. import context
 from .. import fundamentals as fundamentals_svc
+from .. import vwap as vwap_svc
 
 FRAME_TTL_S = 900
 BARS_LOOKBACK_DAYS = 420          # calendar days of bars (52w highs, SMA200, 1y return, beta; the IV/HV z-score:
@@ -35,7 +36,7 @@ BARS_LOOKBACK_DAYS = 420          # calendar days of bars (52w highs, SMA200, 1y
 HISTORY_ROWS = vol.IV_RANK_ROWS   # stored metrics rows per symbol (IV rank window)
 SENTIMENT_THRESHOLD = 0.70
 BENCH = "SPY"
-_QUOTE_COLS = ("price", "change", "change_pct", "prev_close", "open", "high", "low", "volume", "bid", "ask", "vwap")
+_QUOTE_COLS = ("price", "change", "change_pct", "prev_close", "open", "high", "low", "volume", "bid", "ask")
 
 _TEXT = ("symbol", "market", "currency", "name", "kind", "sector", "industry", "sentiment", "earnings_timing")
 _DATES = ("next_earnings", "last_earnings", "next_ex_div", "last_bar_date", "metrics_date")
@@ -155,6 +156,7 @@ def build_frame(today: date | None = None) -> Frame:
                 C[k][i] = float(v)
         C["quote_ts"][i] = q.ts
         asof = q.ts if asof is None or q.ts > asof else asof
+    _vwap_block(C, syms, pos)
     series = _bars_block(C, syms, pos, quotes, today)
     mdate = _metrics_block(C, syms, pos)
     _iv_hv_z_block(C, syms, pos, series)
@@ -164,6 +166,15 @@ def build_frame(today: date | None = None) -> Frame:
     iv_days = int(np.nanmax(C["iv_history_days"])) if n and np.isfinite(C["iv_history_days"]).any() else 0
     opt_days = int(np.nanmax(C["opt_history_days"])) if n and np.isfinite(C["opt_history_days"]).any() else 0
     return Frame(today, mdate, asof, C, iv_days, opt_days, time.monotonic())
+
+
+def _vwap_block(C: dict, syms: list[str], pos: dict) -> None:
+    """`vwap`: the engine's session VWAP (services/vwap.py: bulk reads; only symbols with 1m bars, i.e. charted, live
+    or followed ones, have one — NaN for the others)."""
+    C["vwap"] = _nan(len(syms))
+    for s, v in vwap_svc.session_vwaps(syms).items():
+        if v["vwap"] is not None:
+            C["vwap"][pos[s]] = v["vwap"]
 
 
 def _bars_block(C: dict, syms: list[str], pos: dict, quotes: dict, today: date) -> dict[str, tuple]:

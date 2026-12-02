@@ -66,7 +66,8 @@ Unchanged from the API contract in optionlens-mac `src/api/types.ts` (same paths
   `"vendor" | "ibkr" | "questrade" | "cboe" | "nasdaq" | "model" | "reconstructed" | "ibkr-adjusted" | "computed"`;
   `Chain.source` is the stored chain's. `ibkr-adjusted`: dividends derived from IBKR's adjusted closes (§6
   "Dividends"); `computed`: derived by the engine from the data shown (e.g. a VWAP from typical prices).
-- `Quote.vwap`: the session VWAP as the quote reported it (Questrade; null when not sent, e.g. IBKR pushes);
+- `Quote.vwap`: the engine's session VWAP (§5 "VWAP": computed from the 1m bars, never a source's field; null
+  without the 1m bars it needs);
   `Quote.halted`: the latest halt flag (Questrade `isHalted`) when observed within 90 min, else null (unknown). The
   symbol header shows VWAP and "% vs VWAP" (live), and a HALTED badge; screeners, movers and watchlist tables have
   `vwap`, `pct_vs_vwap` and `halted` (fmt `"halt"`) columns, live-patched. Alert kinds `halted` (holds while trading is
@@ -242,14 +243,28 @@ Unchanged from the API contract in optionlens-mac `src/api/types.ts` (same paths
   at the interval boundary; its volume grows by the quote's day-volume deltas, or stays the source's bar volume
   without them. The live candles (closed ones too) are kept per symbol and interval for the window's lifetime, so a
   reload or remount of the chart keeps them: merged with the loaded bars by start (a loaded bar replaces a closed live
-  one; the forming one replaces the loaded bar of its start). **VWAP**: `bars[].vwap` is the day's VWAP after each bar:
-  without `extended`, over the regular-hours bars from 09:30 (null in extended hours); with `extended=true`, over
-  every bar of the trade date from its first session's first bar through after-hours (with US 23/5 trading it restarts
-  at 21:00 ET, the overnight session of the next trade date). Σ(price × volume) / Σ volume, with price = the bar's
-  own VWAP when its source sent one (Questrade candles' `VWAP`, stored in `intraday_bars.vwap`), else the typical
-  price (high + low + close) / 3; `vwap_source` is the bars' source, or `"computed"` when any bar used the typical
-  price (the chart labels the line "VWAP (computed)"). While quotes flow, the live bars take the live quote's VWAP
-  (a regular-session figure), or with extended hours the newest loaded bar's VWAP carried forward.
+  one; the forming one replaces the loaded bar of its start). **VWAP** — one rule, computed by the engine only (analytics/intraday.day_vwap): per trade date
+  (sessions.trade_date), Σ(typical price × volume) / Σ volume over the bars shown so far, typical price =
+  (high + low + close) / 3. `bars[].vwap` is that VWAP after each bar: without `extended`, over the regular-hours bars
+  from 09:30 (null in extended hours); with `extended=true`, over every bar of the trade date from its first session's
+  first bar through after-hours (with US 23/5 trading it restarts at 21:00 ET, the overnight session of the next trade
+  date). `vwap_source` is `"computed"` (null without a VWAP). Sources' VWAP fields are never used: Questrade's quote
+  `VWAP` was seen equal to the last price (SPY 739.92 at 739.92, 2026-12-02), and its candles' `VWAP` is not the
+  candle's own average — a day VWAP weighting it by each candle's volume ran up to 0.7 below the typical-price one on
+  SPY, one-signed and widening through the day (it behaves as the running session VWAP, so weighting it again
+  double-smooths). **Session VWAP** (services/vwap.py; `Quote.vwap`, the report columns `vwap` / `pct_vs_vwap`, alerts
+  on them, the live patches' `vwap` / `vwap_extended`): the same rule over the symbol's stored 1m bars followed by the
+  live-built ones; `vwap` = the regular-session VWAP of the latest trade date whose regular session has started (in
+  the pre-market and overnight session the one that last closed, as the regular-hours 1D chart shows), `vwap_extended`
+  = the latest trade date's over every session so far (the extended chart's). It needs the 1m bars from where it
+  starts counting — a fetched 1m candle span holding that start, or live bars built since before it — else null,
+  never a VWAP of part of a session. Coverage: symbols whose 1m candles were fetched (a 1m chart) and live symbols (on
+  screen, or followed in the background: holdings, watchlists, recently viewed); for live symbols the engine fetches
+  the 1m candles itself when they do not reach back to the start or leave a hole before the live bars (at most every
+  3 min). Reports read it in bulk (symbols without 1m bars cost nothing and show "—"). Live: every 10 s the hub
+  recomputes the live symbols' session VWAPs and patches `vwap` / `vwap_extended` when they change (explicit null when
+  unknown); the chart's live candles take `vwap` (regular-hours chart) or `vwap_extended` (extended), the header
+  `vwap`.
   Intraday SMAs are over the loaded bars
   ("SMA 20 (bars)"); earnings / dividend markers are drawn on daily ranges only; the time axis has one slot per bar
   (nights and weekends collapsed).
@@ -916,8 +931,8 @@ in the window (change = lastTradePrice − lastTradePriceTrHrs; overnight: − t
 closed, where stored; an overnight row needs its `lastTradeTime` inside the session), `source` per row; Nasdaq's extended-hours quotes (pre-market and after-hours only) remain the
 fallback for the watchlist and most active symbols Questrade has no quote for (not connected, no cached id).
 
-**Quotes**: `VWAP` is read when Questrade sends it (it is not in the documented quote sample; null otherwise),
-`isHalted` as is (halt_status keeps the state and when it changed).
+**Quotes**: `VWAP` is not read (on quotes it reads as the last price, on candles it is not the candle's own average:
+§5 "VWAP"), `isHalted` as is (halt_status keeps the state and when it changed).
 
 **Canadian listings** (SPEC §3): `symbols/search?prefix=RY.TO` resolves the TSX listing (exact symbol, currency CAD,
 `listingExchange` TSX / TSXV; never the NYSE `RY`). The documentation's `symbols/:id/options` sample is itself an MX
@@ -986,9 +1001,10 @@ when it is connected (§7).
   so no token in a URL): `event: status` `{state, source, session, mode, interval_s, symbols, contracts, background,
   detail}` (`symbols` / `contracts`: the windows' set live now; `background`: the background symbols live now) and
   `event: patch` `{quotes: {SYM: {price, change, change_pct, bid, ask, open, high, low, prev_close, volume, delayed,
-  session, source, ts}}, options: {OSI: {bid, ask, mid, last, volume, oi, iv, delta, gamma, theta, vega, delayed,
+  halted, session, source, ts, vwap, vwap_extended}}, options: {OSI: {bid, ask, mid, last, volume, oi, iv, delta, gamma, theta, vega, delayed,
   source, ts}}}` with only changed fields (`session`: the symbol's market's session when the quote arrived, so the
-  renderer keeps no session hours of its own: a regular-hours chart takes live ticks of the regular session only); a `: keep-alive` comment every 15 s. A window without an open stream for 30 s is dropped.
+  renderer keeps no session hours of its own: a regular-hours chart takes live ticks of the regular session only; `vwap` / `vwap_extended`: the engine's session
+  VWAPs, §5 "VWAP", null when unknown); a `: keep-alive` comment every 15 s. A window without an open stream for 30 s is dropped.
   `GET /api/live/status` is the current status.
 - **Sessions** (`analytics/sessions.py`, the one definition of session hours; America/New_York). Each session belongs
   to a trade date (a trading day of the market's calendar). US listings: `pre` 04:00–09:30, `regular` 09:30 to the

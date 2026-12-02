@@ -32,8 +32,9 @@ export interface LiveFields {
   open?: number; high?: number; low?: number; prev_close?: number | null; volume?: number; oi?: number;
   iv?: number; delta?: number; gamma?: number; theta?: number; vega?: number;
   delayed?: boolean; source?: "questrade" | "ibkr"; ts?: string;
-  /** Underlyings: the session VWAP and the halt flag as Questrade reports them. */
-  vwap?: number; halted?: boolean;
+  /** Underlyings: the engine's session VWAPs from the 1-minute bars (`vwap` regular hours, `vwap_extended` every session
+   * of the trade date; null = unknown) and the halt flag as Questrade reports it. */
+  vwap?: number | null; vwap_extended?: number | null; halted?: boolean;
   /** Underlyings: the session of the symbol's market when the quote arrived (the engine's session definition). */
   session?: LiveSession;
 }

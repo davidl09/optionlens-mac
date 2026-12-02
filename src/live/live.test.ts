@@ -67,6 +67,8 @@ describe("merge", () => {
     expect([o.price, o.change, o.change_pct, o.prev_close]).toEqual([2, null, null, null]);
     const h = withLiveQuote({ price: 1, vwap: 0.9, halted: true }, { vwap: 1.01, halted: false });
     expect(h).toMatchObject({ vwap: 1.01, halted: false });
+    // the engine's session VWAP becomes unknown (no 1-minute bars for the new trade date): cleared, not left stale
+    expect(withLiveQuote({ price: 1, vwap: 0.9 }, { vwap: null })).toMatchObject({ vwap: null });
   });
 
   it("picks the live key of a report cell: contract fields of osi rows, quote fields of symbol rows, nothing for history metrics", () => {

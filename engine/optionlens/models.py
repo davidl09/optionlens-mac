@@ -25,7 +25,6 @@ class Quote:
     ask: float | None
     iv30: float | None  # fraction
     delayed: bool | None = None  # pushed from delayed (not real-time) market data; None = unknown
-    vwap: float | None = None    # the session's volume-weighted average price as the source reported it; None = not sent
     halted: bool | None = None   # trading in the symbol is halted (Questrade isHalted); None = not reported
 
 
@@ -93,7 +92,6 @@ class IntradayBar:
     low: float
     close: float
     volume: int | None
-    vwap: float | None = None   # the bar's own VWAP when the source sent one (Questrade candles); None = not sent
 
 
 @dataclass(frozen=True, slots=True)

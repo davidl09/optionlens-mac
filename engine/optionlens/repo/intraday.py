@@ -25,7 +25,7 @@ def store(symbol: str, interval: str, bars: Sequence[IntradayBar], spans: Sequen
         n = insert_arrow(cur, "intraday_bars", {
             "symbol": [symbol] * len(uniq), "interval": [interval] * len(uniq), "ts": [utc_naive(b.ts) for b in uniq],
             "open": [b.open for b in uniq], "high": [b.high for b in uniq], "low": [b.low for b in uniq],
-            "close": [b.close for b in uniq], "volume": [b.volume for b in uniq], "vwap": [b.vwap for b in uniq],
+            "close": [b.close for b in uniq], "volume": [b.volume for b in uniq],
             "source": [source] * len(uniq),
             "delayed": [delayed] * len(uniq)}, "INSERT OR REPLACE")
         insert_arrow(cur, "intraday_spans", {
@@ -46,9 +46,9 @@ def spans(symbol: str, interval: str) -> list[Span]:
 
 
 def bars(symbol: str, interval: str, start: datetime, end: datetime) -> list[dict]:
-    """Stored bars starting in [start, end] ascending: {ts (aware UTC), open, high, low, close, volume, vwap (the
-    bar's own, when its source sent one), source, delayed}."""
-    return query("""SELECT ts, open, high, low, close, volume, vwap, source, delayed FROM intraday_bars
+    """Stored bars starting in [start, end] ascending: {ts (aware UTC), open, high, low, close, volume, source,
+    delayed}."""
+    return query("""SELECT ts, open, high, low, close, volume, source, delayed FROM intraday_bars
                     WHERE symbol = ? AND interval = ? AND ts >= ? AND ts <= ? ORDER BY ts""",
                  [symbol, interval, utc_naive(start), utc_naive(end)])
 
@@ -72,3 +72,23 @@ def live_bars(symbol: str, start: datetime, end: datetime) -> list[dict]:
     return query("""SELECT ts, open, high, low, close, volume, source, delayed FROM intraday_bars
                     WHERE symbol = ? AND interval = '1m' AND source = ? AND ts >= ? AND ts <= ? ORDER BY ts""",
                  [symbol, LIVE, utc_naive(start), utc_naive(end)])
+
+
+def spans_of(symbols: Sequence[str], interval: str) -> dict[str, list[Span]]:
+    """The fetched spans of `interval` per symbol, for many symbols in one read."""
+    out: dict[str, list[Span]] = {}
+    for r in query("""SELECT symbol, start_ts, end_ts FROM intraday_spans
+                      WHERE interval = ? AND symbol IN (SELECT unnest(?::VARCHAR[])) ORDER BY start_ts""",
+                   [interval, list(symbols)]):
+        out.setdefault(r["symbol"], []).append((r["start_ts"], r["end_ts"]))
+    return out
+
+
+def bars_of(symbols: Sequence[str], interval: str, start: datetime, end: datetime) -> dict[str, list[dict]]:
+    """Stored bars (a source's and live ones) starting in [start, end] per symbol, as `bars`, in one read."""
+    out: dict[str, list[dict]] = {}
+    for r in query("""SELECT symbol, ts, open, high, low, close, volume, source, delayed FROM intraday_bars
+                      WHERE interval = ? AND symbol IN (SELECT unnest(?::VARCHAR[])) AND ts >= ? AND ts <= ?
+                      ORDER BY symbol, ts""", [interval, list(symbols), utc_naive(start), utc_naive(end)]):
+        out.setdefault(r.pop("symbol"), []).append(r)
+    return out

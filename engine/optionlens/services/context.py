@@ -304,7 +304,7 @@ def optionable(symbol: str) -> bool | None:
 
 
 _QUOTE_KEYS = ("symbol", "ts", "price", "change", "change_pct", "open", "high", "low", "prev_close", "volume", "bid",
-               "ask", "iv30", "vwap")
+               "ask", "iv30")
 HALT_FRESH_S = 90 * 60   # a halt flag observed longer ago than this is unknown (sweeps observe it at least hourly)
 
 
@@ -332,7 +332,9 @@ def quote_dict(symbol: str, bars: Sequence[Bar] | None = None) -> dict | None:
     stored bar), the latest daily bar stands in: its close, OHLC, volume and change vs the previous close, `source`
     the bars' source and `ts` that session's close. None when there is neither. `after_hours`: the stored quote was
     collected after its session's closing data arrived (IBKR frozen data; jobs._util.after_session). `bars`: the symbol's live bars
-    (load_bars), read when not given."""
+    (load_bars), read when not given. `vwap`: the engine's session VWAP (services/vwap.py), None without the 1m bars
+    it needs."""
+    from . import vwap as vwap_svc   # services/vwap reads the intraday service, which reads this module
     sym = normalize_symbol(symbol)
     q = quotes_repo.get_quote(sym)
     if bars is None:
@@ -348,11 +350,11 @@ def quote_dict(symbol: str, bars: Sequence[Bar] | None = None) -> dict | None:
         halt = halt_flags([sym]).get(sym)
         # an overnight quote is live data of the next trade date, not the session's frozen close
         after_hours = after_session(q.ts, markets.calendar_for(sym)) and not overnight_quote(q)
-        return {**out, "delayed": bool(q.delayed), "after_hours": after_hours,
+        return {**out, "vwap": vwap_svc.session_vwap(sym), "delayed": bool(q.delayed), "after_hours": after_hours,
                 "source": quotes_repo.source_of(sym), "halted": halt["halted"] if halt else None}
     if not from_bars or from_bars["price"] is None:
         return None
-    return {**dict.fromkeys(_QUOTE_KEYS), **from_bars, "symbol": sym,
+    return {**dict.fromkeys(_QUOTE_KEYS), **from_bars, "symbol": sym, "vwap": vwap_svc.session_vwap(sym),
             "ts": session_close(bars[-1].date, markets.calendar_for(sym)),
             "delayed": False, "after_hours": False, "source": bars_source(sym), "halted": None}
 

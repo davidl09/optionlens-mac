@@ -13,6 +13,9 @@
   option_latest rows' market fields) by the injected `persist`, so non-live views stay consistent; never archives;
 - the symbols' quotes are aggregated into 1-minute bars (live/bars.py): closed ones are handed to the injected
   `store_bars` every PERSIST_S, the rest are served by `pending_bars` (the intraday charts' latest minutes);
+- session VWAPs: every VWAP_S the injected `vwaps` (services/vwap.refresh: the engine's one VWAP rule over the stored
+  and live 1m bars) gives the live symbols' `vwap` / `vwap_extended`, patched like quote fields when they change
+  (explicit null when unknown); never a source's VWAP field, never persisted (computed again on every read);
 - overnight session (US 23/5 trading): an underlying's patch follows analytics/overnight.py — its change is against
   the close of the session that just closed (the injected `closes`, repo/regular_closes.py: stored closes read in a
   thread when stale, else the regular-hours price a source reports, `regular_price`), explicitly null while none is
@@ -49,6 +52,7 @@ log = logging.getLogger("optionlens.live")
 TICK_S = 0.25            # coalescing window: at most 4 updates per second per key to a window
 CONTROL_S = 1.0          # driver selection / status re-check
 PERSIST_S = 60.0         # live values -> quotes_latest / option_latest
+VWAP_S = 10.0            # the live symbols' session VWAPs recomputed
 CLIENT_TTL_S = 30.0      # a window without an open stream this long is dropped (its set no longer kept live)
 KEEPALIVE_S = 15.0       # SSE comment when nothing else was sent
 FRESH_S = 30.0           # values younger than this are sent as a snapshot to a window that newly subscribes to them
@@ -131,10 +135,12 @@ class LiveHub:
                  clock: Callable[[], float] = time.time, session: Callable[[datetime, str], Session] = session_at,
                  store_bars: Callable[[dict[str, list[IntradayBar]]], Awaitable[None]] | None = None,
                  background: Callable[[], Iterable[str]] | None = None,
-                 closes: RegularCloses | None = None):
+                 closes: RegularCloses | None = None,
+                 vwaps: Callable[[list[str]], Awaitable[Mapping[str, Fields]]] | None = None):
         self._questrade_factory, self._bridge_connected = questrade, bridge_connected
         self._persist, self.clock, self._session_at = persist, clock, session
         self._store_bars = store_bars
+        self._vwaps = vwaps
         self._read_background = background
         self._background: frozenset[str] = frozenset()   # the followed symbols (background.compose)
         self._bg_read: asyncio.Future | None = None       # the background read in progress (a thread)
@@ -173,6 +179,8 @@ class LiveHub:
                        asyncio.create_task(self._persister(), name="live:persist")]
         if self._read_background is not None:
             self._tasks.append(asyncio.create_task(self._backgrounder(), name="live:background"))
+        if self._vwaps is not None:
+            self._tasks.append(asyncio.create_task(self._vwapper(), name="live:vwap"))
 
     def close_streams(self) -> None:
         """End every open stream (engine shutdown: uvicorn waits for open responses before it stops)."""
@@ -297,6 +305,28 @@ class LiveHub:
                 _merge(pending, k, {**shown, "source": source, "ts": iso(now)})
                 if persist:
                     _merge(dirty, k, {**f, "source": source, "_at": now})
+
+    async def refresh_vwaps(self) -> None:
+        """Patch the live symbols' session VWAPs (injected `vwaps`) where they changed."""
+        syms = self.bars.symbols()
+        if self._vwaps is None or not syms:
+            return
+        try:
+            values = await self._vwaps(syms)
+        except Exception:  # noqa: BLE001 - e.g. no database yet: tried again after VWAP_S
+            log.exception("live: computing the session VWAPs failed")
+            return
+        for k, f in values.items():
+            old = self._latest_q.get(k)
+            if old is None or all(x in old and old[x] == v for x, v in f.items()):
+                continue      # no quote of it (yet), or unchanged
+            self._latest_q[k] = {**old, **f}
+            _merge(self._pending_q, k, dict(f))
+
+    async def _vwapper(self) -> None:
+        while True:
+            await asyncio.sleep(VWAP_S)
+            await self.refresh_vwaps()
 
     def ingested_quotes(self, source: str, delayed: bool | None, rows: list[Mapping]) -> None:
         """Quotes pushed through the ingest API (any thread). While the IBKR fallback is active they are live

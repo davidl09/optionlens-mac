@@ -168,7 +168,7 @@ async def bars(symbol: str, interval: str, rng: str, extended: bool, now: dateti
     first_live = rows[len(source)]["ts"] if len(rows) > len(source) else None
     gaps = intraday.chart_gaps([r["ts"] for r in shown], source[-1]["ts"] if source else None, first_live, missing,
                                interval, now, extended, market)
-    vwap, vwap_how = intraday.day_vwap(shown, extended, market)
+    vwap = intraday.day_vwap(shown, extended, market)
     return {
         "symbol": sym, "interval": interval, "range": rng, "extended": extended,
         "start": want[0], "end": want[1], "has_extended": se.has_extended,
@@ -178,8 +178,8 @@ async def bars(symbol: str, interval: str, rng: str, extended: bool, now: dateti
         "trade_date_end": intraday.trade_date_end(shown[-1]["ts"], market) if shown else None,
         "bars": [{**{k: r[k] for k in ("ts", "open", "high", "low", "close", "volume")}, "vwap": v}
                  for r, v in zip(shown, vwap)],
-        # the day VWAP from the candles' own VWAPs carries their source; from typical prices it is 'computed'
-        "vwap_source": "computed" if vwap_how == "computed" else (sources[0] if vwap_how and sources else None),
+        # the engine computes every VWAP (intraday.day_vwap): 'computed' whenever there is one
+        "vwap_source": "computed" if any(v is not None for v in vwap) else None,
         "sources": sources, "delayed": delayed,
         "missing": [{"start": a, "end": b} for a, b in missing], "problem": se.problem,
         "gaps": [{"start": a, "end": b, "kind": k} for k, (a, b) in gaps],
@@ -205,7 +205,7 @@ def store_pushed(body: dict, now: datetime | None = None) -> dict:
     if any(e <= s for s, e in spans):
         raise BadRequest("every span needs start < end")
     bars = [IntradayBar(b["ts"], b["open"], b["high"], b["low"], b["close"],
-                        int(b["volume"]) if b.get("volume") is not None else None, b.get("vwap")) for b in body["bars"]]
+                        int(b["volume"]) if b.get("volume") is not None else None) for b in body["bars"]]
     n = _store(sym, interval, bars, spans, body["source"], body.get("delayed"), now or datetime.now(timezone.utc),
                live.pending_bars(sym))
     return {"stored": n, "symbol": sym}

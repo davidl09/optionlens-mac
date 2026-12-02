@@ -222,31 +222,64 @@ def test_chart_gaps_mark_missing_spans_in_the_hours_shown_without_bars():
         ("missing", ("17 10:34", "17 12:00"))]
 
 
-def test_day_vwap_uses_candle_vwaps_else_typical_prices_and_resets_each_session():
+def test_day_vwap_is_typical_price_times_volume_and_resets_each_session():
     from optionlens.analytics.calendar import NY as _NY
 
-    def bar(d, hh, mm, vol, vwap=None, h=11.0, lo=9.0, c=10.0):
+    def bar(d, hh, mm, vol, h=11.0, lo=9.0, c=10.0, **extra):
         return {"ts": datetime(2026, 11, d, hh, mm, tzinfo=_NY), "high": h, "low": lo, "close": c, "volume": vol,
-                "vwap": vwap}
-    own = [bar(17, 9, 30, 100, 10.0), bar(17, 9, 35, 300, 12.0), bar(17, 16, 5, 50, 99.0)]    # 16:05: after hours
-    vals, how = intraday.day_vwap(own)
-    assert vals == [10.0, pytest.approx((1000 + 3600) / 400), None] and how == "candles"
-    mixed = [bar(17, 9, 30, 100, 10.0), bar(17, 9, 35, 100, None, h=13.0, lo=11.0, c=12.0), bar(18, 9, 30, 10, 20.0)]
-    vals, how = intraday.day_vwap(mixed)
-    assert vals == [10.0, pytest.approx(11.0), 20.0] and how == "computed"                    # a new session restarts
-    assert intraday.day_vwap([bar(17, 9, 30, None)]) == ([None], None)                         # no volume: unknown
+                **extra}
+    bars = [bar(17, 9, 30, 100), bar(17, 9, 35, 300, h=13.0, lo=11.0, c=12.0), bar(17, 16, 5, 50),   # 16:05: after hours
+            bar(18, 9, 30, 10, h=21.0, lo=19.0, c=20.0)]
+    assert intraday.day_vwap(bars) == [10.0, pytest.approx((1000 + 3600) / 400), None, 20.0]    # a new session restarts
+    assert intraday.day_vwap([bar(17, 9, 30, None)]) == [None]                                  # no volume: unknown
+
+
+def test_day_vwap_never_uses_a_sources_vwap_field_the_running_vwap_shape():
+    """Questrade's candle `VWAP` behaves as the running session VWAP: weighting it by each candle's volume (the old
+    rule) lags and flattens the line, as on SPY 2026-12-02 (738.879 vs 739.228 at 19:45Z). The rule ignores it."""
+    from optionlens.analytics.calendar import NY as _NY
+    closes = [100.0, 104.0, 108.0, 112.0]
+    bars, pv, v = [], 0.0, 0
+    for i, c in enumerate(closes):
+        pv, v = pv + c * 1000, v + 1000
+        bars.append({"ts": datetime(2026, 11, 17, 9, 30 + i, tzinfo=_NY), "high": c, "low": c, "close": c,
+                     "volume": 1000, "vwap": pv / v})                        # the running VWAP, as the candle sends it
+    assert intraday.day_vwap(bars) == [100.0, 102.0, 104.0, 106.0]
+    double = [sum(b["vwap"] for b in bars[:i + 1]) / (i + 1) for i in range(4)]   # what weighting the field gave
+    assert double[-1] == pytest.approx(103.0) and double[-1] < intraday.day_vwap(bars)[-1]
 
 
 def test_day_vwap_with_extended_hours_runs_from_the_pre_market_through_after_hours():
     from optionlens.analytics.calendar import NY as _NY
 
-    def bar(d, hh, mm, vol, vwap):
-        return {"ts": datetime(2026, 11, d, hh, mm, tzinfo=_NY), "high": vwap, "low": vwap, "close": vwap,
-                "volume": vol, "vwap": vwap}
+    def bar(d, hh, mm, vol, p):
+        return {"ts": datetime(2026, 11, d, hh, mm, tzinfo=_NY), "high": p, "low": p, "close": p, "volume": vol}
     bars = [bar(17, 7, 0, 100, 8.0), bar(17, 9, 30, 100, 10.0), bar(17, 16, 5, 200, 13.0), bar(18, 4, 0, 10, 20.0)]
-    assert intraday.day_vwap(bars)[0] == [None, 10.0, None, None]                                   # regular hours only
-    vals, how = intraday.day_vwap(bars, extended=True)
-    assert vals == [8.0, 9.0, pytest.approx((800 + 1000 + 2600) / 400), 20.0] and how == "candles"  # next day restarts
+    assert intraday.day_vwap(bars) == [None, 10.0, None, None]                                      # regular hours only
+    assert intraday.day_vwap(bars, extended=True) == [8.0, 9.0, pytest.approx((800 + 1000 + 2600) / 400), 20.0]
+
+
+def test_session_vwap_is_anchored_at_the_current_trade_date():
+    from optionlens.analytics.calendar import NY as _NY
+
+    def bar(d, hh, mm, p, vol=100):
+        return {"ts": datetime(2026, 11, d, hh, mm, tzinfo=_NY), "high": p, "low": p, "close": p, "volume": vol}
+    bars = [bar(16, 9, 30, 50.0), bar(16, 15, 59, 52.0), bar(17, 7, 0, 8.0), bar(17, 9, 30, 10.0),
+            bar(17, 9, 31, 12.0), bar(17, 16, 5, 13.0)]
+    at = lambda hh, mm, d=17: datetime(2026, 11, d, hh, mm, tzinfo=_NY)   # noqa: E731
+    # regular hours: today's regular session; extended: today from the pre-market on
+    assert intraday.session_vwap(bars, at(9, 30) + timedelta(seconds=30), False) == 10.0   # 09:31 has not started
+    assert intraday.session_vwap(bars, at(10, 0), False) == 11.0
+    assert intraday.session_vwap(bars, at(10, 0), True) == pytest.approx(10.0)
+    # after hours: the regular VWAP stays today's; the extended one counts the after-hours bar
+    assert intraday.session_vwap(bars, at(16, 30), False) == 11.0
+    assert intraday.session_vwap(bars, at(16, 30), True) == pytest.approx((8 + 10 + 12 + 13) / 4)
+    # pre-market: the regular VWAP is the last regular session's (yesterday's), the extended one today's so far
+    assert intraday.session_vwap(bars, at(7, 30), False) == 51.0
+    assert intraday.session_vwap(bars, at(7, 30), True) == 8.0
+    assert intraday.session_vwap(bars, at(4, 0, 18), True) is None                   # a new trade date, no bar yet
+    assert intraday.vwap_anchor(at(7, 30), False) == (date(2026, 11, 16), at(9, 30, 16))
+    assert intraday.vwap_anchor(at(7, 30), True) == (date(2026, 11, 17), at(4, 0))
 
 
 async def test_after_the_switch_the_extended_view_includes_the_overnight_session(tmpdb, questrade, monkeypatch):

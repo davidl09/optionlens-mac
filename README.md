@@ -245,11 +245,17 @@ and Settings → Data sources says what to fix.
 
 Questrade also fills data the free sources lack: once a day each symbol's P/E, EPS, market cap, shares outstanding,
 52-week range, average volumes, sector and current dividend (one value per figure on every page; P/E and market cap
-follow the live price), VWAP and trading halts in quotes (HALTED badge, `halted` / `resumed` alerts), and
+follow the live price), trading halts in quotes (HALTED badge, `halted` / `resumed` alerts), and
 extended-hours quotes of the whole universe for the pre-market / after-hours / overnight movers. Dividends cover every US listing:
 Nasdaq's history where it has one, else dividends derived from IBKR's dividend-adjusted daily closes (the IBKR bridge
 backfills ten years per symbol, a few hours on the first connection), else Questrade's current dividend — each with
 its source, and amounts that disagree between sources flagged.
+
+The session VWAP (symbol header with "% vs VWAP", the chart's VWAP line, the `VWAP` / `% vs VWAP` report columns) is
+computed by OptionLens from the 1-minute bars — typical price × volume, regular hours (the last regular session
+outside them; the chart's extended view counts every session of the trading day) — never taken from a data source
+(Questrade's quote "VWAP" is the last price, its candles' "VWAP" is not the bar's own). Symbols without today's
+1-minute bars (not charted, not live, not followed) show none.
 
 ### Canadian markets (with Questrade)
 

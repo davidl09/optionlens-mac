@@ -13,7 +13,7 @@ from .regular_closes import CLOSES
 from ._sql import insert_arrow, query, scalar, to_columns, utc_naive
 
 _FIELDS = ("symbol", "ts", "price", "change", "change_pct", "open", "high", "low", "prev_close",
-           "volume", "bid", "ask", "iv30", "delayed", "vwap")   # Quote.halted lives in halt_status (repo.halts)
+           "volume", "bid", "ask", "iv30", "delayed")   # Quote.halted lives in halt_status (repo.halts)
 _SELECT = ", ".join(_FIELDS)
 
 
@@ -36,7 +36,7 @@ def _overnight_change(q: Quote) -> Quote:
     return replace(q, **{k: f[k] for k in overnight.CHANGE_FIELDS})
 
 
-MERGE_FIELDS = ("price", "change", "change_pct", "bid", "ask", "open", "high", "low", "prev_close", "volume", "vwap")
+MERGE_FIELDS = ("price", "change", "change_pct", "bid", "ask", "open", "high", "low", "prev_close", "volume")
 
 
 def merge_quotes(rows: Iterable[Mapping[str, Any]], source: str | None, delayed: bool | None) -> int:

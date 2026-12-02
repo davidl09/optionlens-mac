@@ -231,33 +231,50 @@ def chart_gaps(bars_ts: Iterable[datetime], source_newest: datetime | None, firs
     return sorted(out, key=lambda g: g[1])
 
 
-def day_vwap(bars: list[dict], extended: bool = False,
-             market: str = "US") -> tuple[list[float | None], str | None]:
-    """The session VWAP after each bar (ascending bars {ts, high, low, close, volume, vwap}): per trade date
-    (sessions.trade_date), Σ(price × volume) / Σ volume over its bars so far, price = the bar's own VWAP when its source
-    sent one, else the typical price (high + low + close) / 3. Regular-hours bars only (None for the others) unless
+def day_vwap(bars: list[dict], extended: bool = False, market: str = "US") -> list[float | None]:
+    """The session VWAP after each bar (ascending bars {ts, high, low, close, volume}) — the one VWAP rule
+    (docs/INTEGRATION.md §5 "VWAP"): per trade date (sessions.trade_date), Σ(typical price × volume) / Σ volume over
+    its bars so far, typical price = (high + low + close) / 3. Regular-hours bars only (None for the others) unless
     `extended`: then every bar counts, the trade date's VWAP starting at its first bar (its first session's, as charts
-    with extended hours draw it).
-    None before any volume.
-    -> (values, how: 'candles' when every bar used had its own VWAP, 'computed' when any used the typical price,
-    None without a value)."""
+    with extended hours draw it). None before any volume.
+    A source's own VWAP fields are never used: Questrade's candle `VWAP` is not the candle's own average (summed per
+    bar it lags the session VWAP: it behaves as the running session VWAP) and its quote `VWAP` reads as the last
+    price."""
     out: list[float | None] = []
     day = None
     pv = vol = 0.0
-    used_own = used_typical = False
+    ws: list[sessions.Window] = []          # the sessions of the last bar's trade date (looked up once per date)
     for b in bars:
-        if not extended and not is_regular(b["ts"], market):
+        ts = b["ts"]
+        w = next((x for x in ws if ts in x), None)
+        if w is None:
+            w = sessions.window_at(ts, market)
+            ws = sessions.windows(w.day, market) if w else []
+        if not extended and (w is None or w.kind != "regular"):
             out.append(None)
             continue
-        d = sessions.trade_date(b["ts"], market)
+        d = w.day if w else sessions.trade_date(ts, market)
         if d != day:
             day, pv, vol = d, 0.0, 0.0
         v = b.get("volume")
         if v:
-            own = b.get("vwap")
-            price = own if own else (b["high"] + b["low"] + b["close"]) / 3.0
-            used_own, used_typical = used_own or bool(own), used_typical or not own
-            pv, vol = pv + price * v, vol + v
+            pv, vol = pv + (b["high"] + b["low"] + b["close"]) / 3.0 * v, vol + v
         out.append(pv / vol if vol > 0 else None)
-    how = "computed" if used_typical else ("candles" if used_own else None)
-    return out, how
+    return out
+
+
+def vwap_anchor(now: datetime, extended: bool, market: str = "US") -> tuple[date, datetime]:
+    """The trade date whose VWAP is current at `now` and where it starts counting: the latest trade date whose first
+    session (the regular one unless `extended`) has started (the one a 1D chart of that view ends with), from its
+    regular session's start, or with `extended` from its first session's."""
+    d = latest_trade_date(now, extended, market)
+    return d, sessions.span(d, market, extended)[0]  # type: ignore[index]
+
+
+def session_vwap(bars: list[dict], now: datetime, extended: bool, market: str = "US") -> float | None:
+    """The current session VWAP at `now` (vwap_anchor) over ascending `bars`: day_vwap's last value of that trade
+    date's bars; None without volume."""
+    d, _ = vwap_anchor(now, extended, market)
+    start, end = sessions.span(d, market)  # type: ignore[misc]
+    vals = day_vwap([b for b in bars if start <= b["ts"] < end and b["ts"] <= now], extended, market)
+    return next((v for v in reversed(vals) if v is not None), None)

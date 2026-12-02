@@ -28,7 +28,8 @@ export interface Quote {
   source?: DataSource; delayed?: boolean;
   /** Collected after its session's close (IBKR frozen data: evening, weekend, before the open). */
   after_hours?: boolean;
-  /** The session's VWAP as the quote reported it (Questrade); null = not sent. */
+  /** The session VWAP, computed by the engine from the 1-minute bars (regular hours; outside them the last regular
+   * session's); null without those bars. */
   vwap?: number | null;
   /** Trading halted (Questrade isHalted, observed within 90 min); null = unknown. */
   halted?: boolean | null;
@@ -67,7 +68,7 @@ export interface IntradayBars {
   sources: DataSource[];            // of the bars shown, most bars first
   delayed: boolean | null;          // null: unknown or mixed
   missing: TimeSpan[];              // spans no engine-side source could fill (the desktop app asks the IBKR bridge)
-  vwap_source: DataSource | null;   // the bars' source when from their own VWAPs, "computed" from typical prices
+  vwap_source: DataSource | null;   // "computed" (the engine's typical price × volume); null without a VWAP
   problem: string | null;           // why, when a configured source could not be used (e.g. "questrade: not connected")
   /** Seconds from the end of the source's newest bar to now (null: no source bars); the bars after it are built from
    * live quotes (source "live") while the symbol is live. Absent from older engines. */

@@ -17,7 +17,7 @@ from typing import Any, Mapping
 from . import sessions
 
 CHANGE_FIELDS = ("change", "change_pct", "prev_close")
-TRADE_FIELDS = ("price", "change", "change_pct", "prev_close", "open", "high", "low", "volume", "vwap")
+TRADE_FIELDS = ("price", "change", "change_pct", "prev_close", "open", "high", "low", "volume")
 
 
 def basis_day(at: datetime, market: str) -> date | None:

@@ -62,7 +62,7 @@ def test_bridge_push_fills_the_missing_spans(client):
 def test_questrade_candles_are_cached(client, monkeypatch, tmp_path):
     fake = FakeQuestrade()
     fake.listed["SPY"] = 1000
-    fake.candle_vwap = True                                                    # each candle sends its own VWAP
+    fake.candle_vwap = True                                       # candles send Questrade's (running) VWAP: not read
     src = QuestradeSource(tmp_path, get_settings().questrade_expiries, get_settings().questrade_moneyness, fake.http)
     monkeypatch.setitem(chain_source.REGISTRY, "questrade", lambda: src)
     assert client.post("/api/sources/questrade/token", json={"refresh_token": "pasted-token"}).status_code == 200
@@ -70,7 +70,11 @@ def test_questrade_candles_are_cached(client, monkeypatch, tmp_path):
     body = client.get("/api/symbol/SPY/bars?interval=15m&range=1m").json()
     assert mismatches(body, load_types().parse("IntradayBars")) == []
     assert body["sources"] == ["questrade"] and body["missing"] == [] and body["has_extended"] is True
-    assert body["vwap_source"] == "questrade" and all(b["vwap"] is not None for b in body["bars"])
+    assert body["vwap_source"] == "computed" and all(b["vwap"] is not None for b in body["bars"])
+    first_day = [b for b in body["bars"] if b["ts"][:10] == body["bars"][0]["ts"][:10]
+                 and intraday.is_regular(datetime.fromisoformat(b["ts"]))]
+    tp = (first_day[0]["high"] + first_day[0]["low"] + first_day[0]["close"]) / 3
+    assert first_day[0]["vwap"] == pytest.approx(tp)                           # the typical price, not the candle's
     first = len(calls())
     assert 1 <= first <= 2
     client.get("/api/symbol/SPY/bars?interval=15m&range=1m&extended=1")

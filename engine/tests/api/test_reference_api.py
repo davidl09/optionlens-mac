@@ -12,7 +12,9 @@ import pytest
 from optionlens.analytics import calendar as cal
 from optionlens.analytics.calendar import NY
 from optionlens.jobs import extended as extended_job
-from optionlens.models import Dividend, ExtendedQuote, Fundamentals, Quote
+from optionlens.analytics import intraday
+from optionlens.models import Dividend, ExtendedQuote, Fundamentals, IntradayBar, Quote
+from optionlens.repo import intraday as intraday_repo
 from optionlens.repo import dividends as div_repo
 from optionlens.repo import fundamentals as fund_repo
 from optionlens.repo import quotes as quotes_repo
@@ -44,16 +46,20 @@ def _no_visit_fetches(monkeypatch):
 
 @pytest.fixture(scope="module")
 def with_reference(seeded, api):
-    """AAPL with today's Questrade reference snapshot (stored through services.reference) and a live VWAP quote."""
+    """AAPL with today's Questrade reference snapshot (stored through services.reference) and the 1m candle of its
+    current session's start (fetched span), so the engine computes its session VWAP."""
     today = seeded["today"]
     ref = {"AAPL": (_snap("AAPL", today), Dividend("AAPL", today + timedelta(days=40), 0.27, today + timedelta(days=50),
                                                     None, None, "cash", source="questrade"))}
     assert reference.store(ref, today) == 1 and reference.store(ref, today) == 0     # once per symbol per day
     q = quotes_repo.get_quote("AAPL")
-    from dataclasses import replace
-    quotes_repo.upsert_quotes([replace(q, vwap=round(q.price * 0.99, 2))], "questrade")
+    now = datetime.now(timezone.utc)
+    start = intraday.vwap_anchor(now, False)[1]
+    p = q.price
+    intraday_repo.store("AAPL", "1m", [IntradayBar(start, p, p * 1.02, p * 0.98, p * 0.97, 500)],
+                        [(start - timedelta(hours=6), now)], "questrade", False, now, now - timedelta(days=10))
     _clear_caches()
-    return {"price": q.price, "vwap": round(q.price * 0.99, 2)}
+    return {"price": p, "vwap": pytest.approx(p * 0.99)}                   # the typical price of the one bar
 
 
 def test_key_stats_are_one_value_on_every_page(api, with_reference):
@@ -104,9 +110,12 @@ def test_vwap_and_halt_reach_the_quote_and_the_screener(api, with_reference):
     _clear_caches()
     quote = api.get("/api/symbol/AAPL/summary").json()["quote"]
     assert quote["vwap"] == with_reference["vwap"] and quote["halted"] is True
-    row = {r["symbol"]: r for r in api.get("/api/reports/market-movers?side=active").json()["rows"]}["AAPL"]
+    rows = {r["symbol"]: r for r in api.get("/api/reports/market-movers?side=active").json()["rows"]}
+    row = rows["AAPL"]
     assert row["vwap"] == with_reference["vwap"] and row["halted"] is True
-    assert row["pct_vs_vwap"] == pytest.approx(with_reference["price"] / with_reference["vwap"] - 1)
+    assert row["pct_vs_vwap"] == pytest.approx(1 / 0.99 - 1)
+    assert row["vwap"] is not None and all(r["vwap"] is None and r["pct_vs_vwap"] is None     # no 1m bars: none
+                                           for s, r in rows.items() if s != "AAPL")
     assert api.get("/api/symbol/XYZ/summary").json()["quote"]["halted"] is None      # never observed: unknown
     halts.record([("AAPL", False, datetime.now(timezone.utc))], "questrade")
     _clear_caches()

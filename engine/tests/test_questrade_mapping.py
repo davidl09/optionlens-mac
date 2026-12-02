@@ -203,23 +203,25 @@ def test_symbol_info_sample_reference_data():
     assert mapping.current_dividend(bare, "X") is None and bare.dividend_yield is None and bare.pe is None
 
 
-def test_equity_quote_sample_halt_vwap_and_extended_hours():
+def test_equity_quote_sample_halt_and_extended_hours_and_the_quote_vwap_is_never_read():
     q = doc("markets_quotes")["quotes"][0]
     p = mapping.parse_quote(q, "THI", 82.0, NOW, final=False)
-    assert p.halted is False and p.vwap is None                    # VWAP is not in the documented sample
-    assert mapping.parse_quote({**q, "VWAP": 83.71, "isHalted": True}, "THI", 82.0, NOW, False).vwap == 83.71
-    live = mapping.live_quote({**q, "VWAP": 83.71, "isHalted": True}, "THI", 82.0, NOW)
-    assert live["vwap"] == 83.71 and live["halted"] is True
+    assert p.halted is False
+    # Questrade's quote VWAP reads as the last price (SPY 739.92 at 739.92): never taken, the engine computes it
+    seen = {**q, "VWAP": q["lastTradePrice"], "isHalted": True}
+    assert not hasattr(mapping.parse_quote(seen, "THI", 82.0, NOW, False), "vwap")
+    live = mapping.live_quote(seen, "THI", 82.0, NOW)
+    assert "vwap" not in live and live["halted"] is True
     x = mapping.extended_quote({**q, "lastTradePrice": 84.5}, "THI", NOW)
     assert (x.price, x.regular_price, x.volume, x.halted, x.delayed) == (84.5, 83.66, 80483500, False, False)
     assert x.last_trade_at == datetime(2014, 10, 24, 20, 6, 40, 131000, tzinfo=x.last_trade_at.tzinfo)
 
 
-def test_candles_keep_their_vwap_when_sent():
+def test_candles_vwap_is_never_read():
     c = {"start": "2026-11-19T09:30:00.000000-05:00", "end": "2026-11-19T09:31:00.000000-05:00", "low": 1.0,
          "high": 2.0, "open": 1.5, "close": 1.6, "volume": 10}
-    assert mapping.candles({"candles": [c]})[0].vwap is None
-    assert mapping.candles({"candles": [{**c, "VWAP": 1.55}]})[0].vwap == 1.55
+    bar = mapping.candles({"candles": [{**c, "VWAP": 1.55}]})[0]       # the running session VWAP, not the bar's own
+    assert not hasattr(bar, "vwap") and (bar.open, bar.close, bar.volume) == (1.5, 1.6, 10)
 
 
 async def test_reference_data_is_cached_with_the_chains_and_extended_quotes_use_cached_ids(qt):

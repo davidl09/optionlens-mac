@@ -4,7 +4,7 @@
 // kept per series in the live store (LiveStore.candle), so a reload or remount of the chart continues them.
 import type { IntradayBar } from "../api/types";
 import { nyParts } from "../lib/chartRange";
-import type { LiveSession } from "./store";
+import type { LiveFields, LiveSession } from "./store";
 
 export interface LiveTick { price: number; /** The quote's cumulative day volume. */ volume: number | null; at: number }
 
@@ -76,13 +76,11 @@ export function vwapValues(bars: IntradayBar[], liveVwap: number | null | undefi
 }
 
 /**
- * The VWAP for the live candles: the quote's (a regular-session VWAP) on a regular-hours chart; with extended hours
- * the newest loaded bar's, carried forward, since the quote's would leave out the extended-hours volume the line counts.
+ * The VWAP for the live candles: the engine's session VWAP from the live patch (computed from the same 1-minute bars
+ * as the loaded line, live-built ones included) — `vwap` on a regular-hours chart, `vwap_extended` with extended hours.
  */
-export function liveVwapFor(bars: IntradayBar[], extended: boolean, quoteVwap: number | null): number | null {
-  if (!extended) return quoteVwap;
-  for (let i = bars.length - 1; i >= 0; i--) if (bars[i].vwap != null) return bars[i].vwap ?? null;
-  return null;
+export function liveVwapFor(extended: boolean, live: Pick<LiveFields, "vwap" | "vwap_extended"> | null | undefined): number | null {
+  return (extended ? live?.vwap_extended : live?.vwap) ?? null;
 }
 
 /**

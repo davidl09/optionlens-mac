@@ -129,7 +129,7 @@ describe("chart ranges", () => {
 });
 
 describe("vwapValues", () => {
-  it("keeps the stored session VWAP and gives the live bars the quote's", () => {
+  it("keeps the stored session VWAP and gives the live bars the engine's live one", () => {
     const stored: IntradayBar[] = [
       { ts: "2026-11-20T14:30:00Z", open: 1, high: 1, low: 1, close: 1, volume: 1, vwap: 1.0 },
       { ts: "2026-11-20T14:35:00Z", open: 1, high: 1, low: 1, close: 1, volume: 1, vwap: null },
@@ -141,13 +141,15 @@ describe("vwapValues", () => {
 });
 
 describe("liveVwapFor", () => {
-  const b = (vwap: number | null) => ({ ts: "2026-11-20T21:05:00Z", open: 1, high: 1, low: 1, close: 1, volume: 1, vwap });
-  it("uses the quote's VWAP on a regular-hours chart", () => {
-    expect(liveVwapFor([b(1.0)], false, 1.05)).toBe(1.05);
+  it("uses the engine's session VWAP: the regular one on a regular-hours chart, the extended one with extended hours", () => {
+    const live = { vwap: 1.05, vwap_extended: 1.02, price: 1.3 };
+    expect(liveVwapFor(false, live)).toBe(1.05);
+    expect(liveVwapFor(true, live)).toBe(1.02);
   });
-  it("carries the newest loaded VWAP forward with extended hours (the quote's leaves out extended volume)", () => {
-    expect(liveVwapFor([b(1.0), b(1.1), b(null)], true, 1.05)).toBe(1.1);
-    expect(liveVwapFor([], true, 1.05)).toBeNull();
+  it("is null when the engine knows none (or nothing flows)", () => {
+    expect(liveVwapFor(false, { vwap: null, vwap_extended: 1.02 })).toBeNull();
+    expect(liveVwapFor(true, { vwap: 1.05 })).toBeNull();
+    expect(liveVwapFor(false, null)).toBeNull();
   });
 });
 

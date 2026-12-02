@@ -8,9 +8,14 @@ operations, market calls); where a page's field table and its sample JSON disagr
 GET v1/symbols/:id (reference data, docs/INTEGRATION.md §8): `dividend` is the amount of ONE payment, not the annual
 rate — the sample's AAPL has dividend 0.47 and yield 1.84 at prevDayClosePrice 102.5: 4 × 0.47 / 102.5 = 1.83%, so
 `yield` (percent) is the annualized current dividend over the price; `exDate` / `dividendDate` are its ex-date and pay
-date. The sub-group is spelled `industrySubGroup` (sample). Equity quotes: `VWAP` is read when Questrade sends it (it
-is not in the documented sample; null otherwise), `isHalted` as is, and lastTradePrice (any session) vs
-lastTradePriceTrHrs (regular hours) gives the extended-hours move.
+date. The sub-group is spelled `industrySubGroup` (sample). Equity quotes: `isHalted` as is, and lastTradePrice (any
+session) vs lastTradePriceTrHrs (regular hours) gives the extended-hours move.
+
+`VWAP` is never read, neither on quotes nor on candles (docs/INTEGRATION.md §5 "VWAP"): the quote's (not in the
+documented sample) was seen equal to the last price (SPY 739.92 at 739.92), and the candles' is not the candle's own
+average (a day VWAP summed from it lags one from the candles' typical prices by up to 0.7 on SPY, one-signed and
+widening through the day: it behaves as the running session VWAP). The engine computes the session VWAP itself from
+the 1m bars (analytics/intraday.day_vwap).
 
 Values: prices <= 0 are "no price" (None); a 0 bid counts only against a real ask; volume and open interest are
 kept as reported (None when absent, never invented); `volatility` is in percent (sample: 52.374257) and becomes
@@ -255,7 +260,7 @@ def parse_quote(q: Mapping, symbol: str, prev_close: float | None, fetched_at: d
                  change_pct=change / prev_close if change is not None else None,
                  open=_price(q.get("openPrice")), high=_price(q.get("highPrice")), low=_price(q.get("lowPrice")),
                  prev_close=prev_close, volume=_count(q.get("volume")), bid=bid, ask=ask, iv30=None,
-                 delayed=is_delayed(q), vwap=_price(q.get("VWAP")), halted=_flag(q.get("isHalted")))
+                 delayed=is_delayed(q), halted=_flag(q.get("isHalted")))
 
 
 def extended_quote(q: Mapping, symbol: str, fetched_at: datetime) -> ExtendedQuote:
@@ -300,7 +305,7 @@ def snapshot(quote: Quote, listed: Iterable[Listed], quotes: Mapping[int, Mappin
 
 # ----------------------------------------------------------------------------- live quotes (live/questrade.py)
 QUOTE_LIVE_FIELDS = ("price", "change", "change_pct", "bid", "ask", "open", "high", "low", "prev_close", "volume",
-                     "vwap", "halted")
+                     "halted")
 OPTION_LIVE_FIELDS = ("bid", "ask", "mid", "last", "volume", "oi", "iv", "delta", "gamma", "theta", "vega")
 
 
@@ -335,7 +340,7 @@ def candle_time(ts: datetime) -> str:
 
 
 def candles(payload: Mapping) -> list[IntradayBar]:
-    """`candles` -> IntradayBar (start = the candle's `start`, `VWAP` when the candle has one); candles without a
+    """`candles` -> IntradayBar (start = the candle's `start`; its `VWAP` is not read, module doc); candles without a
     positive OHLC are dropped."""
     out = []
     for c in payload.get("candles") or []:
@@ -343,7 +348,7 @@ def candles(payload: Mapping) -> list[IntradayBar]:
         o, h, l, cl = (_price(c.get(k)) for k in ("open", "high", "low", "close"))
         if ts is None or ts.tzinfo is None or None in (o, h, l, cl):
             continue
-        out.append(IntradayBar(ts, o, h, l, cl, _count(c.get("volume")), _price(c.get("VWAP"))))
+        out.append(IntradayBar(ts, o, h, l, cl, _count(c.get("volume"))))
     return out
 
 

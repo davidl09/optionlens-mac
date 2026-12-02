@@ -6,8 +6,9 @@ import type { LiveFields } from "./store";
 const has = (f: LiveFields, k: keyof LiveFields) => f[k] !== undefined && f[k] !== null;
 
 /** Fields the engine may send as an explicit null meaning "not known" (an overnight quote before its change basis is
- * known): the null replaces a stored value instead of leaving a stale one. */
-const CLEARABLE = new Set(["change", "change_pct", "prev_close"]);
+ * known; a session VWAP without the 1-minute bars it needs): the null replaces a stored value instead of leaving a
+ * stale one. */
+const CLEARABLE = new Set(["change", "change_pct", "prev_close", "vwap", "vwap_extended"]);
 
 /** The live value of `key` (undefined: none, the shown value stays; null: cleared). The one rule for the quote header
  * (withLiveQuote) and live report cells. */

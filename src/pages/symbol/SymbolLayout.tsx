@@ -113,7 +113,7 @@ function QuoteHeader({ sym }: { sym: string }) {
           <span title={s.iv30_asof ? `Latest stored IV30, as of ${s.iv30_asof}` : undefined}>IV30 <b>{fmt(s.iv30, "vol")}</b>{ivDate && <small> ({ivDate})</small>}</span>
           <span>IV rank <b>{fmt(s.iv_rank, "pct")}</b></span>
           <span>HV20 <b>{fmt(s.hv20, "vol")}</b></span>
-          {q?.vwap != null && <span className="qh-vwap" title="The session's volume-weighted average price (Questrade) and the price against it">VWAP <b>{fmt(q.vwap, "money")}</b> <small className={signClass(gap)}>({fmt(gap, "pct_signed")} vs VWAP)</small></span>}
+          {q?.vwap != null && <span className="qh-vwap" title="The session's volume-weighted average price, computed from the 1-minute bars, and the price against it">VWAP <b>{fmt(q.vwap, "money")}</b> <small className={signClass(gap)}>({fmt(gap, "pct_signed")} vs VWAP)</small></span>}
           {ks?.market_cap != null && <span title={`Market cap: ${ks.sources.market_cap === "questrade" ? "price × shares outstanding (Questrade)" : "Nasdaq"}`}>Mkt cap <b>{fmt(ks.market_cap, "bigmoney")}</b></span>}
           {ks?.pe != null && <span title="Price / EPS (Questrade's EPS)">P/E <b>{fmt(ks.pe, "num2")}</b></span>}
           {s.next_earnings && <span>Earnings <b>{s.next_earnings.date}</b> <small>({s.next_earnings.days}d)</small></span>}

@@ -101,7 +101,7 @@ function useBridgeFill(sym: string, data: { interval: IntradayInterval | "1d"; r
 
 /**
  * The last bar following the live price while quotes flow (at most once a second; regular hours unless extended), and
- * the live quote's VWAP (null when not flowing or not sent). The live candles are kept in the live store per series, so
+ * the engine's live session VWAP for this view (null when not flowing or unknown). The live candles are kept in the live store per series, so
  * a reload of the bars or a remount continues them (merged with the loaded bars by start, live/candles.ts).
  */
 function useLiveCandle(sym: string, bars: IntradayBar[], intervalMs: number, extended: boolean): { bars: IntradayBar[]; vwap: number | null } {
@@ -120,7 +120,7 @@ function useLiveCandle(sym: string, bars: IntradayBar[], intervalMs: number, ext
     setCandle(next);
   }, [patch, flowing, extended, intervalMs, bars, series]);
   const shown = useMemo(() => withLiveCandle(bars, flowing ? candle : null), [bars, candle, flowing]);
-  return { bars: shown, vwap: flowing ? patch?.vwap ?? null : null };
+  return { bars: shown, vwap: flowing ? liveVwapFor(extended, patch) : null };
 }
 
 /** The source's newest bar lags this much (s) and live-built bars follow it: say so. */
@@ -149,7 +149,7 @@ function IntradayBody({ sym, d, smas, vwap, fill, overlays }: { sym: string; d: 
   const live = useLiveCandle(sym, d.bars, INTERVAL_MS[d.interval], d.extended);
   const shown = live.bars;
   const liveBuilt = (d.lag_s ?? 0) > LAG_NOTE_S && (d.sources.includes("live") || shown.length > d.bars.length);
-  const liveVwap = liveVwapFor(d.bars, d.extended, live.vwap);
+  const liveVwap = live.vwap;
   const layout = useMemo(() => {
     const ms = INTERVAL_MS[d.interval];
     return layoutGaps(shown, d.gaps ?? [], ms, (g) => gapText(g, d, ms));

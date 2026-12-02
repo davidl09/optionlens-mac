@@ -60,7 +60,7 @@ class FakeQuestrade:
         self.candle_until: datetime | None = None   # candles start before this only (the source's lag behind now)
         self.info_extra: dict = {}  # more GET v1/symbols/1000 fields (reference data)
         self.quote_extra: dict = {}  # more equity quote fields (VWAP, isHalted, lastTradeTime, ...)
-        self.candle_vwap = False    # candles carry their own VWAP
+        self.candle_vwap = False    # candles carry a VWAP field (the engine never reads it)
         # Account calls (read-only): the doc samples, plus US positions on XYZ; without the app's account permission
         # every account call answers 403 code 1016 (market data unaffected).
         self.account_scope_denied = False

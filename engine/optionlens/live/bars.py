@@ -10,7 +10,10 @@ real-time account), so while a symbol is live its quotes are aggregated here int
   volume is a new day: anchored again, not a trade);
 - minutes are clock minutes (US time-zone offsets are whole hours: a UTC minute is a New York minute); ticks outside
   the market's sessions (analytics/sessions.py) only anchor;
-- delayed quotes build no bars (their prices are minutes old: stamping them now would misplace them).
+- delayed quotes build no bars (their prices are minutes old: stamping them now would misplace them);
+- `tracked_since`: since when a symbol's real-time quotes have been aggregated (its first one, again after a delayed
+  one or after it was forgotten): from then on every minute it traded has a bar (services/vwap.py: a session VWAP from
+  live bars alone needs them from the session's start).
 """
 from __future__ import annotations
 
@@ -42,6 +45,7 @@ class _Bar:
 class _Symbol:
     price: float | None = None
     volume: int | None = None
+    since: float | None = None
     forming: _Bar | None = None
     closed: list[_Bar] = field(default_factory=list)
 
@@ -56,6 +60,7 @@ class MinuteBars:
             return
         s = self._syms.setdefault(symbol, _Symbol())
         prev_price, prev_volume = s.price, s.volume
+        s.since = None if delayed else s.since if s.since is not None else at
         s.price = price
         if volume is not None:
             s.volume = volume
@@ -103,6 +108,15 @@ class MinuteBars:
         if s is None:
             return []
         return [b.bar() for b in [*s.closed, *([s.forming] if s.forming else [])]]
+
+    def tracked_since(self, symbol: str) -> datetime | None:
+        """Since when `symbol`'s real-time quotes have been aggregated (None: not now)."""
+        s = self._syms.get(symbol)
+        return datetime.fromtimestamp(s.since, timezone.utc) if s is not None and s.since is not None else None
+
+    def symbols(self) -> list[str]:
+        """The symbols aggregated now."""
+        return list(self._syms)
 
     def forget(self, keep: set[str]) -> None:
         """Drop the state of symbols no longer live once their bars were handed over."""

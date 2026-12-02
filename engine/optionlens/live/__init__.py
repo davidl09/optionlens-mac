@@ -22,7 +22,8 @@ from .mode import FILE_NAME as MODE_FILE
 from .mode import Mode, ModeSetting
 from .subscriptions import Wanted
 
-__all__ = ["LiveHub", "Wanted", "instance", "mode_view", "pending_bars", "set_mode", "start", "status", "stop"]
+__all__ = ["LiveHub", "Wanted", "instance", "mode_view", "pending_bars", "set_mode", "start", "status", "stop",
+           "tracked_since"]
 
 BRIDGE_CHECK_S = 10.0
 _hub: LiveHub | None = None
@@ -101,14 +102,20 @@ def instance() -> LiveHub:
     if _hub is None:
         from .persist import persist, store_bars
         from ..repo.regular_closes import CLOSES
+        from ..services import vwap
         _hub = LiveHub(_questrade_driver, _BridgeCheck(), persist, store_bars=store_bars, background=_followed,
-                       closes=CLOSES)
+                       closes=CLOSES, vwaps=vwap.refresh)
     return _hub
 
 
 def pending_bars(symbol: str) -> list[IntradayBar]:
     """The live 1m bars of `symbol` not stored yet (IntradayBar, ascending); none without a running hub."""
     return _hub.pending_bars(symbol) if _hub is not None else []
+
+
+def tracked_since(symbol: str) -> datetime | None:
+    """Since when the live 1m bars of `symbol` have been built (live/bars.py); None when not live."""
+    return _hub.bars.tracked_since(symbol) if _hub is not None else None
 
 
 async def start() -> None:

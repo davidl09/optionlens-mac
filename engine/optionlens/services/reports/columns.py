@@ -31,8 +31,9 @@ QUOTE = group(G_QUOTE, (
     Col("volume", "Volume", "int"),
 ))
 VWAP = group(G_QUOTE, (
-    Col("vwap", "VWAP", "money", description="The session's volume-weighted average price as the quote reports it "
-        "(Questrade)"),
+    Col("vwap", "VWAP", "money", description="The session's volume-weighted average price, computed from the 1-minute "
+        "bars (typical price × volume; regular hours, the last regular session outside them); empty for symbols "
+        "without today's 1-minute bars (only charted, live or followed symbols have them)"),
     Col("pct_vs_vwap", "% vs VWAP", "pct_signed", description="Price / VWAP − 1"),
 ))
 

@@ -232,15 +232,14 @@ def test_window_day_boundary_and_session_windows():
 
 def b(ts: datetime, price: float, volume: int) -> dict:
     return {"ts": ts.astimezone(timezone.utc), "open": price, "high": price, "low": price, "close": price,
-            "volume": volume, "vwap": None}
+            "volume": volume}
 
 
 def test_vwap_restarts_at_the_overnight_session_and_gaps_skip_the_pause():
     bars = [b(ny(2026, 12, 14, 19, 58), 100.0, 10), b(ny(2026, 12, 14, 19, 59), 102.0, 10),
             b(ny(2026, 12, 14, 21, 0), 110.0, 5), b(ny(2026, 12, 14, 21, 1), 112.0, 5)]
-    vw, how = intraday.day_vwap(bars, extended=True)
-    assert vw == [100.0, 101.0, 110.0, 111.0] and how == "computed"               # Tuesday's VWAP starts at 21:00
-    assert intraday.day_vwap(bars, extended=False)[0] == [None] * 4
+    assert intraday.day_vwap(bars, extended=True) == [100.0, 101.0, 110.0, 111.0]   # Tuesday's VWAP starts at 21:00
+    assert intraday.day_vwap(bars, extended=False) == [None] * 4
     ts = [x["ts"] for x in bars]
     now = ny(2026, 12, 14, 21, 2)
     # nothing missing: the 20:00-21:00 pause is never a hole

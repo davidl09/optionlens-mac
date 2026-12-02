@@ -230,10 +230,10 @@ ALTER TABLE option_eod ADD COLUMN IF NOT EXISTS delayed BOOLEAN;
 ALTER TABLE option_latest ADD COLUMN IF NOT EXISTS final BOOLEAN;
 ALTER TABLE metrics_daily ADD COLUMN IF NOT EXISTS chain_fetched_at TIMESTAMP;
 ALTER TABLE option_eod ADD COLUMN IF NOT EXISTS fetched_at TIMESTAMP;
--- Questrade quote fields (docs/INTEGRATION.md §8 "Reference data"): the session VWAP as the quote reported it (NULL =
--- not sent, e.g. IBKR pushes) and each intraday bar's own VWAP (Questrade candles; NULL = not sent).
-ALTER TABLE quotes_latest ADD COLUMN IF NOT EXISTS vwap DOUBLE;
-ALTER TABLE intraday_bars ADD COLUMN IF NOT EXISTS vwap DOUBLE;
+-- Sources' VWAP fields are no longer stored: the engine computes every VWAP from the 1m bars (docs/INTEGRATION.md §5
+-- "VWAP"; Questrade's quote VWAP read as the last price, its candle VWAP is not the candle's own average).
+ALTER TABLE quotes_latest DROP COLUMN IF EXISTS vwap;
+ALTER TABLE intraday_bars DROP COLUMN IF EXISTS vwap;
 
 -- Dividends from sources other than Nasdaq (docs/INTEGRATION.md §6 "Dividends"): 'ibkr-adjusted' (derived from IBKR's
 -- dividend-adjusted vs raw daily closes) and 'questrade' (the current dividend of GET v1/symbols/:id). Nasdaq's rows

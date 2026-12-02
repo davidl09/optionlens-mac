@@ -97,7 +97,9 @@ CURATED: dict[str, Curated] = {
     "GET /api/live/mode": Curated("live_mode", "Questrade live mode setting: {mode: stream|poll, default, saved}."),
     "GET /api/live/quotes": Curated("live_quotes", "Snapshot of the latest live values in memory (what is on the "
                                     "user's screen, plus up to 40 followed symbols' quotes, is kept live): quotes {SYM: price, change, change_pct, bid, ask, "
-                                    "volume, ts, source, delayed} and options {OSI: bid, ask, mid, last, iv, greeks}. "
+                                    "volume, ts, source, delayed, vwap (the regular-session VWAP), vwap_extended (the "
+                                    "trade date's over every session so far): both computed by OptionLens from the "
+                                    "1-minute bars, null without them} and options {OSI: bid, ask, mid, last, iv, greeks}. "
                                     f"{U_PRICE} {U_FRAC} Missing keys are not live: use symbol_summary / symbol_chain."),
     # ---- the current view (screen context)
     "GET /api/view": Curated("get_current_view", "What the user is looking at in OptionLens right now: the view "
@@ -110,7 +112,9 @@ CURATED: dict[str, Curated] = {
                                              "round of a symbol, or with expiry=YYYY-MM-DD of that one expiry (per "
                                              "source: pending/ok/no_options/unavailable/failed)."),
     "GET /api/symbol/{sym}/summary": Curated("symbol_summary", "One symbol at a glance: name, kind, sector, quote, "
-                                             "52w/3y range, beta, IV30 with IV rank/percentile, HV20, IV/HV with its "
+                                             "52w/3y range, beta, quote.vwap (the session VWAP computed from the 1-minute bars: "
+                                             "typical price × volume over the regular session, the last regular "
+                                             "session outside it; null without those bars), IV30 with IV rank/percentile, HV20, IV/HV with its "
                                              "1-year z-score (iv_hv_z: z = (IV30/HV20 − 1y mean) / std in σ, null with "
                                              "a reason below 60 days of IV history), option volume, "
                                              f"next earnings / dividend, optionable (true/false/null=unknown). {U_PRICE} "
@@ -127,8 +131,8 @@ CURATED: dict[str, Curated] = {
                                           "`vwap` = the trade date's VWAP after each bar (regular-hours bars only; "
                                           "with extended=true every bar from its first session on: the overnight "
                                           "session from 21:00 ET the evening before with US 23/5 trading, else the "
-                                          "pre-market), `has_overnight`, `vwap_source` "
-                                          "'computed' when from typical prices). "
+                                          "pre-market; Σ typical price × volume / Σ volume, computed by OptionLens), "
+                                          "`has_overnight`, `vwap_source` 'computed' (null without a VWAP)). "
                                           f"{U_PRICE} {PAGING}"),
     "GET /api/symbol/{sym}/volume-profile": Curated("symbol_volume_profile", "Volume at price over a chart range "
                                                     "(range=1d|5d|1m|3m|6m|1y|3y|5y|10y|max, default 1d; bins=10..200, "
