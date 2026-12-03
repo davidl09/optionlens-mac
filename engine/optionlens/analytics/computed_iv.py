@@ -19,35 +19,17 @@ from dataclasses import replace
 from datetime import datetime
 from typing import Any, Iterable, Mapping
 
-from . import bs
+from . import bs, iv_rule
 from .calendar import NY, year_fraction_to_expiry
+from .iv_rule import COMPUTED, FROM_LAST as COMPUTED_LAST, FROM_MID as COMPUTED_MID, is_computed  # noqa: F401
 
 OptionContract = Any   # a models.OptionContract-like frozen dataclass (expiry, strike, right, bid, ask, last, ...)
 
-COMPUTED_MID = "computed_mid"
-COMPUTED_LAST = "computed_last"
-COMPUTED = "computed"
-
-
-def is_computed(source: str | None) -> bool:
-    """Whether an iv_source / greeks_source names an engine computation (not the chain source)."""
-    return source is not None and source.startswith(COMPUTED)
-
-
-def traded_in_session(c: OptionContract, session_start: datetime) -> bool:
-    """The contract's last price is from the session that starts at `session_start`."""
-    if c.last_ts is not None:
-        return c.last_ts >= session_start
-    return (c.volume or 0) > 0
-
 
 def model_price(c: OptionContract, session_start: datetime) -> tuple[float | None, str | None]:
-    """(price to invert, iv_source label): the mid when both sides are quoted, else a current last."""
-    if c.bid is not None and c.ask is not None and c.bid > 0 and c.ask > 0:
-        return (c.bid + c.ask) / 2.0, COMPUTED_MID
-    if c.last is not None and c.last > 0 and traded_in_session(c, session_start):
-        return c.last, COMPUTED_LAST
-    return None, None
+    """(price to invert, iv_source label): iv_rule.quote_price of one contract."""
+    price, label, _ = iv_rule.quote_price([c.bid], [c.ask], [c.last], [c.volume], [c.last_ts], session_start)
+    return (float(price[0]), label[0]) if label[0] is not None else (None, None)
 
 
 GREEKS = ("delta", "gamma", "theta", "vega")
@@ -68,11 +50,6 @@ def borrow_source_iv(contracts: Iterable[OptionContract], stored: Mapping[str, M
         out.append(replace(c, iv=s["iv"], iv_source=s["iv_source"],
                            **({**greeks, "greeks_source": s["greeks_source"]} if greeks else {})))
     return out
-
-
-def is_computed(label: str | None) -> bool:
-    """Whether an iv_source / greeks_source label names an engine-computed value."""
-    return label is not None and label.startswith(COMPUTED)
 
 
 def adopt_source_iv(served: Iterable[OptionContract], donor: Iterable[OptionContract]) -> list[OptionContract]:

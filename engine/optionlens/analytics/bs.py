@@ -13,7 +13,6 @@ from __future__ import annotations
 import math
 
 import numpy as np
-from scipy.optimize import brentq
 from scipy.special import ndtr
 
 IV_LOW, IV_HIGH = 1e-4, 5.0
@@ -114,23 +113,54 @@ def no_arb_bounds(S: float, K: float, T: float, r: float, q: float, right) -> tu
     return max(0.0, K * dfr - S * dfq), K * dfr
 
 
+def implied_vol_array(option_price, S, K, T, r, q, right, lo: float = IV_LOW, hi: float = IV_HIGH,
+                      iters: int = 60) -> np.ndarray:
+    """Implied vols, vectorized (the engine's one IV solver): safeguarded Newton inside a shrinking [lo, hi] bracket
+    (a step leaving the bracket bisects instead). NaN where the inputs are invalid (non-finite, price/S/K/T <= 0), the
+    price is outside the European no-arbitrage bounds, or no vol in [lo, hi] reproduces it."""
+    p, S, K, T, r, q = np.broadcast_arrays(*(np.asarray(a, dtype=float) for a in (option_price, S, K, T, r, q)))
+    c = np.broadcast_to(is_call(right), p.shape)
+    out = np.full(p.shape, np.nan)
+    ok = np.isfinite(p) & np.isfinite(S) & np.isfinite(K) & np.isfinite(T) & np.isfinite(r) & np.isfinite(q)
+    ok &= (p > 0) & (S > 0) & (K > 0) & (T > 0)
+    if not ok.any():
+        return out if out.ndim else float(out)
+    p, S, K, T, r, q, c = (a[ok] for a in (p, S, K, T, r, q, c))
+    dfq, dfr = np.exp(-q * T), np.exp(-r * T)
+    lower = np.where(c, np.maximum(0.0, S * dfq - K * dfr), np.maximum(0.0, K * dfr - S * dfq))
+    upper = np.where(c, S * dfq, K * dfr)
+    f = lambda s: np.asarray(price(S, K, T, r, q, s, c)) - p  # noqa: E731
+    a, b = np.full(p.shape, lo), np.full(p.shape, hi)
+    fa, fb = f(a), f(b)
+    good = (lower < p) & (p < upper) & (fa <= 0) & (fb >= 0)
+    x = np.where(fa == 0, a, np.where(fb == 0, b, 0.5 * (a + b)))
+    done = ~good | (fa == 0) | (fb == 0)
+    for _ in range(iters):
+        if done.all():
+            break
+        fx = f(x)
+        a = np.where(fx < 0, x, a)
+        b = np.where(fx > 0, x, b)
+        sq = np.sqrt(T)
+        d1 = (np.log(S / K) + (r - q + 0.5 * x * x) * T) / (x * sq)
+        vega = S * dfq * _pdf(d1) * sq
+        with np.errstate(divide="ignore", invalid="ignore"):
+            nx = x - fx / vega
+        nx = np.where(np.isfinite(nx) & (nx > a) & (nx < b), nx, 0.5 * (a + b))
+        conv = (np.abs(fx) <= 1e-12 * np.maximum(1.0, p)) | (b - a <= 1e-12)
+        x = np.where(done | conv, x, nx)
+        done = done | conv
+    res = np.where(good, x, np.nan)
+    out[ok] = res
+    return out if out.ndim else float(out)
+
+
 def implied_vol(option_price: float, S: float, K: float, T: float, r: float, q: float, right,
                 lo: float = IV_LOW, hi: float = IV_HIGH) -> float | None:
-    """Brent solve on [lo, hi]. None if inputs are invalid, the price violates no-arb bounds, or
-    the price is not attainable for any vol in [lo, hi]."""
-    if not all(map(math.isfinite, (option_price, S, K, T, r, q))):
+    """One contract's implied vol (implied_vol_array); None if inputs are invalid, the price violates no-arb bounds,
+    or the price is not attainable for any vol in [lo, hi]."""
+    try:
+        v = float(implied_vol_array(option_price, S, K, T, r, q, right, lo, hi))
+    except (TypeError, ValueError):
         return None
-    if option_price <= 0 or S <= 0 or K <= 0 or T <= 0:
-        return None
-    lower, upper = no_arb_bounds(S, K, T, r, q, right)
-    if not (lower < option_price < upper):
-        return None
-    f = lambda s: price(S, K, T, r, q, s, right) - option_price  # noqa: E731
-    flo, fhi = f(lo), f(hi)
-    if flo > 0 or fhi < 0:
-        return None
-    if flo == 0:
-        return lo
-    if fhi == 0:
-        return hi
-    return float(brentq(f, lo, hi, xtol=1e-10, rtol=1e-12, maxiter=200))
+    return v if math.isfinite(v) else None

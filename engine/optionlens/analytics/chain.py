@@ -15,7 +15,7 @@ from typing import Any, Iterable, Sequence
 import numpy as np
 
 from .calendar import NY, year_fraction_to_expiry
-from .computed_iv import is_computed
+from .iv_rule import is_computed
 
 
 @dataclass(frozen=True, eq=False)
