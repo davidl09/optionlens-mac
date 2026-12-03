@@ -1,35 +1,21 @@
-"""Engine-computed IV and greeks for contracts the chain source sent none for (docs/INTEGRATION.md §6
-"Computed IV and greeks").
+"""IV and greeks of a stored chain (docs/INTEGRATION.md §6 "IV rule"): every contract's IV by the IV rule
+(analytics/iv_rule.py: solved from its price at the underlying price and time of its quote), its greeks computed from
+that IV ("computed"). A source's IV (and greeks) is kept only for a contract without a price; `theo` is never
+computed. Every value says where it came from (`iv_source`, `greeks_source`), every contract when its quote was
+current and the underlying price then (`quote_ts`, `quote_underlying`).
 
-A contract without a source IV gets one by Black-Scholes inversion (analytics.bs.implied_vol) of
-- its mid, when bid and ask are both > 0 ("computed_mid"), else
-- its last price, only when that trade is from the snapshot's session ("computed_last"): `last_ts` at/after
-  the session's open, or, with no trade time, a session volume > 0.
-A price outside the no-arbitrage bounds stays without IV (None). A contract without a source delta gets delta,
-gamma, theta and vega from its IV (source or computed) via analytics.bs ("computed"). Source values are never
-replaced; `theo` is never computed. Every value says where it came from (`iv_source`, `greeks_source`).
-
-Before computing, `borrow_source_iv` gives a contract without a source IV the IV (and greeks) another chain source
-sent for the same contract in the same session, labelled with that source: the engine computes only where no
-source has an IV.
+Before that, `borrow_source_iv` gives a contract without a source IV the IV (and greeks) another chain source sent for
+the same contract in the same session, labelled with that source (a fallback for contracts without a price).
 """
 from __future__ import annotations
 
 from dataclasses import replace
 from datetime import datetime
-from typing import Any, Iterable, Mapping
+from typing import Any, Callable, Iterable, Mapping
 
-from . import bs, iv_rule
-from .calendar import NY, year_fraction_to_expiry
 from .iv_rule import COMPUTED, FROM_LAST as COMPUTED_LAST, FROM_MID as COMPUTED_MID, is_computed  # noqa: F401
 
 OptionContract = Any   # a models.OptionContract-like frozen dataclass (expiry, strike, right, bid, ask, last, ...)
-
-
-def model_price(c: OptionContract, session_start: datetime) -> tuple[float | None, str | None]:
-    """(price to invert, iv_source label): iv_rule.quote_price of one contract."""
-    price, label, _ = iv_rule.quote_price([c.bid], [c.ask], [c.last], [c.volume], [c.last_ts], session_start)
-    return (float(price[0]), label[0]) if label[0] is not None else (None, None)
 
 
 GREEKS = ("delta", "gamma", "theta", "vega")
@@ -53,14 +39,14 @@ def borrow_source_iv(contracts: Iterable[OptionContract], stored: Mapping[str, M
 
 
 def adopt_source_iv(served: Iterable[OptionContract], donor: Iterable[OptionContract]) -> list[OptionContract]:
-    """The `served` contracts whose IV is missing or engine-computed, with the IV a `donor` chain's source gave for the
-    same contract (and the donor's source greeks with it, when it has them; else the served chain's own greeks are
-    kept, even computed ones). Only the changed contracts are returned."""
+    """The `served` contracts without an IV, with the IV a `donor` chain's source gave for the same contract (and the
+    donor's source greeks with it, when it has them): the fallback of contracts without a price (an IV solved from a
+    price is never replaced by a source's field). Only the changed contracts are returned."""
     given = {c.osi: c for c in donor if c.iv and c.iv_source and not is_computed(c.iv_source)}
     out = []
     for c in served:
         d = given.get(c.osi)
-        if d is None or (c.iv and not is_computed(c.iv_source)):
+        if d is None or c.iv:
             continue
         greeks = ({**{k: getattr(d, k) for k in GREEKS}, "greeks_source": d.greeks_source}
                   if d.delta is not None and d.greeks_source and not is_computed(d.greeks_source) else {})
@@ -69,26 +55,33 @@ def adopt_source_iv(served: Iterable[OptionContract], donor: Iterable[OptionCont
 
 
 def fill_iv_greeks(contracts: Iterable[OptionContract], *, spot: float | None, asof: datetime, r: float, q: float,
-                   session_start: datetime, source: str | None) -> list[OptionContract]:
-    """`contracts` with source values labelled `source` and missing IV / greeks computed (see module doc).
-    `asof`: when the prices were current (the session's close for an after-hours or weekend snapshot); `spot`:
-    the underlying price at that time. Values already labelled (borrow_source_iv) keep their label."""
-    asof_day = asof.astimezone(NY).date()
-    out = []
-    for c in contracts:
-        iv, iv_src = (c.iv, c.iv_source or source) if c.iv else (None, None)
-        greeks_src = (c.greeks_source or source) if c.delta is not None else None
-        live = spot is not None and spot > 0 and c.expiry >= asof_day
-        t = year_fraction_to_expiry(c.expiry, asof) if live else None
-        if iv is None and live:
-            price, how = model_price(c, session_start)
-            iv = bs.implied_vol(price, spot, c.strike, t, r, q, c.right) if price is not None else None
-            iv_src = how if iv is not None else None
-        g: dict = {}
-        if c.delta is None and iv is not None and live:
-            g = bs.greeks(spot, c.strike, t, r, q, iv, c.right)
-            greeks_src = COMPUTED
-        out.append(replace(
-            c, iv=iv, iv_source=iv_src, greeks_source=greeks_src,
-            **({k: float(g[k]) for k in ("delta", "gamma", "theta", "vega")} if g else {})))
-    return out
+                   source: str | None, underlying_at: Callable[[datetime], float | None] | None = None
+                   ) -> list[OptionContract]:
+    """`contracts` with IV and greeks by the IV rule (analytics/iv_rule.py, through ChainArrays: the one
+    implementation), source values labelled `source`. `asof`: when the prices were current (the session's close for an
+    after-hours or weekend snapshot); `spot`: the underlying price then. A contract with its own `quote_ts` (a delayed
+    option quote) is valued at that time (capped at `asof`) and at the underlying price then (`underlying_at`: the
+    1-minute bars), else at `spot` (the chain's own underlying quote). Each contract keeps its quote's time and
+    underlying (`quote_ts`, `quote_underlying`) so a later read solves the same IV."""
+    rows = list(contracts)
+    if not rows:
+        return []
+    found: dict[datetime, float | None] = {}
+
+    def spot_at(c: OptionContract) -> tuple[datetime, float | None]:
+        if c.quote_ts is None or c.quote_ts >= asof:
+            return asof, spot
+        if c.quote_ts not in found:
+            found[c.quote_ts] = underlying_at(c.quote_ts) if underlying_at is not None else None
+        return c.quote_ts, found[c.quote_ts] if found[c.quote_ts] is not None else spot
+
+    labelled = []
+    for c in rows:
+        at, s = spot_at(c)
+        labelled.append(replace(c, iv_source=(c.iv_source or source) if c.iv else None,
+                                greeks_source=(c.greeks_source or source) if c.delta is not None else None,
+                                quote_ts=at, quote_underlying=s if s is not None and s > 0 else None))
+    from .chain import ChainArrays
+    ca = ChainArrays.from_contracts(labelled, spot if spot and spot > 0 else float("nan"), asof, r=r, q=q)
+    done = {c.osi: c for c in ca.src}
+    return [done.get(c.osi, c) for c in labelled]

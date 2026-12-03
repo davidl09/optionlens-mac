@@ -1,8 +1,8 @@
 """IV surface: implied volatility per expiry (columns) × row bucket (delta, moneyness or strike) from one chain,
 interpolated from reliable contracts only (docs/INTEGRATION.md "IV surface"). Pure.
 
-A contract is reliable when it has an IV of the expiry's IV layer (vol.atm_iv_layered: the source's IVs, the
-engine-computed ones only for an expiry the source gives none), a bid > 0, an ask >= bid, a spread of at most
+A contract is reliable when it has an IV of the expiry's IV layer (vol.atm_iv_layered: the IV rule's, solved from
+prices; a source's fallback IVs only for an expiry with none), a bid > 0, an ask >= bid, a spread of at most
 MAX_SPREAD_OF_MID of its mid and open interest >= MIN_OI. Unreliable contracts never feed a reliable cell. A cell
 that reliable contracts cannot give (not bracketed by them) falls back to all contracts with an IV and is marked
 unreliable with the reason. Nothing is extrapolated: a target outside the quoted range has no IV.
@@ -77,11 +77,11 @@ def _is_ok(reasons: np.ndarray) -> np.ndarray:
 
 def _reliable(ca: ChainArrays) -> tuple[np.ndarray, np.ndarray, np.ndarray, ChainArrays]:
     """(reasons per row (None = reliable), ATM IV per expiry from reliable contracts, bool per expiry: that layer is
-    engine-computed, the chain with only reliable IVs)."""
+    solved from prices (the IV rule), the chain with only reliable IVs)."""
     reasons = contract_reasons(ca)
     atm, computed = vol.atm_iv_layered(replace(ca, iv=np.where(_is_ok(reasons), ca.iv, np.nan)))
     flag = ca.iv_computed if ca.iv_computed is not None else np.zeros(len(ca), dtype=bool)
-    reasons[_is_ok(reasons) & (flag != computed[ca.exp_idx])] = "engine-computed IV (this expiry has source IVs)"
+    reasons[_is_ok(reasons) & (flag != computed[ca.exp_idx])] = "the feed's IV (this expiry has IVs solved from prices)"
     return reasons, atm, computed, replace(ca, iv=np.where(_is_ok(reasons), ca.iv, np.nan))
 
 

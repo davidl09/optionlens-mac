@@ -55,6 +55,14 @@ describe("merge", () => {
   const row: OptionRow = { osi: "AAPL261218C00350000", expiry: "2026-12-18", strike: 350, right: "C", bid: 9, ask: 9.4, mid: 9.2, last: 9.1, change: null,
     volume: 10, oi: 100, iv: 0.25, delta: 0.5, gamma: 0.01, theta: -0.1, vega: 0.3, rho: null, theo: null, itm: false, iv_source: "ibkr", greeks_source: "ibkr" };
 
+  it("an option patch of the engine's IV rule sets the row's IV / greeks / labels as given, null included", () => {
+    const rule = { bid: 10, ask: 10.4, iv: 0.31, delta: 0.55, gamma: 0.02, theta: -0.2, vega: 0.4, iv_source: "computed_mid", greeks_source: "computed",
+      iv_reason: null, quote_ts: "2026-12-03T18:00:00+00:00", quote_underlying: 350.5, source: "questrade" as const };
+    expect(withLiveOption(row, rule)).toMatchObject({ iv: 0.31, delta: 0.55, iv_source: "computed_mid", greeks_source: "computed", iv_reason: null });
+    const none = withLiveOption(row, { ...rule, bid: 0, iv: null, delta: null, gamma: null, theta: null, vega: null, iv_source: null, greeks_source: null, iv_reason: "zero bid: no market price to solve an IV from" });
+    expect(none).toMatchObject({ iv: null, delta: null, iv_source: null, iv_reason: "zero bid: no market price to solve an IV from" });
+  });
+
   it("patches quotes and option rows (mid recomputed, sources relabelled, moneyness from the live spot)", () => {
     const q = withLiveQuote({ price: 1, change: 0, change_pct: 0, ts: "old", source: "ibkr" }, { price: 2, change: 1, ts: "new", source: "questrade" });
     expect(q).toMatchObject({ price: 2, change: 1, change_pct: 0, ts: "new", source: "questrade" });

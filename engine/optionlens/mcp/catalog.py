@@ -188,7 +188,8 @@ CURATED: dict[str, Curated] = {
         "cells[row][column]: iv, value (mode=iv: IV; vs_atm: IV - the expiry's ATM IV; chg_1d: IV - the same cell on "
         "the previous stored EOD chain, `prior_date`), the nearest contract (osi, strike, right, bid, ask, oi), "
         "reliable + reason (no bid, spread > thresholds.max_spread_of_mid of mid, OI < thresholds.min_oi, no / "
-        f"engine-computed IV, not bracketed). Only reliable contracts are interpolated. {U_PRICE} {U_FRAC}"),
+        f"the feed's IV where the expiry has IVs solved from prices, not bracketed). IVs follow the IV rule (solved from "
+        f"each quote's price). Only reliable contracts are interpolated. {U_PRICE} {U_FRAC}"),
     "GET /api/symbol/{sym}/implied-moves": Curated("symbol_implied_moves", "Implied move per expiry from the ATM "
                                                    f"straddle and from IV, with the price range. {U_PRICE} {U_FRAC}"),
     "GET /api/symbol/{sym}/vol-seasonality": Curated("symbol_vol_seasonality", f"Average IV30 / HV20 by calendar month. "
@@ -239,7 +240,11 @@ CURATED: dict[str, Curated] = {
     # ---- calculator and backtests (read-only POSTs: they compute, nothing is stored)
     "POST /api/calc/strategy": Curated("calc_strategy", "Price an option / stock position on the stored chain: legs "
                                        "(kind option|stock, right C|P, strike, expiry, qty: + long / - short, "
-                                       "options in contracts of 100, stock in shares; price/iv optional overrides). "
+                                       "options in contracts of 100, stock in shares; price optional (default the "
+                                       "stored mid), price_at = when a given price was quoted (a delayed quote), iv "
+                                       "optional (pins it; default the IV rule: solved from the leg's price at the "
+                                       "underlying price of that price's time, per leg iv_from user|price|source and "
+                                       "iv_spot; a price that gives none: 422 code no_iv with leg and reason)). "
                                        "Returns cost ($, + debit / - credit), P&L curves at expiry / eval date / today "
                                        "($ per position), breakevens, max profit / loss (null = unlimited), pop, "
                                        "ev_iv / ev_hv ($; when earnings react before the first expiry ev_hv uses HV30 "

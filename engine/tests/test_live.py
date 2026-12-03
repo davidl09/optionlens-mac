@@ -434,3 +434,25 @@ def test_snapshot_returns_the_latest_live_values():
     assert s["quotes"]["XYZ"]["source"] == "questrade" and s["quotes"]["XYZ"]["ts"] and "_at" not in s["quotes"]["XYZ"]
     assert set(s["options"]) == {C1} and "status" in s
     assert h.snapshot(["SPY"], []) == {"status": s["status"], "quotes": {}, "options": {}}
+
+
+def test_option_patches_carry_the_iv_rules_iv_not_the_sources():
+    """With the injected IV rule (services/live_iv.py) a patch's IV and greeks are the rule's, solved from the held
+    price over the patch's; the source's IV only reaches it as the fallback, and the live underlying is passed."""
+    seen = []
+
+    def option_iv(osi, f, source, at, spot):
+        seen.append((osi, dict(f), source, spot))
+        return {"iv": 0.2 if f.get("bid") else None, "iv_source": "computed_mid" if f.get("bid") else None,
+                "quote_ts": "2026-12-03T18:00:00+00:00", "quote_underlying": spot}
+    clock = Clock()
+    h = LiveHub(lambda: FakeDriver(), Bridge(), None, clock=clock, session=lambda _ts, _m="US": "regular",
+                option_iv=option_iv)
+    h.subscribe("win-aaaa1", W(["XYZ"], [C1]))
+    h.publish("questrade", {"XYZ": {"price": 100.0}}, {C1: {"bid": 1.0, "ask": 1.2, "iv": 3.0, "underlying": "XYZ"}})
+    h.tick()
+    o = h._clients["win-aaaa1"].options[C1]
+    assert o["iv"] == 0.2 and o["iv_source"] == "computed_mid" and o["quote_underlying"] == 100.0
+    assert seen[-1][1]["iv"] == 3.0 and seen[-1][3] == 100.0 and seen[-1][2] == "questrade"
+    h.publish("questrade", {}, {C1: {"ask": 1.3}})                  # the held bid with the new ask; no source IV
+    assert seen[-1][1]["bid"] == 1.0 and seen[-1][1]["ask"] == 1.3 and seen[-1][1]["iv"] is None

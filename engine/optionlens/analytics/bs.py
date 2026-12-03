@@ -144,7 +144,7 @@ def implied_vol_array(option_price, S, K, T, r, q, right, lo: float = IV_LOW, hi
         sq = np.sqrt(T)
         d1 = (np.log(S / K) + (r - q + 0.5 * x * x) * T) / (x * sq)
         vega = S * dfq * _pdf(d1) * sq
-        with np.errstate(divide="ignore", invalid="ignore"):
+        with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
             nx = x - fx / vega
         nx = np.where(np.isfinite(nx) & (nx > a) & (nx < b), nx, 0.5 * (a + b))
         conv = (np.abs(fx) <= 1e-12 * np.maximum(1.0, p)) | (b - a <= 1e-12)

@@ -39,7 +39,7 @@ from typing import Callable, Iterable, Literal, Sequence
 
 import numpy as np
 
-from . import bs, event_vol, probability as prob, vol
+from . import bs, event_vol, iv_rule, probability as prob, vol
 from .chain import ChainArrays
 from .pricing import (OPTION_MULT, Book, Leg, Right, describe_legs, distribution_iv, expiry_stats, hv_distribution)
 
@@ -582,13 +582,13 @@ def screen(strategy_id: str, ca: ChainArrays, params: ScreenParams = ScreenParam
     T = ca.t[idx[:, 0]]
     dte = ca.dte[idx[:, 0]]
     atm = x.atm_by_exp[e0]
-    leg_iv = ca.iv[idx]
+    leg_iv = leg_ivs(ca, idx, np.where(qty > 0, ask, bid) if params.pricing == "natural" else mid)
     mean_iv = _row_nanmean(leg_iv)
     front = np.array(leg_exp) == 0
     sigma = distribution_iv(atm, np.where(front, leg_iv, np.nan))
     hv = ca.hv30
     hv_sig, hv_basis = hv_distribution(hv, T, x.event_ahead[e0], x.event.variance if x.event else None)
-    book = _book(ca, x, idx, qty, is_call, spec.stock, price, front)
+    book = _book(ca, x, idx, qty, is_call, spec.stock, price, front, leg_iv)
     prof = expiry_stats(book, S, T, sigma, r - q, hv_sig)
     mp, ml, be = prof["max_profit"], prof["max_loss"], prof["breakevens"]
     pop, pmax, ev_iv, ev_hv = prof["pop"], prof["prob_max_profit"], prof["ev_iv"], prof["ev_hv"]
@@ -627,7 +627,7 @@ def screen(strategy_id: str, ca: ChainArrays, params: ScreenParams = ScreenParam
         min_leg_oi=ca.oi[idx].min(axis=1).astype(int), min_leg_volume=ca.volume[idx].min(axis=1).astype(int),
         max_leg_spread_pct=x.spread_pct[idx].max(axis=1),
     )
-    cols.update(_extras(strategy_id, ca, idx, price, K, T, dte, sigma, x, book))
+    cols.update(_extras(strategy_id, ca, idx, price, K, T, dte, sigma, x, book, leg_iv))
 
     # a candidate with no attainable profit (e.g. a short fly priced at natural) is never shown
     keep = valid & ~(np.isfinite(mp) & (mp <= 0))
@@ -642,7 +642,7 @@ def screen(strategy_id: str, ca: ChainArrays, params: ScreenParams = ScreenParam
     return res.take(np.nonzero(keep)[0]) if not keep.all() else res
 
 
-def _extras(sid: str, ca: ChainArrays, idx, price, K, T, dte, sigma, x: _Ctx, book: Book) -> dict:
+def _extras(sid: str, ca: ChainArrays, idx, price, K, T, dte, sigma, x: _Ctx, book: Book, leg_iv) -> dict:
     S, mu = ca.spot, ca.r - ca.q
     with np.errstate(divide="ignore", invalid="ignore"):
         ann_f = np.where(dte > 0, 365.0 / dte, np.nan)
@@ -666,7 +666,7 @@ def _extras(sid: str, ca: ChainArrays, idx, price, K, T, dte, sigma, x: _Ctx, bo
                     "prob_otm": prob.prob_above(S, k, T, sigma, mu)}
         if sid in ("calendar-calls", "calendar-puts"):
             f, b = idx[:, 0], idx[:, 1]
-            fiv, biv = ca.iv[f], ca.iv[b]
+            fiv, biv = leg_iv[:, 0], leg_iv[:, 1]
             tf, tb = ca.t[f], ca.t[b]
             fwd_var = (biv**2 * tb - fiv**2 * tf) / (tb - tf)
             th_f, th_b = x.g["theta"][f], x.g["theta"][b]
@@ -686,15 +686,27 @@ def _extras(sid: str, ca: ChainArrays, idx, price, K, T, dte, sigma, x: _Ctx, bo
     return {}
 
 
-def _book(ca: ChainArrays, x: _Ctx, idx: np.ndarray, qty, is_call, stock: float, price, front: np.ndarray) -> Book:
+def leg_ivs(ca: ChainArrays, idx: np.ndarray, px: np.ndarray) -> np.ndarray:
+    """Each candidate leg's IV by the IV rule (analytics/iv_rule.py): solved from the price the leg is entered at
+    (`px`: natural or mid, the price the calculator takes as the leg's cost), at the underlying price and time of the
+    contract's quote. NaN where the price gives none."""
+    S = ca.iv_spot[idx] if ca.iv_spot is not None else np.full(idx.shape, ca.spot)
+    T = ca.iv_t[idx] if ca.iv_t is not None else ca.t[idx]
+    iv, _ = iv_rule.solve(px, S, ca.strike[idx], T, ca.r, ca.q, ca.is_call[idx])
+    return np.asarray(iv, dtype=float).reshape(idx.shape)
+
+
+def _book(ca: ChainArrays, x: _Ctx, idx: np.ndarray, qty, is_call, stock: float, price, front: np.ndarray,
+          leg_iv: np.ndarray) -> Book:
     """The candidates as a pricing.Book at their front expiry (per share). A later (calendar back) leg is valued with
-    the calculator's vol model: its own IV, crushed (event_vol) when the earnings reaction falls inside its life."""
+    the calculator's vol model: its own IV (leg_ivs: from its entry price), crushed (event_vol) when the earnings
+    reaction falls inside its life."""
     n, L = idx.shape
     e0 = ca.exp_idx[idx[:, 0]]
     tf = ca.t[idx[:, :1]]
     tl = ca.t[idx]
     later = ~front[None, :] & np.ones((n, 1), bool)
-    iv = ca.iv[idx]
+    iv = leg_iv
     ahead = x.event_ahead[ca.exp_idx[idx]]
     sig = event_vol.vol_at(iv, tl, tl - tf, ahead, x.event_ahead[e0][:, None], x.event)
     return Book(K=ca.strike[idx], is_call=np.broadcast_to(is_call, (n, L)), qty=np.broadcast_to(qty, (n, L)),

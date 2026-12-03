@@ -45,7 +45,10 @@ export function handle(method: string, url: URL, body: unknown): MockResponse | 
   if (p === "/api/search") return ok(m.search(q.get("q") ?? ""));
   if (p === "/api/market/overview") return ok(m.overview());
   if (p === "/api/strategy-templates") return ok(m.TEMPLATES);
-  if (p === "/api/calc/strategy" && method === "POST") return ok(m.calc(body as CalcRequest));
+  if (p === "/api/calc/strategy" && method === "POST") {
+    const r = m.calc(body as CalcRequest);
+    return "detail" in r ? { status: 422, body: r } : ok(r);
+  }
   if (p === "/api/reports") return ok(REPORT_DEFS);
   if (parts[1] === "reports" && parts[2]) {
     const r = reportResult(parts[2], Object.fromEntries(q.entries()));

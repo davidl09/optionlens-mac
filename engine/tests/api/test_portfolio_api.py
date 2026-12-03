@@ -156,14 +156,17 @@ def test_switching_a_broker_off_hides_and_stops_it(client):
 def test_live_values_reprice_positions(client, monkeypatch):
     client.post("/api/ingest/positions", json=ibkr_body())
     hub = live.instance()
-    hub.publish("questrade", {"AAPL": {"price": 400.0, "prev_close": 390.0}}, {OSI: {"bid": 50.0, "ask": 52.0, "iv": 0.25}},
-                persist=False)
+    hub.publish("questrade", {"AAPL": {"price": 400.0, "prev_close": 390.0}},
+                {OSI: {"bid": 50.0, "ask": 52.0, "iv": 0.25, "underlying": "AAPL", "delay_min": 0.0}}, persist=False)
     try:
         p = client.get("/api/portfolio").json()
         stock, opt = find(p, "AAPL"), find(p, OSI)
         assert (stock["price"], stock["price_source"], stock["market_value"]) == (400.0, "live", 40_000.0)
         assert stock["day_pnl"] == pytest.approx(1_000.0) and stock["day_pnl_basis"] == "prev_close"
-        assert (opt["price"], opt["price_source"], opt["iv"], opt["spot"]) == (51.0, "live", 0.25, 400.0)
+        # the IV rule: the live quote's own IV, solved from its mid at the live underlying (never the feed's 0.25)
+        rule = hub._latest_o[OSI]
+        assert rule["iv_source"] == "computed_mid" and rule["quote_underlying"] == 400.0 and rule["iv"] != 0.25
+        assert (opt["price"], opt["price_source"], opt["iv"], opt["spot"]) == (51.0, "live", rule["iv"], 400.0)
         assert opt["unrealized_pnl"] == pytest.approx(-(51.0 - 8.5) * 100)
         assert OSI in p["live"]["contracts"] and {"AAPL", "SPY"} <= set(p["live"]["symbols"])
     finally:

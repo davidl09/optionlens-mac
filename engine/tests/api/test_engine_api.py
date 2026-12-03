@@ -212,10 +212,12 @@ def test_contracts_with_unknown_oi_or_volume_are_served_in_the_chain(client):
 
 
 def test_missing_iv_and_greeks_are_computed_and_labelled(client):
-    """Weekend / delayed chains carry few model computations: the engine solves IV from the mid (else a last of the
-    session) and derives greeks from it, each labelled; feed values keep the feed's label; theo is never computed."""
+    """The IV rule: the engine solves every IV from the mid (else a last of the session) and derives greeks from it,
+    each labelled, whatever the feed sent; a feed's IV and greeks are kept (with the feed's label) only for a contract
+    without a price; theo is never computed."""
     body = _chain(contracts=[
         _contract(120.0, "C", gamma=0.02, theta=-0.05, vega=0.12),
+        _contract(115.0, "C", bid=None, ask=None, last=None, gamma=0.02, theta=-0.05, vega=0.12),
         _contract(120.0, "P", iv=None, delta=None, bid=2.0, ask=2.2),
         _contract(125.5, "C", iv=None, delta=None, bid=None, ask=None, last=1.5, volume=7,
                   last_ts="2026-11-19T19:10:00+00:00"),
@@ -226,13 +228,15 @@ def test_missing_iv_and_greeks_are_computed_and_labelled(client):
     context.invalidate()
     ch = client.get("/api/symbol/DELL/chain?expiry=2026-12-18").json()   # earlier tests' expiries of this session stay
     rows = {(r["strike"], r["right"]): r for r in ch["calls"] + ch["puts"]}
-    feed, mid, last, stale = rows[(120.0, "C")], rows[(120.0, "P")], rows[(125.5, "C")], rows[(115.0, "P")]
+    priced, feed = rows[(120.0, "C")], rows[(115.0, "C")]
+    mid, last, stale = rows[(120.0, "P")], rows[(125.5, "C")], rows[(115.0, "P")]
     assert (feed["iv_source"], feed["greeks_source"], feed["iv"]) == ("ibkr", "ibkr", 0.3)
+    assert priced["iv_source"] == "computed_mid" and priced["iv"] != 0.3 and priced["greeks_source"] == "computed"
     assert mid["iv_source"] == "computed_mid" and 0.05 < mid["iv"] < 2 and mid["greeks_source"] == "computed"
     assert -1 < mid["delta"] < 0 and mid["theo"] is None
     assert last["iv_source"] == "computed_last" and last["last_ts"].startswith("2026-11-19T19:10")
     assert (stale["iv"], stale["iv_source"], stale["delta"], stale["greeks_source"]) == (None, None, None, None)
-    assert next(e for e in ch["expiries"] if e["expiry"] == "2026-12-18")["atm_iv_computed"] is False
+    assert next(e for e in ch["expiries"] if e["expiry"] == "2026-12-18")["atm_iv_computed"] is True
     client.post("/api/ingest/chain", json=_chain())
     context.invalidate()
 
@@ -456,5 +460,8 @@ def test_large_volume_contracts_without_greeks_show_unknown_not_zero(client):
         c.update(volume=5000)
     client.post("/api/ingest/chain", json=body)
     rows = client.get("/api/reports/large-volume-contracts?min_volume=1000&symbols=DELL").json()["rows"]
-    assert all(r["delta_volume"] == pytest.approx(5000 * r["delta"] * 100) for r in rows)
+    # a quote below intrinsic value (the 115 call at 1.1 with the underlying at 120) has no IV: no delta either
+    assert any(r["delta"] is not None for r in rows)
+    assert all(r["delta_volume"] is None if r["delta"] is None else r["delta_volume"] == pytest.approx(
+        5000 * r["delta"] * 100) for r in rows)
     client.post("/api/ingest/chain", json=_chain())                     # leave DELL's chain as the other tests expect

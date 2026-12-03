@@ -10,7 +10,7 @@ from optionlens.analytics.calendar import NY, year_fraction_to_expiry
 from optionlens.analytics.chain import ChainArrays
 from optionlens.analytics.dividends import implied_yield_from_chain
 
-from .helpers import contract
+from .helpers import contract, given_ivs
 
 ASOF = datetime(2026, 11, 19, 16, 0, tzinfo=NY)
 
@@ -56,6 +56,6 @@ def test_iv_by_delta_signed_sides():
     e = date(2027, 2, 19)
     rows = [contract(e, 90, "P", 1, 1.1, iv=0.30, delta=-0.20), contract(e, 95, "P", 2, 2.1, iv=0.26, delta=-0.40),
             contract(e, 105, "C", 2, 2.1, iv=0.22, delta=0.40), contract(e, 110, "C", 1, 1.1, iv=0.20, delta=0.20)]
-    ca = ChainArrays.from_contracts(rows, 100.0, ASOF, symbol="TEST")
+    ca = given_ivs(ChainArrays.from_contracts(rows, 100.0, ASOF, symbol="TEST"), rows)
     out = {r["delta"]: r["iv"] for r in vol.iv_by_delta(ca, 0, (-0.3, -0.05, 0.3))}
     assert out[-0.3] == pytest.approx(0.28) and out[0.3] == pytest.approx(0.21) and out[-0.05] is None

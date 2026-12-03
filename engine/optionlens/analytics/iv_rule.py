@@ -15,11 +15,12 @@ Labels (`iv_source`): FROM_MID / FROM_LAST for IVs solved here; a source's name 
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 
 import numpy as np
 
 from . import bs
+from .calendar import NY, OPEN, TradingCalendar, close_dt, year_fraction_to_expiry
 
 FROM_MID = "computed_mid"
 FROM_LAST = "computed_last"
@@ -44,6 +45,49 @@ def _f(x) -> np.ndarray:
     return np.asarray([np.nan if v is None else v for v in x] if isinstance(x, (list, tuple)) else x, dtype=float)
 
 
+def years_to_expiry(expiry, at: datetime) -> float:
+    """T of an IV solved at `at`: the year fraction to the expiry's close, 0 once it has passed (no IV: EXPIRED)."""
+    return 0.0 if close_dt(expiry) <= at else year_fraction_to_expiry(expiry, at)
+
+
+def session_start(at: datetime, cal: TradingCalendar) -> datetime:
+    """Open (9:30 ET) of the session the market data of `at` belongs to: that day's once it opened, else the
+    previous trading day's (a last trade before it is not current)."""
+    ts = at.astimezone(NY)
+    d = ts.date()
+    if not (cal.is_trading_day(d) and ts.time() >= OPEN):
+        d = cal.prev_trading_day(d)
+    return datetime.combine(d, OPEN, NY)
+
+
+def as_time(v) -> datetime | None:
+    """A datetime / numpy datetime64 (naive = UTC) / None / NaT -> aware datetime or None."""
+    if v is None:
+        return None
+    if isinstance(v, np.datetime64):
+        if np.isnat(v):
+            return None
+        v = v.astype("datetime64[us]").astype(datetime)
+    if v != v:      # NaN / pandas NaT
+        return None
+    return v if v.tzinfo else v.replace(tzinfo=timezone.utc)
+
+
+def times(values, n: int) -> tuple[list[datetime | None], np.ndarray]:
+    """(the distinct times, the index of each value's among them) of n datetimes / numpy datetime64 / None (None:
+    all None) — rows share few quote times, so per-time work is done once."""
+    if values is None:
+        return [None], np.zeros(n, dtype=int)
+    arr = np.asarray(values)
+    if arr.dtype.kind == "M":
+        uniq, inv = np.unique(arr, return_inverse=True)
+        return [as_time(u) for u in uniq], inv.reshape(-1)
+    seen: dict = {}
+    inv = np.array([seen.setdefault(v, len(seen)) for v in (None if (v is None or v != v) else v for v in values)],
+                   dtype=int)
+    return [as_time(v) for v in seen], inv
+
+
 def quote_price(bid, ask, last, volume=None, last_ts=None, session_start: datetime | None = None
                 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """(price, label, zero_bid) per contract: the bid/ask midpoint when both are > 0 (FROM_MID), else a last trade of
@@ -55,9 +99,9 @@ def quote_price(bid, ask, last, volume=None, last_ts=None, session_start: dateti
     if session_start is None:
         current = np.ones(b.shape, dtype=bool)
     else:
-        ts = [None] * len(b) if last_ts is None else list(last_ts)
-        current = np.array([(t >= session_start) if t is not None and t == t else v > 0 for t, v in zip(ts, vol)],
-                           dtype=bool).reshape(b.shape)
+        uniq, inv = times(last_ts, b.size)
+        at = np.array([np.nan if t is None else t.timestamp() for t in uniq])[inv].reshape(b.shape)
+        current = np.where(np.isfinite(at), at >= session_start.timestamp(), vol > 0)
     use_last = ~two & np.isfinite(l) & (l > 0) & current
     price = np.where(two, (b + a) / 2.0, np.where(use_last, l, np.nan))
     label = np.where(two, FROM_MID, np.where(use_last, FROM_LAST, None)).astype(object)

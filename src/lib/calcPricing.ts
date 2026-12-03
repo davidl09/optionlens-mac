@@ -1,15 +1,20 @@
 // The calculator's pricing rule and chart-axis stability (pure). Applied right before every calc request:
 //   price(leg) = the user's pinned price ?? the live mid ?? the stored mid   (stock legs: ?? live price ?? stored spot)
-//   iv(leg)    = the user's pinned IV    ?? the live IV  ?? the stored IV
-// so the engine gets explicit values and never re-derives them, edited legs stay put and the others follow live data.
+//   iv(leg)    = the user's pinned IV ?? the engine's IV rule: solved from that price at the underlying price of the
+//                price's time — so price and IV always come from the same quote (docs/INTEGRATION.md §6 "IV rule").
+// A stored price is sent as null (the engine takes the stored mid with the chain's IV of it); a live price from a delayed
+// quote carries `price_at` (its quote's time); edited legs stay put and the others follow live data.
 import type { CalcRequest, Leg } from "../api/types";
 import type { LiveFields } from "../live/store";
 
 /** Where a leg's value came from: the user's input (pinned), the live store, or the stored chain / quote. */
 export type Origin = "user" | "live" | "stored";
+/** Where a leg's IV comes from: pinned ("user"), the same quote as its price ("live" / "stored"), or solved from the
+ *  price you typed ("price"). */
+export type IvOrigin = Origin | "price";
 
 /** A contract's stored values (the chain row of the leg's expiry, right and strike). */
-export interface StoredQuote { osi: string | null; mid: number | null; iv: number | null }
+export interface StoredQuote { osi: string | null; mid: number | null }
 
 export interface MarketInputs {
   /** The stored chain row of an option leg (null: not listed / chain not loaded). */
@@ -22,10 +27,13 @@ export interface MarketInputs {
 }
 
 export interface PricedLeg {
-  /** The leg as sent to the engine: explicit price / iv whenever one is known. */
+  /** The leg as sent to the engine: its pinned or live price (a stored one: null), `price_at` for a delayed live
+   *  price, its pinned IV only. */
   leg: Leg;
+  /** The entry price shown (pinned ?? live mid ?? stored mid). */
+  price: number | null;
   priceFrom: Origin | null;
-  ivFrom: Origin | null;
+  ivFrom: IvOrigin | null;
   osi: string | null;
   /** Time of the live values used (null: none used). */
   liveTs: string | null;
@@ -58,14 +66,18 @@ export const unpinned = (l: Leg): Leg => ({ ...l, price: null, iv: null });
 export function priceLeg(l: Leg, m: MarketInputs): PricedLeg {
   if (l.kind === "stock") {
     const [price, priceFrom] = first(l.price, m.liveSpot, m.storedSpot);
-    return { leg: { ...l, price, iv: null }, priceFrom, ivFrom: null, osi: null, liveTs: null, liveDelayed: false };
+    return { leg: { ...l, price, iv: null }, price, priceFrom, ivFrom: null, osi: null, liveTs: null, liveDelayed: false };
   }
   const s = m.stored(l);
   const f = s?.osi ? m.live(s.osi) : null;
   const [price, priceFrom] = first(l.price, liveMid(f), s?.mid);
-  const [iv, ivFrom] = first(l.iv, f?.iv, s?.iv);
-  const usedLive = priceFrom === "live" || ivFrom === "live";
-  return { leg: { ...l, price, iv }, priceFrom, ivFrom, osi: s?.osi ?? null, liveTs: usedLive ? f?.ts ?? null : null, liveDelayed: usedLive && f?.delayed === true };
+  const pinnedIv = num(l.iv);
+  const ivFrom: IvOrigin | null = pinnedIv ? "user" : priceFrom === "user" ? "price" : priceFrom;
+  const usedLive = priceFrom === "live";
+  const delayed = usedLive && f?.delayed === true;
+  const sent: Leg = { ...l, price: priceFrom === "stored" ? null : price, iv: pinnedIv ? l.iv : null,
+    ...(delayed && f?.quote_ts ? { price_at: f.quote_ts } : {}) };
+  return { leg: sent, price, priceFrom, ivFrom, osi: s?.osi ?? null, liveTs: usedLive ? f?.ts ?? null : null, liveDelayed: delayed };
 }
 
 export function priceLegs(legs: Leg[], m: MarketInputs): PricedLeg[] {

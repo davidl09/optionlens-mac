@@ -131,13 +131,13 @@ def compute_chain_metrics(chain, now: datetime) -> dict:
 
 def iv_metric_layer(term: list[dict]) -> tuple[list[dict], bool | None]:
     """The per-expiry ATM IVs a chain-wide IV metric (IV30…IV360 interpolation, front ATM IV, 25-delta skew) is
-    computed from, and whether they are engine-computed (None: no IV at all). One layer for the whole metric:
-    the expiries with a source ATM IV when there is at least one (DTE >= 1), else the computed ones — a term
-    structure never interpolates a source IV against a computed one."""
+    computed from, and whether they are solved from prices (the IV rule; None: no IV at all). One layer for the
+    whole metric: the expiries with an ATM IV solved from prices when there is at least one (DTE >= 1), else the
+    sources' fallback ones — a term structure never interpolates a fallback IV against a solved one."""
     usable = [r for r in term if r["atm_iv"] is not None and r["dte"] >= 1]
     if not usable:
         return term, None
-    computed = all(r["atm_iv_computed"] for r in usable)
+    computed = any(r["atm_iv_computed"] for r in usable)
     return [r if r["atm_iv_computed"] == computed else {**r, "atm_iv": None} for r in term], computed
 
 

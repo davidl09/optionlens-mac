@@ -165,7 +165,7 @@ def store_chain(snap: ChainSnapshot, now: datetime, final: bool = False, *, sour
     jobs/precedence.py:
     - the served chain of its expiries (option_latest; other stored expiries of the same session are kept), when the chain wins against
       the served rows of those expiries; when it loses, the served chain takes this chain's source IVs where its own
-      are computed (adopt_source_iv: any source's IV before a computed one);
+      contracts have none (adopt_source_iv: the fallback of contracts without a price);
     - the underlying's quote (quotes_latest) when it is the newest one; with `reference_quote` (the chain's
       underlying price is the engine's own reference price, not an observation) only when none is stored;
     - the expiries the source lists (option_expiries), when the chain reports them;
@@ -246,7 +246,7 @@ def record_halt(quote: Quote, source: str | None) -> list[str]:
 
 def adopt_source_iv(symbol: str, served: precedence.Quality, donor: ChainSnapshot) -> int:
     """The served chain takes `donor`'s (a losing chain of the same session) source-given IV and greeks for its
-    contracts whose IV is engine-computed or missing (analytics.computed_iv.adopt_source_iv), and its metrics row and
+    contracts without an IV (analytics.computed_iv.adopt_source_iv), and its metrics row and
     archive are rebuilt from it where they hold that chain. Returns contracts changed."""
     stored = options_repo.get_chain(symbol)
     if stored is None:

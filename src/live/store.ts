@@ -30,7 +30,11 @@ export interface LiveFields {
   /** change / change_pct / prev_close: null when the engine knows none (an overnight quote before its basis is known). */
   price?: number; change?: number | null; change_pct?: number | null; bid?: number; ask?: number; mid?: number; last?: number;
   open?: number; high?: number; low?: number; prev_close?: number | null; volume?: number; oi?: number;
-  iv?: number; delta?: number; gamma?: number; theta?: number; vega?: number;
+  /** Options: IV and greeks by the engine's IV rule (null: the quote's price gives none, `iv_reason` says why), solved
+   *  at `quote_underlying`, the underlying price when the quote was current (`quote_ts`: `delay_min` before `ts`). */
+  iv?: number | null; delta?: number | null; gamma?: number | null; theta?: number | null; vega?: number | null;
+  iv_source?: string | null; greeks_source?: string | null; iv_reason?: string | null;
+  quote_ts?: string; quote_underlying?: number | null; delay_min?: number; underlying?: string;
   delayed?: boolean; source?: "questrade" | "ibkr"; ts?: string;
   /** Underlyings: the engine's session VWAPs from the 1-minute bars (`vwap` regular hours, `vwap_extended` every session
    * of the trade date; null = unknown) and the halt flag as Questrade reports it. */

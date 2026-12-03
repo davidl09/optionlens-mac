@@ -51,6 +51,11 @@ class OptionContract:
     last_ts: datetime | None = None   # when `last` traded (None = unknown)
     iv_source: str | None = None      # chain source name, 'computed_mid' / 'computed_last', None = no IV
     greeks_source: str | None = None  # chain source name, 'computed', None = no greeks
+    # When bid/ask/last were current (a delayed quote: minutes before it arrived; None = at the chain's fetch time) and
+    # the underlying's price then: the time and spot the IV rule (analytics/iv_rule.py) solves the IV at.
+    quote_ts: datetime | None = None
+    quote_underlying: float | None = None
+    iv_reason: str | None = None      # why the contract has no IV (iv_rule.REASONS); not stored
 
     @property
     def mid(self) -> float | None:

@@ -102,9 +102,9 @@ def instance() -> LiveHub:
     if _hub is None:
         from .persist import persist, store_bars
         from ..repo.regular_closes import CLOSES
-        from ..services import vwap
+        from ..services import live_iv, vwap
         _hub = LiveHub(_questrade_driver, _BridgeCheck(), persist, store_bars=store_bars, background=_followed,
-                       closes=CLOSES, vwaps=vwap.refresh)
+                       closes=CLOSES, vwaps=vwap.refresh, option_iv=live_iv.rule_fields)
     return _hub
 
 

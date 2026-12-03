@@ -136,8 +136,10 @@ class LiveHub:
                  store_bars: Callable[[dict[str, list[IntradayBar]]], Awaitable[None]] | None = None,
                  background: Callable[[], Iterable[str]] | None = None,
                  closes: RegularCloses | None = None,
-                 vwaps: Callable[[list[str]], Awaitable[Mapping[str, Fields]]] | None = None):
+                 vwaps: Callable[[list[str]], Awaitable[Mapping[str, Fields]]] | None = None,
+                 option_iv: Callable[[str, Fields, str, float, float | None], Fields] | None = None):
         self._questrade_factory, self._bridge_connected = questrade, bridge_connected
+        self._option_iv = option_iv
         self._persist, self.clock, self._session_at = persist, clock, session
         self._store_bars = store_bars
         self._vwaps = vwaps
@@ -295,6 +297,8 @@ class LiveHub:
                 if latest is self._latest_q:
                     f, session = self._quote_rules(k, f, now, (latest.get(k) or {}).get("price"))
                     shown = {**f, "session": session}
+                else:
+                    shown = f = {**f, **self._rule_iv(k, f, source, now)}
                 old = latest.get(k)
                 entry = {**(old or {}), **shown, "source": source, "_at": now}
                 latest[k] = entry
@@ -305,6 +309,22 @@ class LiveHub:
                 _merge(pending, k, {**shown, "source": source, "ts": iso(now)})
                 if persist:
                     _merge(dirty, k, {**f, "source": source, "_at": now})
+
+    def _rule_iv(self, osi: str, f: Fields, source: str, now: float) -> Fields:
+        """An option patch's IV, greeks and quote time by the IV rule (the injected `option_iv`,
+        services/live_iv.py): solved from the contract's price (this patch's over the held one) at the underlying
+        price of its quote's time; the source's IV only without a price. {} without `option_iv` (or on its error)."""
+        if self._option_iv is None:
+            return {}
+        held = self._latest_o.get(osi) or {}
+        merged = {**held, **f, "iv": f.get("iv")}
+        sym = merged.get("underlying")
+        spot = (self._latest_q.get(sym) or {}).get("price") if sym else None
+        try:
+            return dict(self._option_iv(osi, merged, source, now, spot))
+        except Exception:  # noqa: BLE001 - e.g. no database yet: the patch goes on without an IV
+            log.exception("live: the IV of %s failed", osi)
+            return {"iv": None, "delta": None, "gamma": None, "theta": None, "vega": None}
 
     async def refresh_vwaps(self) -> None:
         """Patch the live symbols' session VWAPs (injected `vwaps`) where they changed."""

@@ -8,23 +8,32 @@ const OSI = "AAPL261120C00230000";
 
 function market(live: Record<string, LiveFields> = {}, liveSpot: number | null = null): MarketInputs {
   return {
-    stored: (l) => (l.strike === 230 ? { osi: OSI, mid: 5.2, iv: 0.27 } : null),
+    stored: (l) => (l.strike === 230 ? { osi: OSI, mid: 5.2 } : null),
     live: (osi) => live[osi] ?? null,
     liveSpot, storedSpot: 231.4,
   };
 }
 
-describe("effective price rule: user ?? live ?? stored", () => {
-  it("uses the stored mid / IV without live data", () => {
+describe("effective price rule: user ?? live ?? stored; the IV of that price (the engine's IV rule)", () => {
+  it("a stored mid is sent as null with no IV: the engine takes the stored mid and the chain's IV of it", () => {
     const p = priceLeg(CALL, market());
-    expect(p.leg).toMatchObject({ price: 5.2, iv: 0.27 });
-    expect([p.priceFrom, p.ivFrom, p.osi, p.liveTs]).toEqual(["stored", "stored", OSI, null]);
+    expect(p.leg).toMatchObject({ price: null, iv: null });
+    expect(p.leg).not.toHaveProperty("price_at");
+    expect([p.price, p.priceFrom, p.ivFrom, p.osi, p.liveTs]).toEqual([5.2, "stored", "stored", OSI, null]);
   });
 
-  it("follows the live mid (bid/ask midpoint) and IV of unedited legs", () => {
-    const p = priceLeg(CALL, market({ [OSI]: { bid: 6, ask: 6.4, iv: 0.3, ts: "2026-11-20T15:00:00Z" } }));
-    expect(p.leg).toMatchObject({ price: 6.2, iv: 0.3 });
-    expect([p.priceFrom, p.ivFrom, p.liveTs]).toEqual(["live", "live", "2026-11-20T15:00:00Z"]);
+  it("follows the live mid (bid/ask midpoint) of unedited legs; the feed's live IV is never sent", () => {
+    const p = priceLeg(CALL, market({ [OSI]: { bid: 6, ask: 6.4, iv: 3.0, ts: "2026-11-20T15:00:00Z" } }));
+    expect(p.leg).toMatchObject({ price: 6.2, iv: null });
+    expect([p.price, p.priceFrom, p.ivFrom, p.liveTs]).toEqual([6.2, "live", "live", "2026-11-20T15:00:00Z"]);
+  });
+
+  it("a delayed live price carries its quote's time: the engine pairs it with the underlying then", () => {
+    const f = { bid: 0.52, ask: 0.54, delayed: true, ts: "2026-12-03T18:15:00Z", quote_ts: "2026-12-03T18:00:00+00:00" };
+    const p = priceLeg(CALL, market({ [OSI]: f }));
+    expect(p.leg).toMatchObject({ price: 0.53, iv: null, price_at: "2026-12-03T18:00:00+00:00" });
+    expect([p.priceFrom, p.ivFrom, p.liveDelayed]).toEqual(["live", "live", true]);
+    expect(priceLeg(CALL, market({ [OSI]: { ...f, delayed: false } })).leg).not.toHaveProperty("price_at");
   });
 
   it("marks live values that are delayed (only when a live value is used)", () => {
@@ -37,8 +46,8 @@ describe("effective price rule: user ?? live ?? stored", () => {
   it("keeps the user's pinned price / IV over live data (each on its own)", () => {
     const live = market({ [OSI]: { bid: 6, ask: 6.4, iv: 0.3 } });
     const price = priceLeg({ ...CALL, price: 4.5 }, live);
-    expect(price.leg).toMatchObject({ price: 4.5, iv: 0.3 });
-    expect([price.priceFrom, price.ivFrom]).toEqual(["user", "live"]);
+    expect(price.leg).toMatchObject({ price: 4.5, iv: null });
+    expect([price.priceFrom, price.ivFrom]).toEqual(["user", "price"]);       // the IV of your price
     const iv = priceLeg({ ...CALL, iv: 0.5 }, live);
     expect(iv.leg).toMatchObject({ price: 6.2, iv: 0.5 });
     expect([iv.priceFrom, iv.ivFrom]).toEqual(["live", "user"]);
@@ -48,7 +57,8 @@ describe("effective price rule: user ?? live ?? stored", () => {
     expect(liveMid({ bid: 6 })).toBeNull();
     expect(liveMid({ bid: 0, ask: 6 })).toBeNull();
     expect(liveMid({ mid: 6.1, bid: 6, ask: 6.4 })).toBe(6.1);
-    expect(priceLeg(CALL, market({ [OSI]: { bid: 6 } })).leg.price).toBe(5.2);
+    expect(priceLeg(CALL, market({ [OSI]: { bid: 6 } })).price).toBe(5.2);
+    expect(priceLeg(CALL, market({ [OSI]: { bid: 6 } })).priceFrom).toBe("stored");
   });
 
   it("stock legs: pinned ?? live spot ?? stored spot, no IV", () => {
@@ -84,11 +94,11 @@ describe("pin / reset", () => {
     expect(after.map((p) => p.leg.price)).toEqual([4.5, 7.2]);
   });
 
-  it("the request carries explicit prices, IVs and spot", () => {
-    const req = calcRequest("AAPL", priceLegs([CALL, { kind: "stock", qty: 100 }], market({}, 240)), { spot: 240, ivShift: 0, evalDate: "2026-11-20", priceRange: [200, 260] });
+  it("the request carries the live / pinned prices, pinned IVs and spot", () => {
+    const req = calcRequest("AAPL", priceLegs([CALL, { kind: "stock", qty: 100 }, { ...CALL, qty: -1, iv: 0.4 }], market({}, 240)), { spot: 240, ivShift: 0, evalDate: "2026-11-20", priceRange: [200, 260] });
     expect(req).toEqual({
       symbol: "AAPL", spot: 240, iv_shift: 0, eval_date: "2026-11-20", price_range: [200, 260],
-      legs: [{ ...CALL, price: 5.2, iv: 0.27 }, { kind: "stock", qty: 100, price: 240, iv: null }],
+      legs: [{ ...CALL, price: null, iv: null }, { kind: "stock", qty: 100, price: 240, iv: null }, { ...CALL, qty: -1, price: null, iv: 0.4 }],
     });
     expect(calcRequest("AAPL", [], { spot: 1, ivShift: 0, evalDate: "x", priceRange: null })).not.toHaveProperty("price_range");
     expect(calcRequest("AAPL", [], { spot: 1, ivShift: 0, evalDate: "x", priceRange: null })).not.toHaveProperty("earnings_crush");

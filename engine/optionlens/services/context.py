@@ -473,7 +473,8 @@ def dedupe_roots(cols: dict[str, np.ndarray], extra_key: str | None = None) -> d
 
 
 _SRC_FIELDS = ("osi", "expiry", "strike", "right", "bid", "ask", "last", "change", "volume", "oi", "iv",
-               "delta", "gamma", "theta", "vega", "rho", "theo", "last_ts", "iv_source", "greeks_source")
+               "delta", "gamma", "theta", "vega", "rho", "theo", "last_ts", "iv_source", "greeks_source", "quote_ts",
+               "quote_underlying")
 
 
 def num(v: Any) -> float | None:
@@ -491,7 +492,8 @@ def count(v: Any) -> int | None:
 
 
 def _contracts(symbol: str, cols: dict[str, np.ndarray], expiries: list[date]) -> list[OptionContract]:
-    g = {f: cols[f].tolist() for f in _SRC_FIELDS if f not in ("expiry",)}
+    nan = [None] * len(expiries)
+    g = {f: cols[f].tolist() if f in cols else nan for f in _SRC_FIELDS if f not in ("expiry",)}
     out = []
     for i in range(len(expiries)):
         iv = g["iv"][i]
@@ -502,7 +504,8 @@ def _contracts(symbol: str, cols: dict[str, np.ndarray], expiries: list[date]) -
             iv=num(iv) if iv and iv == iv and iv > 0 else None,
             delta=num(g["delta"][i]), gamma=num(g["gamma"][i]), theta=num(g["theta"][i]),
             vega=num(g["vega"][i]), rho=num(g["rho"][i]), theo=num(g["theo"][i]),
-            last_ts=as_utc(g["last_ts"][i]), iv_source=g["iv_source"][i], greeks_source=g["greeks_source"][i]))
+            last_ts=as_utc(g["last_ts"][i]), iv_source=g["iv_source"][i], greeks_source=g["greeks_source"][i],
+            quote_ts=as_utc(g["quote_ts"][i]), quote_underlying=num(g["quote_underlying"][i])))
     return out
 
 
@@ -529,7 +532,8 @@ def _arrays(symbol: str, cols: dict[str, np.ndarray], *, r: float, asof: datetim
         asof=asof or as_utc(cols["ts"].max()),
         symbol=symbol, osi=cols["osi"], src=_contracts(symbol, cols, expiries) if with_src else None,
         r=r, q=q, hv30=hv30, iv_rank=iv_rank, next_earnings=next_event.date if next_event else None,
-        next_reaction=expected_reaction_day(next_event) if next_event else None, iv_source=cols.get("iv_source"))
+        next_reaction=expected_reaction_day(next_event) if next_event else None, iv_source=cols.get("iv_source"),
+        last_ts=cols.get("last_ts"), quote_ts=cols.get("quote_ts"), quote_underlying=cols.get("quote_underlying"))
 
 
 _derived: "weakref.WeakKeyDictionary[ChainArrays, dict]" = weakref.WeakKeyDictionary()
@@ -579,7 +583,10 @@ def load_chain_arrays(symbol: str, *, ensure_fresh: bool = True) -> ChainArrays 
                  next_event=next_earnings_map().get(sym), with_src=True)
     if ca is None:
         return None
-    ca = replace(ca, q=dividend_yield(sym, ca.spot, ca))
+    q = dividend_yield(sym, ca.spot, ca)
+    if q != ca.q:     # the IV rule's IVs depend on q: solved again with it
+        ca = _arrays(sym, cols, r=r, q=q, hv30=ca.hv30, iv_rank=ca.iv_rank, next_event=next_earnings_map().get(sym),
+                     with_src=True)
     with _chain_lock:
         _chains[sym] = (fetched, ca)
         while len(_chains) > CHAIN_CACHE_SIZE:

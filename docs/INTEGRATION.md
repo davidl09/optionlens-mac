@@ -126,9 +126,16 @@ Unchanged from the API contract in optionlens-mac `src/api/types.ts` (same paths
 - `CalcRequest.spot` (optional, > 0): the renderer's live underlying price, used instead of the stored chain's;
   `CalcResult.legs[].osi`: the contract each option leg priced (null for stock legs). **Calculator pricing rule**
   (renderer, `src/lib/calcPricing.ts`): right before every request each leg's `price` is the user's pinned price ??
-  the live mid ?? the stored mid (stock legs: ?? the live price ?? the stored spot) and its `iv` the pinned IV ?? the
-  live IV ?? the stored IV, and `spot` is the live price ?? the stored one; the request carries them explicitly and
-  the engine uses provided values as given (it falls back to the stored mid / IV only for fields left null). Edited
+  the live mid ?? the stored mid (stock legs: ?? the live price ?? the stored spot) and `spot` is the live price ??
+  the stored one. A stored price is sent as null (the engine takes the stored mid with the chain's IV of it); a live
+  price is sent with `price_at` = its quote's time when that quote is delayed (`quote_ts` of the live patch). Its
+  `iv` is only the pinned IV: otherwise the engine applies the IV rule (§6 "IV rule") — a stored mid: the chain's IV,
+  solved at that quote's time and underlying; a price with `price_at`: solved at the underlying price of that minute;
+  any other given price (pinned, or a real-time quote): at `spot` now. `CalcResult.legs[]` says which: `iv` (used),
+  `iv_from` (`user` | `price` | `source`), `iv_spot` (the underlying it was solved at), `iv_at`. An unexpired leg
+  whose price gives no IV fails the request with 422 `{code: "no_iv", leg, reason}`; the calculator shows the reason
+  at that leg's IV (type an IV to value it). The IV field shows the IV actually used, tagged with its price's origin
+  ("stored" / "live" / "delayed": price and IV come from the same quote; "from price" for a typed price). Edited
   legs are pinned (lock, "Reset to live"); the others follow live quotes. Recalculations run at most 2/s with one
   request in flight (the newest inputs are sent when it ends, so a slow engine never freezes the result);
   `price_range` is pinned per position (legs, evaluation date, IV shift, crush toggle) while the spot stays inside it,
@@ -393,26 +400,47 @@ session's close. The bridge centres a closing chain's strikes on `rth_close` too
 are TWS's model values computed from the live underlying, i.e. possibly an after-hours price; the engine
 stores them as sent.
 
-**Computed IV and greeks.** Delayed data, and weekends especially, bring few TWS model computations. For a
-contract without a source IV the engine solves one (Black-Scholes, `analytics.bs.implied_vol`) from the mid when
-bid and ask are both > 0, else from `last` only when that trade is from the snapshot's session (`last_ts` at/after
-its 09:30 ET open; without `last_ts`, a volume > 0). Inputs: the underlying price at the time of the quotes, `r`
-from the rates table, `q` from the dividend-yield helper, T to 16:00 ET on expiry. The quotes' time is
-`fetched_at` during the session, else the session's close (an evening or weekend snapshot holds the closing
-quotes; the underlying is then that session's stored daily close when there is one). A price outside the
-no-arbitrage bounds leaves the IV null. A contract without a source delta gets delta, gamma, theta and vega from
-its IV (source or computed). Source values are never replaced and `theo` is never computed. Every row says where
-its values came from — `OptionRow.iv_source`: the chain source (`"ibkr"`) | `"computed_mid"` | `"computed_last"` |
-null; `OptionRow.greeks_source`: the chain source | `"computed"` | null — and the chain shows computed values
-in italics with an explanation. `OptionRow.last_ts` is the last trade's time when the source gave it (a weekend
-`last` can be days old). Reconstructed archives (option-bars) are labelled `computed_last` / `computed` the same way.
+**IV rule** (`analytics/iv_rule.py`, the one rule for every IV the engine shows or uses). A contract's IV is solved
+(Black-Scholes, one vectorized solver: `analytics.bs.implied_vol_array`) from a price, against the underlying price
+**at the time of that price**, with T measured from that same moment (calendar time to 16:00 ET on expiry):
+- the price: a given one (the calculator's pinned price), else the quote's bid/ask midpoint when both are > 0, else
+  its `last` when that trade is from the quote's session (`last_ts` at/after its 09:30 ET open; without `last_ts`, a
+  volume > 0);
+- the time: the quote's own — `OptionContract.quote_ts` (stored `option_latest.quote_ts`) when the option quote is
+  older than the chain (Questrade's option quotes carry `delay` minutes: `fetched_at − delay`; the stock quote is
+  real-time), else `fetched_at` during the session or the session's close for an evening / weekend snapshot;
+- the underlying then (`services/underlying_at.py`): the close of the symbol's 1-minute bar of that minute (stored
+  candles, stored live bars or the live bars not stored yet; else the latest bar within 5 minutes before), else the
+  chain's own underlying quote (an after-hours snapshot: the session's stored daily close); the current price only
+  for a real-time quote. It is stored with the row (`option_latest.quote_underlying`), so a later read solves the
+  same IV.
+- no IV (null, with the reason: `iv_rule.REASONS`) for a quoted zero bid against an ask, a price at/below intrinsic
+  value or above the no-arbitrage bound, no underlying price at the quote's time, an expired contract. The source's
+  own IV field is used only for a contract **without any price** (labelled with the source), never next to a price
+  from another time.
 
-IV metrics never mix the two silently. ATM IV per expiry (`ExpiryInfo.atm_iv`, term structure, implied moves,
-strategy probabilities) is computed from one IV layer per expiry: the source IVs when they give one, else the
-computed ones (`ExpiryInfo.atm_iv_computed` / `TermPoint.atm_iv_computed` = true). The chain-wide metrics of a
-session (IV30…IV360 constant-maturity interpolation, front ATM IV, 25-delta skews) use one layer for the whole
-chain: the expiries with a source ATM IV when there is at least one, else the computed ones; the metrics row's
-`iv_computed` says which (null: no IV at all). So IV30 is never interpolated between a source IV and a computed one.
+Greeks are computed from the rule's IV at the same underlying and time (a source's greeks only with its fallback
+IV). `r` comes from the rates table, `q` from the dividend-yield helper; `theo` is never computed. Every row says where
+its values came from — `OptionRow.iv_source`: `"computed_mid"` | `"computed_last"` | the chain source (its fallback
+IV, no price) | null; `OptionRow.greeks_source`: `"computed"` | the chain source | null — and the chain shows a
+source's fallback IV in italics with an explanation (a missing IV shows the rule's reason). `OptionRow.last_ts` is the
+last trade's time when the source gave it (a weekend `last` can be days old). Reconstructed archives (option-bars) are
+labelled `computed_last` / `computed` the same way.
+
+Where it applies: ingest (`analytics/computed_iv.fill_iv_greeks`, through `ChainArrays`), every `ChainArrays` read
+(stored rows the rule already solved are kept; a source-labelled or legacy row is solved again from its stored
+quote), the live hub (`services/live_iv.py`: each option patch's IV, greeks, `iv_source`, `quote_ts`,
+`quote_underlying`), the calculator (below), the strategy screeners / trade ideas (each leg's IV solved from the price
+it is entered at, natural or mid, so a row and the calculator at the same prices agree to the cent), the chain IV
+column and greeks, ATM IV / term structure / skew / IV surface / event-vol estimate, gamma exposure and the portfolio
+(the IV of the price a position is marked at).
+
+IV metrics never mix layers silently. ATM IV per expiry (`ExpiryInfo.atm_iv`, term structure, implied moves,
+strategy probabilities) is computed from one IV layer per expiry: the IVs solved from prices when they give one, else
+the sources' fallback ones (`ExpiryInfo.atm_iv_computed` / `TermPoint.atm_iv_computed` = true for the former). The
+chain-wide metrics of a session (IV30…IV360 constant-maturity interpolation, front ATM IV, 25-delta skews) use one
+layer for the whole chain: the expiries with an ATM IV solved from prices when there is at least one, else the
+fallback ones; the metrics row's `iv_computed` says which (null: no IV at all).
 
 Server builds OSI codes, stores through the same pipeline as any other chain source (latest chain,
 quote, today's metrics row; `final` also writes the end-of-day archive for `session_date`). Which source's chain
@@ -664,13 +692,12 @@ not real-time, fetched long ago). A reconstructed archive never replaces a real 
 whose archive is real-time (an IBKR closing chain could win only with more quoted contracts) and those a healthy
 server-side source covers ("Splitting chain work" below).
 
-**IV across sources.** Any source's IV for a contract in the session comes before a computed one. Before the engine
-computes IV for a contract without a source IV, it takes the IV (and the greeks, when the contract has none) that
-another source sent for the same contract in the same session (the served chain, fetched since the session's open),
-keeping that source's `iv_source` / `greeks_source`. And when a chain loses to the served one of the same session,
-the served chain takes the losing chain's source IVs (with its source greeks, when it has them) for its contracts
-whose IV is computed or missing; its metrics row and archive are rebuilt from it where they hold that chain. So
-computed values appear only where no source has an IV.
+**IV across sources.** The IV rule's fallback (a contract without any price) may come from another source: a contract
+without a price nor a source IV takes the IV (and the greeks, when it has none) that another source sent for the same
+contract in the same session (the served chain, fetched since the session's open), keeping that source's
+`iv_source` / `greeks_source`. And when a chain loses to the served one of the same session, the served chain takes
+the losing chain's source IVs (with its source greeks, when it has them) for its contracts without an IV; its metrics
+row and archive are rebuilt from it where they hold that chain. An IV solved from a price is never replaced.
 
 **Splitting chain work** (jobs/bridge_plan.py `for_bridge`). While a server-side source (Questrade) is healthy —
 connected, not needing attention (§8 "Errors"), and not failing (more than half of its last 50 fetches failed,
@@ -1081,8 +1108,11 @@ when it is connected (§7).
   are kept in memory (a window opening one gets its fresh value at once) and persisted like the windows'.
 - The hub keeps the union of all windows' sets live (Registry/diff) plus the background symbols, coalesces to at most one update per key per
   250 ms per window, keeps the latest values in memory and persists the changed ones every 60 s: `quotes_latest`
-  field-wise (`source` the live source) and the served `option_latest` rows' market fields (`iv_source` /
-  `greeks_source` relabelled when an IV / greeks arrive; the chain's fetch time, source and `delayed` unchanged, so
+  field-wise (`source` the live source) and the served `option_latest` rows' market fields with the IV rule's IV,
+  greeks, labels, `quote_ts` and `quote_underlying` (`services/live_iv.py`: every option patch is solved from its own
+  price at the underlying of its quote's time — a Questrade quote `delay_min` minutes old at that minute's 1-minute
+  bar, a real-time one at the live underlying; the source's IV only without a price; the chain's fetch time, source
+  and `delayed` unchanged, so
   "Chain precedence" is unaffected). Never `option_eod`: archives come only from the closing snapshot job. The chain
   cache of patched symbols is dropped. On shutdown open streams are ended first (uvicorn would wait for them).
 - Polling cadence (`live/questrade.py`): one round = ⌈symbols/100⌉ GET `markets/quotes` + ⌈contracts/100⌉ POST
@@ -1118,7 +1148,7 @@ when it is connected (§7).
   OptionRows, report cells and the last daily bar. A changed value gets a 600 ms static tint (no animation, no layout
   shift; same with prefers-reduced-motion). A hidden or minimized window (Electron background throttling) unsubscribes
   and closes its stream. What updates: the symbol header quote; the chain (visible expiry and strike window only); the
-  calculator (live spot, legs' live mid / IV for legs without a typed price, recomputed via `/api/calc/strategy` at most
+  calculator (live spot, legs' live mid for legs without a typed price, its IV solved by the engine, recomputed via `/api/calc/strategy` at most
   once a second); watchlist tables; dashboard index cards, gainers / losers / watchlist rows; report pages (price,
   change, bid / ask / last / mid, volume, IV / greeks of option rows on the current page; the report re-runs quietly every
   45 s while live, keeping sort, filters, page and scroll); the chart's last candle (at most once a second).

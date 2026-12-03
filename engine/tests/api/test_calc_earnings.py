@@ -16,8 +16,9 @@ from optionlens.services import calc as calc_service
 NOW = datetime(2026, 11, 25, 16, 0, tzinfo=NY)
 EXPIRIES = {date(2026, 11, 27): 0.55, date(2026, 12, 4): 0.917, date(2026, 12, 24): 0.62}
 SPOT, R = 194.0, 0.04
-CALENDAR = [{"kind": "option", "right": "C", "strike": 200, "expiry": "2026-12-04", "qty": -1, "price": 9.0},
-            {"kind": "option", "right": "C", "strike": 200, "expiry": "2026-12-24", "qty": 1, "price": 11.0}]
+# pinned prices and IVs (the chain's): a pinned price alone would give its own IV (the IV rule)
+CALENDAR = [{"kind": "option", "right": "C", "strike": 200, "expiry": "2026-12-04", "qty": -1, "price": 9.0, "iv": 0.917},
+            {"kind": "option", "right": "C", "strike": 200, "expiry": "2026-12-24", "qty": 1, "price": 11.0, "iv": 0.62}]
 
 
 def crm_chain() -> ChainArrays:

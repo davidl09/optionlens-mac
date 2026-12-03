@@ -8,7 +8,7 @@ from optionlens.analytics import bs, vol
 from optionlens.analytics.calendar import NY
 from optionlens.analytics.chain import ChainArrays
 
-from .helpers import contract
+from .helpers import contract, given_ivs
 
 NOW = datetime(2026, 1, 5, 16, 0, tzinfo=NY)  # Monday close
 
@@ -102,7 +102,7 @@ def _smile_chain(spot=100.0, expiries=(date(2026, 1, 30), date(2026, 2, 20)), sl
                 d = bs.delta(spot, k, T, 0.0, 0.0, iv, right)
                 p = bs.price(spot, k, T, 0.0, 0.0, iv, right)
                 rows.append(contract(e, k, right, max(p - 0.05, 0.01), p + 0.05, iv=iv, delta=d, volume=10, oi=100))
-    return ChainArrays.from_contracts(rows, spot, NOW, symbol="TEST")
+    return given_ivs(ChainArrays.from_contracts(rows, spot, NOW, symbol="TEST"), rows)
 
 
 def test_atm_iv_interpolates_in_strike():
@@ -119,9 +119,9 @@ def test_atm_iv_one_sided_and_missing():
     e = date(2026, 2, 20)
     rows = [contract(e, 90, "C", 10, 11, iv=0.3), contract(e, 90, "P", 0.1, 0.2, iv=0.4),
             contract(e, 110, "C", 0.1, 0.2), contract(e, 110, "P", 10, 11)]  # 110 has no IV
-    ca = ChainArrays.from_contracts(rows, 100.0, NOW)
+    ca = given_ivs(ChainArrays.from_contracts(rows, 100.0, NOW), rows)
     assert vol.atm_iv_by_expiry(ca)[0]["atm_iv"] == pytest.approx(0.35)
-    ca2 = ChainArrays.from_contracts(rows[2:], 100.0, NOW)
+    ca2 = given_ivs(ChainArrays.from_contracts(rows[2:], 100.0, NOW), rows)
     assert vol.atm_iv_by_expiry(ca2)[0]["atm_iv"] is None
 
 

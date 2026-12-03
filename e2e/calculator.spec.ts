@@ -47,8 +47,10 @@ test("a typed price is pinned and drives cost, P/L and EV", async ({ page }) => 
   await expect(stat(page, "Max loss")).not.toHaveText(maxLoss4!);
   await expect(priceOrigin(page, 0)).toHaveText("your price");
   const last = sent.at(-1)!;
-  expect(last.legs[0]).toMatchObject({ price: 6 });
-  expect(last.legs[0].iv).toBeGreaterThan(0);                                      // explicit IV (the stored one)
+  expect(last.legs[0]).toMatchObject({ price: 6, iv: null });                     // the engine solves the IV of your price
+  const ivTag = page.locator(".legs-table tbody tr").nth(0).locator(".leg-origin").nth(1);
+  await expect(ivTag).toHaveText("from price");
+  await expect(page.getByLabel("IV in vol points").nth(0)).toHaveAttribute("placeholder", "27.0");    // the IV used (vol points)
   expect(last.spot).toBeGreaterThan(0);                                            // and spot
   expect(live.errors).toEqual([]);
 });
@@ -127,6 +129,39 @@ test("earnings inside the position: the IV-crush note and toggle, the IVs used, 
   await page.getByRole("button", { name: "Remove leg" }).nth(0).click();
   await expect(stat(page, "EV (HV + earnings)")).toHaveText(/\$/);
   await expect(stat(page, "EV (HV30)")).toHaveCount(0);
+  expect(live.errors).toEqual([]);
+});
+
+test("a price that gives no IV says why at the leg; a typed IV values it", async ({ page }) => {
+  const live = await setup(page);
+  live.serve(sse("status", STATUS.closed));
+  await twoLegs(page);
+  await priceInput(page, 0).fill("0.01");
+  const ivTag = page.locator(".legs-table tbody tr").nth(0).locator(".leg-origin").nth(1);
+  await expect(ivTag).toHaveText("no IV");
+  await expect(ivTag).toHaveAttribute("title", /price at or below intrinsic value/);
+  await page.getByLabel("IV in vol points").nth(0).fill("40");
+  await expect(ivTag).toHaveText("your IV");
+  await expect(stat(page, "EV (IV)")).not.toHaveText("");
+  expect(live.errors).toEqual([]);
+});
+
+test("a stored price and its IV are both labelled stored; a delayed live price and its IV both say delayed", async ({ page }) => {
+  const live = await setup(page);
+  live.serve(sse("status", STATUS.delayed));
+  const sent = calcRequests(page);
+  await twoLegs(page);
+  await page.locator(".legs-table tbody tr").nth(1).getByRole("button", { name: "Reset to live" }).click();
+  const tags = page.locator(".legs-table tbody tr").nth(1).locator(".leg-origin");
+  await expect(tags.nth(0)).toHaveText("stored");
+  await expect(tags.nth(1)).toHaveText("stored");
+  await expect.poll(() => sent.at(-1)?.legs[1]).toMatchObject({ price: null, iv: null });   // the engine's stored mid and IV
+  live.serve(sse("status", STATUS.delayed) + sse("patch", {
+    options: { [OSI]: { bid: 9.8, ask: 10.2, iv: 0.5, delayed: true, source: "questrade", ts: "2026-11-20T15:15:00Z", quote_ts: "2026-11-20T15:00:00+00:00" } },
+  }));
+  await expect(tags.nth(0)).toHaveText("delayed");
+  await expect(tags.nth(1)).toHaveText("delayed");
+  await expect.poll(() => sent.at(-1)?.legs[1]).toMatchObject({ price: 10, iv: null, price_at: "2026-11-20T15:00:00+00:00" });
   expect(live.errors).toEqual([]);
 });
 

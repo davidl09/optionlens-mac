@@ -13,7 +13,7 @@ from optionlens.analytics import surface
 from optionlens.analytics.calendar import NY
 from optionlens.analytics.chain import ChainArrays
 
-from .helpers import contract
+from .helpers import contract, given_ivs
 
 ASOF = datetime(2026, 11, 19, 16, 0, tzinfo=NY)
 E0, E1, E2, FAR = date(2026, 11, 19), date(2026, 12, 18), date(2027, 1, 15), date(2028, 1, 21)
@@ -34,7 +34,7 @@ def _chain(overrides: dict | None = None, *, iv_shift: float = 0.0, drop: tuple 
             for right, d in (("C", cd), ("P", pd)):
                 c = contract(e, k, right, 1.0, 1.1, iv=iv + iv_shift, delta=d, oi=100)
                 rows.append(replace(c, **(overrides or {}).get((e, k, right), {})))
-    return ChainArrays.from_contracts(rows, 100.0, ASOF, **kw)
+    return given_ivs(ChainArrays.from_contracts(rows, 100.0, ASOF, **kw), rows)
 
 
 def _col(s: dict, e: date) -> int:
@@ -106,15 +106,15 @@ def test_a_cell_reliable_contracts_cannot_give_falls_back_greyed_with_the_reason
     assert {"no IV", "no ask"} <= set(reasons) and None in set(reasons)
 
 
-def test_iv_layers_source_first_computed_only_for_an_expiry_without_source_ivs():
-    flags = {(E1, 90, "P"): {"iv_source": "computed_mid", "iv": 0.90}}
-    flags.update({(E2, k, r): {"iv_source": "computed_mid"} for k in SMILE for r in "CP"})
+def test_iv_layers_from_prices_first_the_feeds_only_for_an_expiry_without_them():
+    flags = {(E1, k, r): {"iv_source": "computed_mid"} for k in SMILE for r in "CP"}
+    flags[(E1, 90, "P")] = {"iv_source": "ibkr", "iv": 0.90}          # a feed IV among IVs solved from prices
     s = surface.build(_chain(flags), "delta")
-    assert [x["iv_computed"] for x in s["expiries"]] == [False, True]
+    assert [x["iv_computed"] for x in s["expiries"]] == [True, False]
     assert _cell(s, -0.25, E2)["reliable"] and _cell(s, -0.25, E2)["iv"] == pytest.approx(0.325)
     k = surface.build(_chain(flags), "strike")
-    assert not _cell(k, 90.0, E1)["reliable"] and _cell(k, 90.0, E1)["reason"].startswith("engine-computed IV")
-    assert _cell(s, -0.30, E1)["iv"] == pytest.approx(0.35 + 0.5 * (0.27 - 0.35))  # 20Δ .. 40Δ, not the computed 30Δ
+    assert not _cell(k, 90.0, E1)["reliable"] and _cell(k, 90.0, E1)["reason"].startswith("the feed's IV")
+    assert _cell(s, -0.30, E1)["iv"] == pytest.approx(0.35 + 0.5 * (0.27 - 0.35))  # 20Δ .. 40Δ, not the feed's 30Δ
 
 
 def test_modes():

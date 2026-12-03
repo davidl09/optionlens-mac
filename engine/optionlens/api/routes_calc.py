@@ -1,7 +1,7 @@
 """/api/calc/strategy and /api/strategy-templates (SPEC §8 calculator)."""
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from typing import Literal
 
 from fastapi import APIRouter
@@ -19,8 +19,9 @@ class LegIn(BaseModel):
     strike: float | None = None
     expiry: date | None = None
     qty: float
-    price: float | None = None
-    iv: float | None = None
+    price: float | None = None       # entry price (None: the stored chain's mid, with the chain's IV of it)
+    price_at: datetime | None = None  # when `price` was quoted, for a delayed quote's price (None: it is current)
+    iv: float | None = None          # a pinned IV (None: the IV rule's, solved from the price)
 
 
 class CalcRequest(BaseModel):

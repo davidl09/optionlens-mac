@@ -3,8 +3,9 @@
 
 * An NTSK-like chain (earnings inside the front expiry): the screener's 35 call calendar row and the calculator agree
   to the cent; EV(HV) = HV30 plus the market-implied earnings variance J, checked against a quadrature.
-* Without earnings the screeners are unchanged (golden summary of every screener on the seeded AAPL chain, recorded
-  before the change; calendars' EV and max-loss rule moved to the calculator's, see GOLDEN_CHANGED)."""
+* Without earnings the screeners are unchanged (golden summary of every screener on the seeded AAPL chain; calendars'
+  EV and max-loss rule moved to the calculator's, see GOLDEN_CHANGED). Re-recorded with the IV rule
+  (analytics/iv_rule.py): every IV is solved from the quote's price, each leg's from its entry price."""
 from __future__ import annotations
 
 import json
@@ -43,7 +44,8 @@ def ntsk_chain() -> ChainArrays:
         for k in np.arange(20.0, 50.5, 2.5):
             for right in "CP":
                 p = float(bs.price(SPOT, k, year_fraction_to_expiry(e, NOW), R, 0.0, iv, right))
-                for key, v in zip(cols, (e, float(k), right, max(round(p - 0.05, 2), 0.01), round(p + 0.05, 2), iv)):
+                # quotes centred on the model price: the IV rule solves each mid back to the chain's IV
+                for key, v in zip(cols, (e, float(k), right, max(p - 0.05, 0.01), p + 0.05, iv)):
                     cols[key].append(v)
     none = [None] * len(cols["strike"])
     return ChainArrays.from_columns(**cols, last=none, volume=none, oi=none, delta=none, gamma=none, theta=none,
@@ -101,7 +103,8 @@ def test_ev_hv_is_hv30_plus_the_implied_earnings_variance(client, ntsk):
     J = MOVE * MOVE
     sig_hv = math.sqrt(HV30 * HV30 + J / T)                    # total variance hv30²·T + J
     tau, Tb = year_fraction_to_expiry(BACK, close_dt(FRONT)), year_fraction_to_expiry(BACK, NOW)
-    back_base = math.sqrt(_iv(BACK) ** 2 - J / Tb)              # the back leg's ex-event IV after the reaction
+    own = out["legs"][1]["iv"]                                  # the back leg's IV: solved from its entry price
+    back_base = math.sqrt(own ** 2 - J / Tb)                    # its ex-event IV after the reaction
     debit = out["cost"] / 100
 
     def pnl(s):
@@ -119,7 +122,12 @@ def test_ev_hv_is_hv30_plus_the_implied_earnings_variance(client, ntsk):
 def test_crush_off_keeps_own_ivs_and_still_adds_the_earnings_move(client, ntsk):
     row = _calendar_row(ntsk)
     off = _calc(client, ntsk, row, earnings_crush=False)
-    assert off["event"]["applied"] is False and off["legs"][1]["iv_expiry"] == pytest.approx(_iv(BACK))
+    # the back leg's own IV: the IV rule's, solved from its entry price (the ask)
+    b = next(i for i, (e, k, c) in enumerate(zip(ntsk.exp_idx, ntsk.strike, ntsk.is_call))
+             if ntsk.expiries[e] == BACK and k == 35.0 and c)
+    own = bs.implied_vol(ntsk.ask[b], SPOT, 35.0, year_fraction_to_expiry(BACK, NOW), R, 0.0, "C")
+    assert off["event"]["applied"] is False and off["legs"][1]["iv_expiry"] == pytest.approx(own)
+    assert off["legs"][1]["iv_from"] == "price" and own > _iv(BACK)
     assert off["ev_hv_basis"] == "hv30+earnings" and off["ev_hv"] is not None
 
 

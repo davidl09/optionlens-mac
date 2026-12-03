@@ -117,47 +117,59 @@ def test_bridge_is_not_asked_for_closing_chains_a_real_time_archive_settled(tmpd
 
 
 # ----------------------------------------------------------------------------- IV across sources
-def test_iv_is_borrowed_from_another_source_before_it_is_computed(tmpdb, payload):
+def _unpriced(contracts, osis):
+    """The contracts with the ones in `osis` stripped of their quote (no bid / ask / last)."""
+    return tuple(dataclasses.replace(c, bid=None, ask=None, last=None) if c.osi in osis else c for c in contracts)
+
+
+def test_a_contract_without_a_price_borrows_another_sources_iv_the_rest_is_solved_from_prices(tmpdb, payload):
     t1, t2 = ny(2026, 11, 20, 14, 0), ny(2026, 11, 20, 15, 0)
-    qt = ingest.complete_chain(dataclasses.replace(snap(payload, t1), delayed=False), "questrade")
+    first = dataclasses.replace(snap(payload, t1), delayed=False)
+    dark = {c.osi for c in first.contracts if c.iv}
+    dark = set(sorted(dark)[:5])                                  # five contracts lose their quote, keep the feed IV
+    qt = ingest.complete_chain(dataclasses.replace(first, contracts=_unpriced(first.contracts, dark)), "questrade")
     chains.store_chain(qt, t1, source="questrade")
     with_iv = {c.osi: c for c in qt.contracts if c.iv_source == "questrade"}
-    assert with_iv
+    assert set(with_iv) == dark                                   # the IV rule: a feed IV only without a price
+    priced = [c for c in qt.contracts if c.iv is not None and c.osi not in dark]
+    assert priced and all(c.iv_source.startswith("computed") for c in priced)
     bare = snap(payload, t2)
-    bare = dataclasses.replace(bare, contracts=tuple(dataclasses.replace(c, iv=None, delta=None, gamma=None, theta=None,
-                                                                         vega=None) for c in bare.contracts))
+    bare = dataclasses.replace(bare, contracts=_unpriced(tuple(dataclasses.replace(
+        c, iv=None, delta=None, gamma=None, theta=None, vega=None) for c in bare.contracts), dark))
     out = {c.osi: c for c in ingest.complete_chain(bare, "ibkr").contracts}
     osi = next(iter(with_iv))
     assert out[osi].iv == with_iv[osi].iv and out[osi].iv_source == "questrade"
     assert out[osi].delta == with_iv[osi].delta and out[osi].greeks_source == "questrade"
     others = [c for o, c in out.items() if o not in with_iv and c.iv is not None]
-    assert others and all(c.iv_source.startswith("computed") for c in others)   # only where neither has IV
-    # a later IBKR chain with its own IV keeps it
-    own = ingest.complete_chain(snap(payload, t2), "ibkr").contracts
-    assert {c.iv_source for c in own if c.iv is not None and c.osi in with_iv} == {"ibkr"}
+    assert others and all(c.iv_source.startswith("computed") for c in others)
 
 
-def test_a_losing_chain_lends_its_source_ivs_to_the_served_chain(tmpdb, payload):
-    """IBKR's real-time chain wins but lacks IV on some contracts (computed); Questrade's later, delayed chain loses
-    yet has a source IV for them: the served chain, its metrics row and archive take it (any source's IV before a
-    computed one)."""
+def test_a_losing_chain_lends_its_source_ivs_to_the_served_chains_unpriced_contracts(tmpdb, payload):
+    """IBKR's real-time chain wins; some of its contracts have no quote and no IV. Questrade's later, delayed chain
+    loses yet has a source IV for them: the served chain, its metrics row and archive take it (the fallback of
+    contracts without a price); the priced contracts keep the IVs solved from their prices."""
     t1, t2 = ny(2026, 11, 20, 16, 21), ny(2026, 11, 20, 16, 23)
     base = snap(payload, t1)
-    bare = dataclasses.replace(base, delayed=False, contracts=tuple(
-        dataclasses.replace(c, iv=None, delta=None, gamma=None, theta=None, vega=None) for c in base.contracts))
+    dark = set(sorted(c.osi for c in base.contracts if c.iv)[:5])
+    bare = dataclasses.replace(base, delayed=False, contracts=_unpriced(tuple(
+        dataclasses.replace(c, iv=None, delta=None, gamma=None, theta=None, vega=None) for c in base.contracts), dark))
     ib = ingest.complete_chain(bare, "ibkr")
     chains.store_chain(ib, t1, final=True, source="ibkr")
-    computed = {c.osi for c in ib.contracts if c.iv_source and c.iv_source.startswith("computed")}
-    assert computed and metrics_repo.get_metrics("AAPL", FRI)["iv_computed"] is True
-    qt = ingest.complete_chain(dataclasses.replace(snap(payload, t2), delayed=True), "questrade")
+    assert all(c.iv is None for c in ib.contracts if c.osi in dark)
+    assert metrics_repo.get_metrics("AAPL", FRI)["iv_computed"] is True
+    late = dataclasses.replace(snap(payload, t2), delayed=True)
+    qt = ingest.complete_chain(dataclasses.replace(late, contracts=_unpriced(late.contracts, dark)), "questrade")
     given = {c.osi: c for c in qt.contracts if c.iv_source == "questrade"}
+    assert set(given) == dark
     assert not chains.store_chain(qt, t2, final=True, source="questrade")       # loses: delayed
     assert options_repo.latest_source("AAPL") == "ibkr" and eod_source() == "ibkr"
     rows = options_repo.latest_source_iv("AAPL", ny(2026, 11, 20, 9, 30))
-    osi = next(o for o in computed if o in given)
+    osi = next(iter(dark))
     assert rows[osi]["iv_source"] == "questrade" and rows[osi]["iv"] == pytest.approx(given[osi].iv)
+    served = {c.osi: c for c in options_repo.get_chain("AAPL").contracts}
+    assert all(served[o].iv_source.startswith("computed") for o in served if o not in dark and served[o].iv)
     m = metrics_repo.get_metrics("AAPL", FRI)
-    assert m["source"] == "ibkr" and m["iv_computed"] is False                    # rebuilt from source IVs
+    assert m["source"] == "ibkr" and m["iv_computed"] is True                     # rebuilt: still solved from prices
     eod = options_repo.eod_for_date(FRI, ["AAPL"])
     assert "questrade" in set(eod["iv_source"])
 
@@ -214,8 +226,8 @@ async def test_after_hours_fill_once_never_archived(server, monkeypatch):
     assert detail.startswith("fill of 2026-11-20: questrade: 1 chains") and ("AAPL", False) in server.calls
     m = metrics_repo.get_metrics("AAPL", FRI)
     assert m["after_hours"] is True and m["source"] == "questrade" and eod_source() is None
-    rows = options_repo.latest_source_iv("AAPL", ny(2026, 11, 20, 9, 30))
-    assert rows and {r["iv_source"] for r in rows.values()} == {"questrade"}   # preparers labelled the source
+    labels = {c.iv_source for c in options_repo.get_chain("AAPL").contracts if c.iv}
+    assert labels and labels <= {"computed_mid", "computed_last", "questrade"}  # preparers applied the IV rule
     n = len(server.calls)
     assert await chains.sweep_fill() == "questrade: session 2026-11-20 covered" and len(server.calls) == n
     assert server.kept == 2                                                    # idle credentials kept alive

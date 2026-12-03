@@ -24,9 +24,8 @@ from typing import Any, Mapping, Sequence
 
 import numpy as np
 
-from ..analytics import bs, markets
-from ..analytics.calendar import NY, now_ny, year_fraction_to_expiry
-from ..analytics.calendar import close_dt
+from ..analytics import iv_rule, markets
+from ..analytics.calendar import NY, now_ny
 from ..config import get_settings
 from ..portfolio import ibkr as ibkr_map
 from ..portfolio import risk as risk_graph
@@ -337,12 +336,16 @@ class _Market:
             if h.broker_price is not None:
                 cands.append((self.fetched.get(h.broker), h.broker_price, "broker", None))
             price, source, ts, delayed = _pick(cands)
-        iv = _num(live.get("iv")) if live and _fresh_live(live, self.now) else None
-        if iv is None and row is not None:
-            iv = _num(ca.iv[row])
-        if iv is None and price is not None and spot and h.expiry and close_dt(h.expiry) > self.now:
+        # the IV rule (analytics/iv_rule.py): the IV of the price the position is marked at, from the same quote
+        if source == "live":
+            iv = _num(live.get("iv"))                      # the live hub's, solved from this live quote
+        elif source == "stored":
+            iv = _num(ca.iv[row])                          # the stored chain's, solved from its mid
+        elif price is not None and spot and h.expiry:      # a broker's mark: solved at the spot now
             r, q = self.rq(h.underlying)
-            iv = bs.implied_vol(price, spot, h.strike, year_fraction_to_expiry(h.expiry, self.now), r, q, h.right)
+            iv = iv_rule.leg_iv(price, spot, h.strike, iv_rule.years_to_expiry(h.expiry, self.now), r, q, h.right)[0]
+        else:
+            iv = None
         prev = h.prev_close if h.prev_close is not None else _prior_mark(h.osi, self.now)
         return val.Mark(price, source, ts, prev, spot, iv, delayed)
 

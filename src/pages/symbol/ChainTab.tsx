@@ -144,22 +144,31 @@ function chainCell(chain: Chain, row: OptionRow | undefined, c: Col, live: boole
     if (c.key === "last") {
       return <td key={c.key} className={base}><Link to={`/s/${chain.symbol}/contract/${encodeURIComponent(row.osi)}`} title={row.last_ts ? `Last trade ${fmtDateTime(row.last_ts)} — contract history` : "Contract history"}>{fl(isMissing(v) ? "—" : fmt(v, "num2"))}</Link></td>;
     }
-    if (isMissing(v)) return <td key={c.key} className={base}><NullValue hint={c.key === "iv" ? "Feed reported no IV for this contract." : undefined} /></td>;
+    if (isMissing(v)) return <td key={c.key} className={base}><NullValue hint={c.key === "iv" ? `No IV: ${row.iv_reason ?? "no price to solve one from"}.` : undefined} /></td>;
     const computed = computedHint(row, c.key);
     if (computed) return <td key={c.key} className={base} title={computed}><i>{fl(fmt(v, c.fmt === "money" ? "num2" : c.fmt))}</i></td>;
-    return <td key={c.key} className={`${base} ${c.key === "change" ? signClass(v) : ""}`}>{fl(fmt(v, c.fmt === "money" ? "num2" : c.fmt))}</td>;
+    return <td key={c.key} className={`${base} ${c.key === "change" ? signClass(v) : ""}`} title={solvedHint(row, c.key)}>{fl(fmt(v, c.fmt === "money" ? "num2" : c.fmt))}</td>;
 }
 
 
-/** Why an IV / greek cell is shown in italics: the engine computed it because the feed sent none. */
+const solved = (s: OptionRow["iv_source"]) => s === "computed_mid" || s === "computed_last";
+
+/** Why an IV / greek cell is shown in italics: it is the feed's own value, used because the contract has no price to
+ *  solve an IV from (every other IV is solved by OptionLens from the contract's price: the IV rule). */
 function computedHint(row: OptionRow, key: Col["key"]): string | null {
-  if (key === "iv" && (row.iv_source === "computed_mid" || row.iv_source === "computed_last")) {
-    return `Computed by OptionLens (Black-Scholes) from the ${row.iv_source === "computed_mid" ? "bid/ask mid" : "last trade of the session"}: the feed sent no IV`;
+  if (key === "iv" && row.iv_source && !solved(row.iv_source)) {
+    return "The feed's IV: this contract has no bid/ask or trade of the session to solve one from";
   }
-  if ((key === "delta" || key === "gamma" || key === "theta" || key === "vega") && row.greeks_source === "computed") {
-    return "Computed by OptionLens (Black-Scholes) from the IV: the feed sent no greeks";
+  if ((key === "delta" || key === "gamma" || key === "theta" || key === "vega") && row.greeks_source && row.greeks_source !== "computed") {
+    return "The feed's greeks: this contract has no price to solve an IV from";
   }
   return null;
+}
+
+/** The tooltip of an IV solved from the price (the IV rule). */
+function solvedHint(row: OptionRow, key: Col["key"]): string | undefined {
+  if (key !== "iv" || !solved(row.iv_source)) return undefined;
+  return `Black-Scholes IV of the ${row.iv_source === "computed_mid" ? "bid/ask mid" : "last trade of the session"}, at the underlying price when the quote was current`;
 }
 
 /** A row whose source differs from the chain's (e.g. reconstructed among IBKR rows) is badged at its strike. */

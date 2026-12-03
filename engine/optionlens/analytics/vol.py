@@ -169,8 +169,8 @@ def iv_hv_zscore(iv_dates, iv30, bar_dates, closes, window: int = IV_HV_Z_WINDOW
 
 # ----------------------------------------------------------------------------- implied vol
 def atm_iv_by_expiry(ca: ChainArrays) -> list[dict]:
-    """Per expiry {expiry, dte, t, atm_iv, atm_iv_computed}: atm_iv_layered (source IVs first, engine-computed
-    IVs only for an expiry the source gives no ATM IV for; never a mix within one expiry)."""
+    """Per expiry {expiry, dte, t, atm_iv, atm_iv_computed}: atm_iv_layered (IVs solved from prices first, the
+    sources' fallback IVs only for an expiry they give no ATM IV for; never a mix within one expiry)."""
     atm, computed = atm_iv_layered(ca)
     t, dte = ca.exp_t, ca.exp_dte
     return [{"expiry": e, "dte": int(dte[i]), "t": float(t[i]),
@@ -179,15 +179,18 @@ def atm_iv_by_expiry(ca: ChainArrays) -> list[dict]:
 
 
 def atm_iv_layered(ca: ChainArrays) -> tuple[np.ndarray, np.ndarray]:
-    """(ATM IV per expiry, bool: it came from engine-computed IVs). Each expiry's ATM IV is atm_iv_array of one IV
-    layer (ChainArrays.iv_layer): the source's when it yields one, else the computed one."""
-    src = atm_iv_array(ca.iv_layer(False))
+    """(ATM IV per expiry, bool: it came from IVs the engine solved from prices). Each expiry's ATM IV is
+    atm_iv_array of one IV layer (ChainArrays.iv_layer): the IV rule's (analytics/iv_rule.py) when it yields one,
+    else the sources' fallback IVs (contracts without a price)."""
     none = np.zeros(len(ca.expiries), dtype=bool)
-    if ca.iv_computed is None or not ca.iv_computed.any():
-        return src, none
+    if ca.iv_computed is None:
+        return atm_iv_array(ca), none
     mdl = atm_iv_array(ca.iv_layer(True))
-    use = np.isnan(src) & ~np.isnan(mdl)
-    return np.where(use, mdl, src), use
+    if ca.iv_computed.all():
+        return mdl, ~np.isnan(mdl)
+    src = atm_iv_array(ca.iv_layer(False))
+    use = ~np.isnan(mdl) | np.isnan(src)
+    return np.where(use, mdl, src), ~np.isnan(mdl)
 
 
 def atm_iv_array(ca: ChainArrays) -> np.ndarray:

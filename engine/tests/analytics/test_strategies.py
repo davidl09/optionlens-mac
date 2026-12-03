@@ -9,7 +9,7 @@ from optionlens.analytics.calendar import close_dt
 from optionlens.analytics.calendar import NY, year_fraction_to_expiry
 from optionlens.analytics.chain import ChainArrays
 
-from .helpers import contract
+from .helpers import contract, given_ivs
 
 NOW = datetime(2026, 1, 5, 16, 0, tzinfo=NY)
 E1 = date(2026, 2, 4)    # 30 DTE
@@ -30,8 +30,8 @@ def _book():
                 bid, ask = round(p - 0.05, 2), round(p + 0.05, 2)
                 rows.append(contract(e, k, right, bid, ask, iv=iv, delta=g["delta"], gamma=g["gamma"],
                                      theta=g["theta"], vega=g["vega"], volume=100, oi=1000))
-    return ChainArrays.from_contracts(rows, S0, NOW, symbol="TEST", r=R, q=Q, hv30=HV, iv_rank=0.5,
-                                      next_earnings=date(2026, 2, 20))
+    return given_ivs(ChainArrays.from_contracts(rows, S0, NOW, symbol="TEST", r=R, q=Q, hv30=HV, iv_rank=0.5,
+                                                next_earnings=date(2026, 2, 20)), rows)
 
 
 @pytest.fixture(scope="module")
@@ -249,10 +249,15 @@ def test_calendar_metrics(ca):
     far = bs.price(500.0, 100, tb - tf, R, Q, 0.30, "C") - 400.0 - debit
     assert r["price"] == pytest.approx(debit) and r["max_loss"] == pytest.approx(max(debit, -far) * 100)
     assert r["max_loss"] > debit * 100
-    assert r["front_iv"] == pytest.approx(0.30) and r["iv_ratio"] == pytest.approx(1.0)
-    assert r["forward_vol"] == pytest.approx(0.30)
+    # each leg's IV by the IV rule: solved from the price it is entered at (natural: the front's bid, the back's ask)
+    fiv, biv = bs.implied_vol(f.bid, S0, 100, tf, R, Q, "C"), bs.implied_vol(b.ask, S0, 100, tb, R, Q, "C")
+    assert r["front_iv"] == pytest.approx(fiv) and r["iv_ratio"] == pytest.approx(fiv / biv)
+    assert r["back_iv"] == pytest.approx(biv) and fiv < 0.30 < biv
+    assert r["forward_vol"] == pytest.approx(math.sqrt((biv**2 * tb - fiv**2 * tf) / (tb - tf)))
     assert r["theta_ratio"] == pytest.approx(f.theta / b.theta)
-    est = bs.price(100, 100, tb - tf, R, Q, 0.30, "C") - debit
+    far = bs.price(500.0, 100, tb - tf, R, Q, biv, "C") - 400.0 - debit
+    assert r["max_loss"] == pytest.approx(max(debit, -far) * 100)
+    est = bs.price(100, 100, tb - tf, R, Q, biv, "C") - debit
     assert r["est_max_profit"] == pytest.approx(est * 100)
     assert r["max_profit"] == pytest.approx(est * 100, rel=1e-9)
     assert len(r["breakevens"]) == 2 and r["breakevens"][0] < 100 < r["breakevens"][1]

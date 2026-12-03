@@ -17,10 +17,10 @@ from .quotes import get_quote
 
 _CONTRACT_FIELDS = ("symbol", "osi", "expiry", "strike", "right", "bid", "ask", "last", "change",
                     "volume", "oi", "iv", "delta", "gamma", "theta", "vega", "rho", "theo", "last_ts",
-                    "iv_source", "greeks_source")
+                    "iv_source", "greeks_source", "quote_ts", "quote_underlying")
 _LATEST_COLS = ('o.symbol, o.osi, o.expiry, o.strike, o."right", o.bid, o.ask, o.last, o.change, '
                 'o.volume, o.oi, o.iv, o.delta, o.gamma, o.theta, o.vega, o.rho, o.theo, o.ts, '
-                'o.last_ts, o.iv_source, o.greeks_source, q.price AS underlying')
+                'o.last_ts, o.iv_source, o.greeks_source, o.quote_ts, o.quote_underlying, q.price AS underlying')
 _EOD_COLS = ('date, symbol, osi, expiry, strike, "right", bid, ask, last, volume, oi, iv, delta, '
              'gamma, theta, vega, underlying, iv_source, greeks_source')
 _EOD_FIELDS = ("date", "symbol", "osi", "expiry", "strike", "right", "bid", "ask", "last", "volume", "oi",
@@ -48,6 +48,7 @@ def replace_option_latest(snap: ChainSnapshot, source: str | None = None, final:
     uniq = list({c.osi: c for c in snap.contracts}.values())
     data = to_columns(uniq, _CONTRACT_FIELDS)
     data["last_ts"] = [utc_naive(t) for t in data["last_ts"]]
+    data["quote_ts"] = [utc_naive(t) for t in data["quote_ts"]]
     data["ts"] = [utc_naive(snap.fetched_at)] * len(uniq)
     data["source"] = [source] * len(uniq)
     data["delayed"] = [snap.delayed] * len(uniq)
@@ -129,27 +130,40 @@ def update_source_iv(symbol: str, contracts: Iterable[OptionContract]) -> int:
 
 
 LIVE_FIELDS = ("bid", "ask", "last", "volume", "oi", "iv", "delta", "gamma", "theta", "vega")
+_RULE_FIELDS = ("iv_source", "greeks_source", "quote_ts", "quote_underlying")
 
 
 def patch_latest(rows: Sequence[Mapping]) -> int:
     """Live quotes (live/hub.py) into the served chain: each row {osi, source, <LIVE_FIELDS>...} replaces the fields
-    it carries (not None) of that served contract; a row with an IV labels iv_source / greeks_source with its source.
-    Rows of contracts not in option_latest are skipped; the chain's fetch time, source and `delayed` are kept (they
-    describe the chain for jobs/precedence.py). Returns rows given."""
+    it carries (not None) of that served contract. A row of the IV rule (it carries `quote_ts`: services/live_iv.py)
+    sets IV, greeks, their labels and the quote's time and underlying as given (None included: the price gives no
+    IV); an older row with an IV labels iv_source / greeks_source with its source. Rows of contracts not in
+    option_latest are skipped; the chain's fetch time, source and `delayed` are kept (they describe the chain for
+    jobs/precedence.py). Returns rows given."""
     if not rows:
         return 0
-    data: dict[str, list] = {k: [r.get(k) for r in rows] for k in ("osi", "source", *LIVE_FIELDS)}
+    data: dict[str, list] = {k: [r.get(k) for r in rows] for k in ("osi", "source", *LIVE_FIELDS, *_RULE_FIELDS)}
     data["volume"] = [None if v is None else int(v) for v in data["volume"]]
     data["oi"] = [None if v is None else int(v) for v in data["oi"]]
-    tbl = pa.table({k: pa.array(v, type=pa.string() if k in ("osi", "source") else
+    data["quote_ts"] = [None if v is None else utc_naive(datetime.fromisoformat(v) if isinstance(v, str) else v)
+                        for v in data["quote_ts"]]
+    text = ("osi", "source", "iv_source", "greeks_source")
+    tbl = pa.table({k: pa.array(v, type=pa.string() if k in text else pa.timestamp("us") if k == "quote_ts" else
                                 (pa.int64() if k in ("volume", "oi") else pa.float64())) for k, v in data.items()})
-    sets = ", ".join(f"{k} = COALESCE(u.{k}, o.{k})" for k in LIVE_FIELDS)
+    rule = "u.quote_ts IS NOT NULL"
+    sets = ", ".join(f"{k} = CASE WHEN {rule} THEN u.{k} ELSE COALESCE(u.{k}, o.{k}) END"
+                     if k in ("iv", "delta", "gamma", "theta", "vega") else f"{k} = COALESCE(u.{k}, o.{k})"
+                     for k in LIVE_FIELDS)
     with db.write() as cur:
         cur.register("_live_patch", tbl)
         try:
             cur.execute(f"""UPDATE option_latest o SET {sets},
-                              iv_source = CASE WHEN u.iv IS NOT NULL THEN u.source ELSE o.iv_source END,
-                              greeks_source = CASE WHEN u.delta IS NOT NULL THEN u.source ELSE o.greeks_source END
+                              iv_source = CASE WHEN {rule} THEN u.iv_source
+                                               WHEN u.iv IS NOT NULL THEN u.source ELSE o.iv_source END,
+                              greeks_source = CASE WHEN {rule} THEN u.greeks_source
+                                                   WHEN u.delta IS NOT NULL THEN u.source ELSE o.greeks_source END,
+                              quote_ts = CASE WHEN {rule} THEN u.quote_ts ELSE o.quote_ts END,
+                              quote_underlying = CASE WHEN {rule} THEN u.quote_underlying ELSE o.quote_underlying END
                             FROM _live_patch u WHERE o.osi = u.osi""")
         finally:
             cur.unregister("_live_patch")
@@ -240,7 +254,8 @@ def get_chain(symbol: str, expiry: date | None = None) -> ChainSnapshot | None:
     if quote is None or not rows:
         return None
     fetched = max(r.pop("ts") for r in rows)
-    return ChainSnapshot(quote, tuple(OptionContract(**{**r, "last_ts": aware(r["last_ts"])}) for r in rows), fetched)
+    return ChainSnapshot(quote, tuple(OptionContract(**{**r, "last_ts": aware(r["last_ts"]),
+                                                                  "quote_ts": aware(r["quote_ts"])}) for r in rows), fetched)
 
 
 def expiries(symbol: str) -> list[date]:

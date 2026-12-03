@@ -31,6 +31,7 @@ from ..repo import vol_history as vol_history_repo
 from ..sources.osi import format_osi
 from .. import live
 from . import context as ctx
+from .underlying_at import underlying_at
 from .errors import BadRequest, NotFound
 
 MAX_CONTRACTS = 50_000          # per chain post
@@ -72,10 +73,12 @@ def _contract(symbol: str, c: dict) -> OptionContract:
 
 
 def complete_chain(snap: ChainSnapshot, source: str) -> ChainSnapshot:
-    """`snap` with source IV/greeks labelled `source`, a contract's missing IV taken from another source's chain of
-    the same session when it has one (computed_iv.borrow_source_iv), the rest computed (analytics.computed_iv) at
-    the time the prices were current: fetched_at during the session, else the session's close (an evening or
-    weekend snapshot holds the closing quotes), with the underlying's regular-session close then when stored.
+    """`snap` with IV and greeks by the IV rule (analytics.computed_iv / iv_rule: solved from each contract's price),
+    source values labelled `source`, a contract's missing source IV taken from another source's chain of the same
+    session when it has one (computed_iv.borrow_source_iv: the fallback of contracts without a price), at the time the
+    prices were current: fetched_at during the session, else the session's close (an evening or weekend snapshot holds
+    the closing quotes), with the underlying's regular-session close then when stored; a contract whose quote is
+    delayed (its `quote_ts`) at that time, with the underlying of that minute (services/underlying_at.py).
     Used for pushed chains and, as a jobs.hooks.chain_preparers entry, for server-side sources' chains."""
     quote, fetched = snap.quote, snap.fetched_at
     cal = markets.calendar_for(quote.symbol)
@@ -92,8 +95,8 @@ def complete_chain(snap: ChainSnapshot, source: str) -> ChainSnapshot:
                                              source)
     r = ctx.rate_for(quote.symbol, day)
     q = ctx.dividend_yield(quote.symbol, spot, ChainArrays.from_contracts(contracts, spot, asof, symbol=quote.symbol))
-    done = computed_iv.fill_iv_greeks(contracts, spot=spot, asof=asof, r=r, q=q, session_start=session_start,
-                                      source=source)
+    done = computed_iv.fill_iv_greeks(contracts, spot=spot, asof=asof, r=r, q=q, source=source,
+                                      underlying_at=lambda at: underlying_at(quote.symbol, at))
     return dataclasses.replace(snap, contracts=tuple(done))
 
 

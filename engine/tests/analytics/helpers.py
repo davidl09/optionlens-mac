@@ -47,3 +47,21 @@ def contract(expiry: date, strike: float, right: str, bid: float, ask: float, *,
     return OptionContract(osi=osi, symbol=symbol, expiry=expiry, strike=float(strike), right=right,
                           bid=bid, ask=ask, last=last, change=None, volume=volume, oi=oi, iv=iv,
                           delta=delta, gamma=gamma, theta=theta, vega=vega, rho=None, theo=None)
+
+
+def given_ivs(ca, rows):
+    """`ca` (built from `rows`) with the rows' own IVs and greeks instead of the IV rule's (analytics/iv_rule.py): for
+    tests of the analytics downstream of the rule, whose synthetic quotes are not priced at those IVs."""
+    import numpy as np
+    from dataclasses import replace
+    by = {c.osi: c for c in rows}
+
+    def pick(k):
+        return np.array([np.nan if (v := getattr(by[o], k)) is None else float(v) for o in ca.osi], dtype=float)
+    iv = pick("iv")
+    labels = [by[o].iv_source for o in ca.osi]
+    computed = np.array([v is not None and v.startswith("computed") for v in labels], dtype=bool) \
+        if any(v is not None for v in labels) else None
+    return replace(ca, iv=np.where(iv > 0, iv, np.nan), delta=pick("delta"), gamma=pick("gamma"),
+                   theta=pick("theta"), vega=pick("vega"), src=np.array([by[o] for o in ca.osi], dtype=object),
+                   iv_computed=computed, iv_spot=None, iv_t=None, iv_reason=None)

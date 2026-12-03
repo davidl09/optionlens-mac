@@ -2,7 +2,8 @@
 // the pricing rule of lib/calcPricing.ts (your pinned price ?? live mid ?? stored mid) and re-price live, ≤ 2/s.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../api/client";
-import type { CalcRequest, CalcResult, Chain, ColumnDef, ExpiryInfo, Leg, ReportRow, StrategyTemplate } from "../../api/types";
+import type { CalcLeg, CalcRequest, CalcResult, Chain, ColumnDef, ExpiryInfo, Leg, ReportRow, StrategyTemplate } from "../../api/types";
+import { ApiError } from "../../api/client";
 import { useApi, useLatest } from "../../api/useApi";
 import { Payoff } from "../../components/charts/Payoff";
 import { DataTable } from "../../components/DataTable";
@@ -10,7 +11,7 @@ import { StatGrid } from "../../components/StatGrid";
 import { AsOf, Async, Card, Empty, ErrorBox, Spinner } from "../../components/ui";
 import { addDays, daysBetween, todayNY } from "../../lib/dates";
 import { fmt, signClass } from "../../lib/format";
-import { calcRequest, isPinned, keepPriceRange, type Origin, type PricedLeg, priceLegs, type Range, type StoredQuote, structureKey, unpinned } from "../../lib/calcPricing";
+import { calcRequest, isPinned, keepPriceRange, type IvOrigin, type PricedLeg, priceLegs, type Range, type StoredQuote, structureKey, unpinned } from "../../lib/calcPricing";
 import { nearest } from "../../lib/indicators";
 import { isFlowing, liveStore, streamedWord, useLive, useLiveStatus, useThrottled } from "../../live";
 import { earningsNote, evHvLabel, legIvNotes } from "../../lib/calcEvent";
@@ -66,16 +67,23 @@ export function instantiateTemplate(t: StrategyTemplate, spot: number, expiries:
 
 type Streamed = "live" | "delayed";
 
-/** The tag text: your price / IV, the streamed word ("live" or "delayed": streamedWord), or "stored". */
-function originText(what: "price" | "iv", from: Origin, word: Streamed): string {
+/** The tag text: your price / IV, the streamed word ("live" or "delayed": streamedWord), "stored", or "from price" (an
+ *  IV solved from the price you typed). An IV carries its price's word: both come from the same quote. */
+function originText(what: "price" | "iv", from: IvOrigin, word: Streamed): string {
   if (from === "user") return what === "iv" ? "your IV" : "your price";
+  if (from === "price") return "from price";
   return from === "live" ? word : "stored";
 }
 
-function originTitle(what: "price" | "iv", from: Origin, stock: boolean, word: Streamed): string {
+function originTitle(what: "price" | "iv", from: IvOrigin, stock: boolean, word: Streamed, used?: CalcLeg | null): string {
   if (from === "user") return `Your ${what === "iv" ? "IV" : "price"}: pinned, live updates leave it alone (Reset to live to follow the market again)`;
   const feed = word === "delayed" ? " (the quote feed is delayed)" : "";
-  if (what === "iv") return from === "live" ? `The contract's ${word} IV${feed}` : "The contract's IV in the stored chain";
+  if (what === "iv") {
+    if (used?.iv_from === "source") return "The feed's IV: the contract has no price to solve one from";
+    const price = from === "price" ? "your price" : from === "live" ? `the ${word} mid${feed}` : "the stored chain's mid";
+    const at = used?.iv_spot != null ? ` at the underlying price ${fmt(used.iv_spot, "num2")} when it was quoted` : " at the underlying price when it was quoted";
+    return `Solved from ${price}${at} (Black-Scholes)`;
+  }
   if (stock) return from === "live" ? `The ${word} underlying price${feed}` : "The stored underlying price";
   return from === "live" ? `The contract's ${word} mid (bid/ask midpoint)${feed}` : "The contract's mid in the stored chain";
 }
@@ -89,13 +97,15 @@ function LockIcon() {
   );
 }
 
-/** Where a leg's price / IV comes from: your pinned value (lock), live / delayed, or the stored chain. */
-function OriginTag({ what, from, word, stock = false }: { what: "price" | "iv"; from: Origin | null; word: Streamed; stock?: boolean }) {
+/** Where a leg's price / IV comes from: your pinned value (lock), live / delayed, the stored chain, or (an IV) your
+ *  price. An IV the leg's price gives none for says why. */
+function OriginTag({ what, from, word, stock = false, used = null, noIv = null }: { what: "price" | "iv"; from: IvOrigin | null; word: Streamed; stock?: boolean; used?: CalcLeg | null; noIv?: string | null }) {
+  if (noIv) return <span className="leg-origin no-iv" data-origin="none" title={`No IV: ${noIv}. Type an IV to value this leg.`}>no IV</span>;
   if (!from) return null;
-  const cls = from === "live" ? word : from;
+  const cls = from === "live" ? word : from === "price" ? "user" : from;
   return (
-    <span className={`leg-origin ${cls}`} data-origin={from} title={originTitle(what, from, stock, word)}>
-      {from === "user" && <LockIcon />}{originText(what, from, word)}
+    <span className={`leg-origin ${cls}`} data-origin={from} title={originTitle(what, from, stock, word, used)}>
+      {from === "user" && <LockIcon />}{used?.iv_from === "source" && what === "iv" ? "feed IV" : originText(what, from, word)}
     </span>
   );
 }
@@ -106,8 +116,8 @@ function UsedIv({ notes }: { notes: string[] }) {
   return <div className="leg-iv-used muted small" title="The IV this leg is valued with on these dates (earnings IV crush)">{notes.join(" · ")}</div>;
 }
 
-function LegEditor({ leg, priced, listed, expiries, spot, flowing, word, ivNotes, onChange, onRemove }: {
-  leg: Leg; priced: PricedLeg; listed: number[] | null; expiries: ExpiryInfo[]; spot: number; flowing: boolean; word: Streamed;
+function LegEditor({ leg, priced, used, noIv, listed, expiries, spot, flowing, word, ivNotes, onChange, onRemove }: {
+  leg: Leg; priced: PricedLeg; used: CalcLeg | null; noIv: string | null; listed: number[] | null; expiries: ExpiryInfo[]; spot: number; flowing: boolean; word: Streamed;
   ivNotes: string[]; onChange: (l: Leg) => void; onRemove: () => void;
 }) {
   const strikes = listed ?? (leg.strike !== undefined ? [leg.strike] : []);
@@ -127,7 +137,6 @@ function LegEditor({ leg, priced, listed, expiries, spot, flowing, word, ivNotes
   const reset = (patch: Partial<Leg>) => onChange({ ...unpinned(leg), ...patch });
   // an expiry without a stored chain is fetched first, then the leg moves to it (its strikes load with it)
   const pickExpiry = useExpiryPick(expiries, (expiry) => reset({ expiry, strike: undefined }));
-  const p = priced.leg;
   const stock = leg.kind === "stock";
   return (
     <tr className={isPinned(leg) ? "leg-pinned" : undefined}>
@@ -167,7 +176,7 @@ function LegEditor({ leg, priced, listed, expiries, spot, flowing, word, ivNotes
       <td>
         <div className="leg-value">
           <input type="number" step="0.01" className={`w-num ${priced.priceFrom === "user" ? "pinned" : ""}`} aria-label="Entry price"
-            placeholder={p.price != null ? fmt(p.price, "num2") : "mid"}
+            placeholder={priced.price != null ? fmt(priced.price, "num2") : "mid"}
             value={leg.price ?? ""} onChange={(e) => onChange({ ...leg, price: e.target.value === "" ? null : Number(e.target.value) })} />
           <OriginTag what="price" from={priced.priceFrom} word={word} stock={stock} />
         </div>
@@ -176,9 +185,9 @@ function LegEditor({ leg, priced, listed, expiries, spot, flowing, word, ivNotes
         {leg.kind === "option" && (
           <div className="leg-value">
             <input type="number" step="0.1" className={`w-num ${priced.ivFrom === "user" ? "pinned" : ""}`} aria-label="IV in vol points"
-              placeholder={p.iv != null ? fmt(p.iv, "vol") : "IV"}
+              placeholder={used?.iv != null && !noIv ? fmt(used.iv, "vol") : "IV"}
               value={leg.iv != null ? +(leg.iv * 100).toFixed(2) : ""} onChange={(e) => onChange({ ...leg, iv: e.target.value === "" ? null : Number(e.target.value) / 100 })} />
-            <OriginTag what="iv" from={priced.ivFrom} word={word} />
+            <OriginTag what="iv" from={priced.ivFrom} word={word} used={used} noIv={priced.ivFrom === "user" ? null : noIv} />
           </div>
         )}
         <UsedIv notes={ivNotes} />
@@ -249,7 +258,7 @@ function useLegChains(sym: string, legs: Leg[]) {
     const strikes = new Map<string, number[]>();
     for (const c of st.data ?? []) {
       strikes.set(c.expiry, c.strikes);
-      for (const r of [...c.calls, ...c.puts]) quotes.set(chainKey(r.expiry, r.right, r.strike), { osi: r.osi, mid: r.mid, iv: r.iv });
+      for (const r of [...c.calls, ...c.puts]) quotes.set(chainKey(r.expiry, r.right, r.strike), { osi: r.osi, mid: r.mid });
     }
     const stored = (l: Leg) => (l.kind === "option" && l.expiry && l.right && l.strike !== undefined ? quotes.get(chainKey(l.expiry, l.right, l.strike)) ?? null : null);
     return { stored, strikes, loading: st.loading };
@@ -339,6 +348,9 @@ function CalculatorBody({ sym, chain, base, setBase }: { sym: string; chain: Cha
   };
   const result = calc.data && legs.length ? calc.data : null;
   const stale = answered?.scaleKey !== scaleKey;   // the shown answer is of another position / date / IV shift
+  // a leg whose price gives no IV (the engine's "no_iv" answer): its reason, shown at that leg
+  const noIv = calc.error instanceof ApiError && calc.error.code === "no_iv" && typeof calc.error.extra.leg === "number"
+    ? { leg: calc.error.extra.leg, reason: String(calc.error.extra.reason ?? "") } : null;
   const anyPinned = legs.some(isPinned);
   const families = useMemo(() => {
     const m = new Map<string, StrategyTemplate[]>();
@@ -380,7 +392,8 @@ function CalculatorBody({ sym, chain, base, setBase }: { sym: string; chain: Cha
               <thead><tr><th>Type</th><th>Right</th><th>Expiry</th><th>Strike</th><th>Qty</th><th>Price</th><th>IV</th><th /><th /></tr></thead>
               <tbody>
                 {legs.map((l, i) => (
-                  <LegEditor key={i} leg={l} priced={market.priced[i]} listed={l.expiry ? legChains.strikes.get(l.expiry) ?? null : null}
+                  <LegEditor key={i} leg={l} priced={market.priced[i]} used={result && !stale ? result.legs[i] ?? null : null}
+                    noIv={noIv?.leg === i ? noIv.reason : null} listed={l.expiry ? legChains.strikes.get(l.expiry) ?? null : null}
                     expiries={chain.expiries} spot={spot} flowing={flowing} word={word}
                     ivNotes={result && !stale && result.legs[i] ? legIvNotes(result.legs[i], ivShift / 100, evalDate, result.expiry_used) : []}
                     onChange={(nl) => setLegs(legs.map((x, j) => (j === i ? nl : x)))} onRemove={() => setLegs(legs.filter((_, j) => j !== i))} />
@@ -396,7 +409,7 @@ function CalculatorBody({ sym, chain, base, setBase }: { sym: string; chain: Cha
           <button className="btn btn-sm" onClick={() => addLeg("stock")}>+ Stock</button>
           {anyPinned && <button className="btn btn-sm btn-ghost" onClick={() => setLegs(legs.map(unpinned))}>Reset all</button>}
           {legs.length > 0 && <button className="btn btn-sm btn-ghost" onClick={() => { setLegs([]); setTemplateId(""); }}>Clear all</button>}
-          <span className="muted small">An empty price / IV follows the live mid / IV (the stored chain's while live quotes are off); a typed one is yours (pinned) until reset. Options are per contract (×100), stock per share.</span>
+          <span className="muted small">An empty price follows the live mid (the stored chain's while live quotes are off) and an empty IV is solved from that price; a typed one is yours (pinned) until reset. Options are per contract (×100), stock per share.</span>
         </div>
       </Card>
       {legs.length > 0 && (

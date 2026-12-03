@@ -8,7 +8,7 @@ from optionlens.analytics import bs, gex
 from optionlens.analytics.calendar import NY
 from optionlens.analytics.chain import ChainArrays
 
-from .helpers import contract
+from .helpers import contract, given_ivs
 
 NOW = datetime(2026, 1, 7, 16, 0, tzinfo=NY)    # a Wednesday close
 EXP = date(2026, 2, 20)
@@ -51,7 +51,7 @@ def test_gamma_flip_interpolates_the_crossing_nearest_spot():
 
 
 def _chain(rows, spot=100.0):
-    return ChainArrays.from_contracts(rows, spot, NOW, symbol="TEST")
+    return given_ivs(ChainArrays.from_contracts(rows, spot, NOW, symbol="TEST"), rows)
 
 
 def test_exposure_on_a_synthetic_chain_with_a_known_crossing():

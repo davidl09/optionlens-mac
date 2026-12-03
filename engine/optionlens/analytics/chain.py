@@ -14,8 +14,8 @@ from typing import Any, Iterable, Sequence
 
 import numpy as np
 
+from . import bs, iv_rule, markets
 from .calendar import NY, year_fraction_to_expiry
-from .iv_rule import is_computed
 
 
 @dataclass(frozen=True, eq=False)
@@ -48,7 +48,10 @@ class ChainArrays:
     osi: np.ndarray                 # object: OSI codes (None when not supplied)
     src: np.ndarray                 # object: the source contract rows (None when not supplied)
     next_reaction: date | None = None   # expected reaction session of the next earnings (timing-aware)
-    iv_computed: np.ndarray | None = None   # bool: the row's IV was computed by the engine (computed_iv); None = none
+    iv_computed: np.ndarray | None = None   # bool: the row's IV was solved from its price (iv_rule); None = none
+    iv_spot: np.ndarray | None = None       # the underlying price the row's IV was solved at (its quote's time)
+    iv_t: np.ndarray | None = None          # years to expiry from the row's quote's time (the IV's T)
+    iv_reason: np.ndarray | None = None     # object: why a row has no IV (iv_rule.REASONS), else None
 
     def __len__(self) -> int:
         return len(self.strike)
@@ -78,8 +81,8 @@ class ChainArrays:
         return np.array([ev is not None and self.asof_date <= ev <= e for e in self.expiries], dtype=bool)
 
     def iv_layer(self, computed: bool) -> "ChainArrays":
-        """This chain with only the source IVs (computed=False) or only the engine-computed IVs (True); the other
-        rows' IV is NaN. IV metrics are computed on one layer at a time, never on a mix (vol.atm_iv_layers)."""
+        """This chain with only the IVs solved from prices (computed=True) or only the sources' fallback IVs (False);
+        the other rows' IV is NaN. IV metrics are computed on one layer at a time, never on a mix (vol.atm_iv_layered)."""
         flag = self.iv_computed if self.iv_computed is not None else np.zeros(len(self), dtype=bool)
         return replace(self, iv=np.where(flag == computed, self.iv, np.nan))
 
@@ -94,11 +97,19 @@ class ChainArrays:
                      osi: Sequence[str] | None = None, src: Sequence[Any] | None = None,
                      r: float = 0.0, q: float = 0.0, hv30: float | None = None,
                      iv_rank: float | None = None, next_earnings: date | None = None,
-                     next_reaction: date | None = None, iv_source: Sequence[str | None] | None = None) -> "ChainArrays":
+                     next_reaction: date | None = None, iv_source: Sequence[str | None] | None = None,
+                     last_ts: Sequence[Any] | None = None, quote_ts: Sequence[Any] | None = None,
+                     quote_underlying: Sequence[float | None] | None = None) -> "ChainArrays":
         """Build from column sequences (e.g. a DB result). ``right`` holds "C"/"P"; None entries
         become NaN (volume/oi: 0); iv <= 0 means unknown. ``src`` (optional) are the source rows used
-        by OptionRow outputs (chainmetrics.top_contracts / oi_changes). ``iv_source`` (optional) marks
-        engine-computed IVs (computed_iv.is_computed)."""
+        by OptionRow outputs (chainmetrics.top_contracts / oi_changes).
+
+        IV and greeks follow the IV rule (analytics/iv_rule.py): each row's IV is solved from its price at the
+        underlying price and time of its quote (``quote_ts`` / ``quote_underlying``: None = the as-of time and
+        ``spot``; a quote time without an underlying price gives no IV), its greeks computed from that IV. A given ``iv``
+        labelled engine-computed by ``iv_source`` is the rule's own, solved where its inputs were known (ingest, the
+        live hub: computed_iv / services/live_iv.py): kept with its greeks. Another given ``iv`` (a source's) is used
+        only for a row without a price. ``src`` rows carry the same IV, greeks and labels."""
         exp_list = list(expiry)
         expiries = tuple(sorted(set(exp_list)))
         pos = {e: i for i, e in enumerate(expiries)}
@@ -111,6 +122,7 @@ class ChainArrays:
             return a.astype(float)
 
         k = col(strike)
+        n = len(k)
         is_call = np.asarray([str(v).upper() == "C" for v in right], dtype=bool)
         order = np.lexsort((~is_call, k, exp_idx))
         asof_day = asof.astimezone(NY).date() if asof.tzinfo else asof.date()
@@ -118,8 +130,9 @@ class ChainArrays:
         exp_dte = np.array([(e - asof_day).days for e in expiries], dtype=int)
         bid_a, ask_a, last_a = col(bid)[order], col(ask)[order], col(last)[order]
         both = (bid_a > 0) & (ask_a > 0)
-        iv_a = col(iv)[order]
-        n = len(k)
+        given_iv = col(iv)[order]
+        labels = np.array([None] * n if iv_source is None else list(iv_source), dtype=object)[order] if n else \
+            np.zeros(0, dtype=object)
         src_a = np.empty(n, dtype=object)
         if src is not None:
             src_a[:] = list(src)
@@ -127,17 +140,65 @@ class ChainArrays:
         if osi is not None:
             osi_a[:] = list(osi)
         ei = exp_idx[order]
+        k_o, call_o, vol_o = k[order], is_call[order], np.nan_to_num(col(volume)[order])
+
+        # the IV rule: price, its quote's time and underlying, T from that time (per distinct time / expiry)
+        when, qi = iv_rule.times(None if quote_ts is None else np.asarray(quote_ts, dtype=object)
+                                 if not isinstance(quote_ts, np.ndarray) else quote_ts, n)
+        qi = qi[order]
+        qu = col(quote_underlying)[order] if quote_underlying is not None else np.full(n, np.nan)
+        dated = np.array([t is not None for t in when])[qi] if n else np.zeros(0, bool)
+        S_q = np.where(dated, qu, spot) if n else np.zeros(0)
+        pair, back = np.unique(ei * len(when) + qi, return_inverse=True) if n else (np.zeros(0, int), np.zeros(0, int))
+        T_q = np.array([iv_rule.years_to_expiry(expiries[p // len(when)], when[p % len(when)] or asof)
+                        for p in pair], dtype=float)[back.reshape(-1)] if n else np.zeros(0)
+        try:
+            cal = markets.calendar_for(symbol) if symbol else markets.calendar_for("SPY")
+        except Exception:  # noqa: BLE001 - an unknown market: the US calendar
+            cal = markets.calendar_for("SPY")
+        start = iv_rule.session_start(asof, cal)
+        lts = (np.asarray(last_ts) if isinstance(last_ts, np.ndarray) else np.array(list(last_ts), dtype=object))[order] \
+            if last_ts is not None and n else None
+        computed = np.array([iv_rule.is_computed(v) for v in labels], dtype=bool) if n else np.zeros(0, bool)
+        rule_iv, rule_label, reason = iv_rule.chain_ivs(
+            bid_a, ask_a, last_a, np.where(~computed & (given_iv > 0), given_iv, np.nan), S_q, k_o, T_q, r, q,
+            call_o, volume=vol_o, last_ts=lts, session_start=start)
+        # an IV the rule already solved where its inputs were known (ingest, the live hub) is kept as stored
+        kept = computed & (given_iv > 0)
+        rule_iv = np.where(kept, given_iv, rule_iv)
+        rule_label = np.where(kept, labels, rule_label).astype(object) if n else rule_label
+        reason = np.where(kept, None, reason).astype(object) if n else reason
+        from_price = np.array([v in (iv_rule.FROM_MID, iv_rule.FROM_LAST) for v in rule_label], dtype=bool)
+        given_g = {g: col(x)[order] for g, x in (("delta", delta), ("gamma", gamma), ("theta", theta), ("vega", vega))}
+        has_src_greeks = np.isfinite(given_g["delta"]) & (kept | ~from_price) & np.isfinite(rule_iv)
+        live = np.isfinite(rule_iv) & (T_q > 0)
+        g = bs.greeks(np.where(live, S_q, 1.0), k_o, np.where(live, T_q, 1.0), r, q, np.where(live, rule_iv, 0.2),
+                      call_o) if n else {x: np.zeros(0) for x in given_g}
+        greeks = {x: np.where(has_src_greeks, given_g[x], np.where(live, np.asarray(g[x], dtype=float), np.nan))
+                  for x in given_g}
+        out_labels = np.where(rule_label == "source", labels, rule_label) if n else labels
+        src_a = src_a[order]
+        if src is not None:
+            for i in range(n):
+                c = src_a[i]
+                if c is None or not hasattr(c, "iv_reason"):
+                    continue
+                gs = (getattr(c, "greeks_source", None) or iv_rule.COMPUTED if has_src_greeks[i] else
+                      iv_rule.COMPUTED if live[i] else None)
+                src_a[i] = replace(c, iv=float(rule_iv[i]) if np.isfinite(rule_iv[i]) else None,
+                                   iv_source=out_labels[i] if np.isfinite(rule_iv[i]) else None,
+                                   iv_reason=reason[i], greeks_source=gs,
+                                   **{x: float(greeks[x][i]) if np.isfinite(greeks[x][i]) else None for x in greeks})
         return cls(
             symbol=symbol, spot=float(spot), asof=asof, r=float(r), q=float(q), hv30=hv30,
             iv_rank=iv_rank, next_earnings=next_earnings, expiries=expiries, exp_idx=ei,
-            strike=k[order], is_call=is_call[order], bid=bid_a, ask=ask_a, last=last_a,
+            strike=k_o, is_call=call_o, bid=bid_a, ask=ask_a, last=last_a,
             mid=np.where(both, (bid_a + ask_a) / 2.0, last_a),
-            volume=np.nan_to_num(col(volume)[order]), oi=np.nan_to_num(col(oi)[order]),
-            iv=np.where(iv_a > 0, iv_a, np.nan),
-            delta=col(delta)[order], gamma=col(gamma)[order], theta=col(theta)[order], vega=col(vega)[order],
+            volume=vol_o, oi=np.nan_to_num(col(oi)[order]),
+            iv=rule_iv, delta=greeks["delta"], gamma=greeks["gamma"], theta=greeks["theta"], vega=greeks["vega"],
             t=exp_t[ei] if n else np.zeros(0), dte=exp_dte[ei] if n else np.zeros(0, int),
-            osi=osi_a[order], src=src_a[order], next_reaction=next_reaction,
-            iv_computed=None if iv_source is None else np.array([is_computed(v) for v in iv_source], dtype=bool)[order],
+            osi=osi_a[order], src=src_a, next_reaction=next_reaction,
+            iv_computed=from_price, iv_spot=S_q, iv_t=T_q, iv_reason=reason,
         )
 
     @classmethod
@@ -148,7 +209,8 @@ class ChainArrays:
         rows = list(contracts)
         cols = {name: [getattr(c, name, None) for c in rows]
                 for name in ("expiry", "strike", "right", "bid", "ask", "last", "volume", "oi", "iv",
-                             "delta", "gamma", "theta", "vega", "osi", "iv_source")}
+                             "delta", "gamma", "theta", "vega", "osi", "iv_source", "last_ts", "quote_ts",
+                             "quote_underlying")}
         return cls.from_columns(**cols, spot=spot, asof=asof, src=rows,
                                 symbol=symbol or (rows[0].symbol if rows else ""), **kw)
 
@@ -173,5 +235,5 @@ def option_row(c: Any, spot: float) -> dict:
         "delta": c.delta, "gamma": c.gamma, "theta": c.theta, "vega": c.vega, "rho": c.rho,
         "theo": c.theo, "itm": bool(itm),
         "last_ts": getattr(c, "last_ts", None), "iv_source": getattr(c, "iv_source", None),
-        "greeks_source": getattr(c, "greeks_source", None),
+        "greeks_source": getattr(c, "greeks_source", None), "iv_reason": getattr(c, "iv_reason", None),
     }

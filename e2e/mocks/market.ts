@@ -109,7 +109,10 @@ const EARNINGS = { date: "2027-01-28", reaction: "2027-01-29", move: 0.051, base
  * PoP / EV weigh the expiry P/L by a normal around the spot, so prices and spot move them. A leg expiring on or after
  * the earnings reaction is "crushed" to 80% of its IV after it (unless earnings_crush is false); when the reaction
  * falls before the first expiry EV(HV) adds the implied earnings move (ev_hv_basis "hv30+earnings"). */
-export function calc(req: CalcRequest): CalcResult {
+export function calc(req: CalcRequest): CalcResult | { detail: string; code: "no_iv"; leg: number; reason: string } {
+  // the IV rule: a typed price at or below intrinsic value gives no IV (422 no_iv, the leg and the reason)
+  const bad = req.legs.findIndex((l) => l.kind === "option" && l.iv == null && l.price != null && l.price <= 0.01);
+  if (bad >= 0) return { detail: "no IV for the leg: price at or below intrinsic value. Type an IV to value this leg.", code: "no_iv", leg: bad, reason: "price at or below intrinsic value" };
   const n = 61;
   const spot = req.spot ?? SPOT;
   const [lo, hi] = req.price_range ?? [spot * 0.8, spot * 1.2];
@@ -130,6 +133,7 @@ export function calc(req: CalcRequest): CalcResult {
     const vega = l.kind === "option" ? round((22.5 / req.legs.filter((m) => m.kind === "option").length) * Math.sign(l.qty), 4) : 0;
     return {
       ...l, price: l.price ?? (l.kind === "stock" ? spot : 5.2), iv, mid: l.kind === "stock" ? spot : 5.2,
+      iv_from: l.kind === "stock" ? null : l.iv != null ? "user" as const : "price" as const, iv_spot: l.kind === "stock" || l.iv != null ? null : spot, iv_at: l.price_at ?? null, iv_reason: null,
       iv_eval: alive(null) ? round((iv ?? 0) + shiftIv, 4) : null,
       iv_expiry: alive(firstExp) ? round((base ?? iv ?? 0) + shiftIv, 4) : null,
       iv_base: base, base_floored: false, greeks: { delta: 0, gamma: 0, theta: 0, vega },

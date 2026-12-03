@@ -9,7 +9,9 @@ import type { CurrentView, DataRequest } from "../state/view";
 export class ApiError extends Error {
   /** `code`: the engine's machine-readable error code where it sends one (e.g. "no_chain"), else null; `expiry`: the
    *  expiry it names ("expiry_not_stored"), else null. */
-  constructor(public status: number, message: string, public code: string | null = null, public expiry: string | null = null) {
+  constructor(public status: number, message: string, public code: string | null = null, public expiry: string | null = null,
+    /** The other fields of the error body (e.g. "no_iv": `leg`, `reason`). */
+    public extra: Record<string, unknown> = {}) {
     super(message);
     this.name = "ApiError";
   }
@@ -143,7 +145,8 @@ async function request<T>(method: string, url: string, body?: unknown, timeoutMs
   }
   if (res.status === 401) setConnectivity("unauthorized");
   else setConnectivity("ok");
-  if (!res.ok) throw new ApiError(res.status, errorMessage(parsed, `${res.status} ${res.statusText || "error"}`), errorCode(parsed), errorExpiry(parsed));
+  if (!res.ok) throw new ApiError(res.status, errorMessage(parsed, `${res.status} ${res.statusText || "error"}`), errorCode(parsed), errorExpiry(parsed),
+    parsed && typeof parsed === "object" ? parsed as Record<string, unknown> : {});
   return parsed as T;
 }
 

@@ -210,6 +210,10 @@ ALTER TABLE bridge_status ADD COLUMN IF NOT EXISTS options_subscription VARCHAR;
 ALTER TABLE option_latest ADD COLUMN IF NOT EXISTS last_ts TIMESTAMP;
 ALTER TABLE option_latest ADD COLUMN IF NOT EXISTS iv_source VARCHAR;
 ALTER TABLE option_latest ADD COLUMN IF NOT EXISTS greeks_source VARCHAR;
+-- The IV rule (docs/INTEGRATION.md §6 "IV rule"): when the row's bid/ask/last were current (a delayed quote: minutes
+-- before it arrived) and the underlying's price at that time; NULL (older rows) = the fetch time / the stored quote.
+ALTER TABLE option_latest ADD COLUMN IF NOT EXISTS quote_ts TIMESTAMP;
+ALTER TABLE option_latest ADD COLUMN IF NOT EXISTS quote_underlying DOUBLE;
 ALTER TABLE option_eod ADD COLUMN IF NOT EXISTS iv_source VARCHAR;
 ALTER TABLE option_eod ADD COLUMN IF NOT EXISTS greeks_source VARCHAR;
 ALTER TABLE metrics_daily ADD COLUMN IF NOT EXISTS iv_computed BOOLEAN;

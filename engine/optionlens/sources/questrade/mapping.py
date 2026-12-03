@@ -27,8 +27,8 @@ from __future__ import annotations
 
 import math
 
-from dataclasses import dataclass
-from datetime import date, datetime
+from dataclasses import dataclass, replace
+from datetime import date, datetime, timedelta
 from typing import Any, Iterable, Mapping
 
 from ...analytics import markets
@@ -85,6 +85,18 @@ def _flag(v: Any) -> bool | None:
 def is_delayed(item: Mapping) -> bool:
     """`delay`: minutes (option quotes) or a boolean (equity quotes); 0 / false = real-time."""
     return bool(item.get("delay"))
+
+
+DEFAULT_DELAY_MIN = 15.0   # a delayed quote that says so without minutes (US/Canadian option data: 15 minutes)
+
+
+def delay_minutes(item: Mapping) -> float:
+    """How many minutes old a quote's values are: `delay` in minutes (option quotes), DEFAULT_DELAY_MIN for a bare
+    true, 0 for real-time."""
+    d = item.get("delay")
+    if not d:
+        return 0.0
+    return DEFAULT_DELAY_MIN if d is True or not isinstance(d, (int, float)) else float(d)
 
 
 # ----------------------------------------------------------------------------- symbols
@@ -299,8 +311,13 @@ def snapshot(quote: Quote, listed: Iterable[Listed], quotes: Mapping[int, Mappin
     quote or any option quote is."""
     rows = sorted(listed, key=lambda c: (c.expiry, c.strike, c.right))
     delayed = bool(quote.delayed) or any(is_delayed(q) for q in quotes.values())
-    return ChainSnapshot(quote, tuple(contract(quote.symbol, c, quotes.get(c.symbol_id)) for c in rows),
-                         fetched_at, delayed)
+
+    def quoted(c: Listed) -> OptionContract:
+        q = quotes.get(c.symbol_id)
+        o = contract(quote.symbol, c, q)
+        mins = delay_minutes(q or {})     # a delayed option quote is valued at its own time (analytics/iv_rule.py)
+        return replace(o, quote_ts=fetched_at - timedelta(minutes=mins)) if mins else o
+    return ChainSnapshot(quote, tuple(quoted(c) for c in rows), fetched_at, delayed)
 
 
 # ----------------------------------------------------------------------------- live quotes (live/questrade.py)
@@ -320,12 +337,14 @@ def live_quote(q: Mapping, symbol: str, prev_close: float | None, at: datetime) 
 
 
 def live_option(symbol: str, c: Listed, q: Mapping) -> dict:
-    """An option Level 1 quote -> the live patch of its contract ({OPTION_LIVE_FIELDS..., delayed}); the same
-    reading as contract()."""
+    """An option Level 1 quote -> the live patch of its contract ({OPTION_LIVE_FIELDS..., delayed, delay_min}); the
+    same reading as contract(); `mid` only for a two-sided quote (bid and ask > 0, as ChainArrays.mid). The live hub
+    replaces the source's IV and greeks by the IV rule's (live/hub.py)."""
     o = contract(symbol, c, q)
-    mid = (o.bid + o.ask) / 2.0 if o.bid is not None and o.ask is not None else None
+    mid = (o.bid + o.ask) / 2.0 if o.bid and o.ask else None
     return {"bid": o.bid, "ask": o.ask, "mid": mid, "last": o.last, "volume": o.volume, "oi": o.oi, "iv": o.iv,
-            "delta": o.delta, "gamma": o.gamma, "theta": o.theta, "vega": o.vega, "delayed": is_delayed(q)}
+            "delta": o.delta, "gamma": o.gamma, "theta": o.theta, "vega": o.vega, "delayed": is_delayed(q),
+            "delay_min": delay_minutes(q), "underlying": symbol}
 
 
 # ----------------------------------------------------------------------------- candles

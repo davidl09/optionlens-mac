@@ -37,10 +37,19 @@ export function withLiveOption(row: OptionRow, f: LiveFields | null, spot?: numb
   if (!f && spot == null) return row;
   const out: OptionRow = { ...row };
   if (f) {
-    for (const k of ["bid", "ask", "last", "volume", "oi", "iv", "delta", "gamma", "theta", "vega"] as const) if (has(f, k)) out[k] = f[k] as number;
+    for (const k of ["bid", "ask", "last", "volume", "oi"] as const) if (has(f, k)) out[k] = f[k] as number;
     out.mid = has(f, "mid") ? (f.mid as number) : out.bid !== null && out.ask !== null ? (out.bid + out.ask) / 2 : out.mid;
-    if (has(f, "iv") && f.source) out.iv_source = f.source;
-    if (has(f, "delta") && f.source) out.greeks_source = f.source;
+    if ("quote_ts" in f) {
+      // the engine's IV rule for this quote: IV / greeks of its own price (null: none, with the reason)
+      for (const k of ["iv", "delta", "gamma", "theta", "vega"] as const) out[k] = f[k] ?? null;
+      out.iv_source = (f.iv_source ?? null) as OptionRow["iv_source"];
+      out.greeks_source = (f.greeks_source ?? null) as OptionRow["greeks_source"];
+      out.iv_reason = f.iv_reason ?? null;
+    } else {
+      for (const k of ["iv", "delta", "gamma", "theta", "vega"] as const) if (has(f, k)) out[k] = f[k] as number;
+      if (has(f, "iv") && f.source) out.iv_source = f.source;
+      if (has(f, "delta") && f.source) out.greeks_source = f.source;
+    }
   }
   if (spot != null) out.itm = row.right === "C" ? row.strike < spot : row.strike > spot;
   return out;

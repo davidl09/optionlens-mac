@@ -351,8 +351,9 @@ It needs 60 days with both a stored IV30 and an HV20; until then it is blank wit
 
 ## Strategy calculator
 
-Symbol → Calculator prices a position of up to 8 option / stock legs on the stored chain (live mid / IV while quotes
-flow): P/L at expiry, at an evaluation date and today, breakevens, max profit / loss, probability of profit, expected
+Symbol → Calculator prices a position of up to 8 option / stock legs on the stored chain (live mid while quotes
+flow; every leg's IV is solved from its own price at the underlying price of that price's time — a delayed quote at
+the minute it was current — never the feed's IV field): P/L at expiry, at an evaluation date and today, breakevens, max profit / loss, probability of profit, expected
 value under IV and HV30, position greeks and vega per expiry. When the next earnings fall inside the position, the
 engine estimates the implied earnings move from the ATM term structure and values each leg through the IV crush: a
 leg's IV drops to its ex-earnings base after the reaction session (a note above the chart shows the move and the
@@ -362,7 +363,7 @@ from yours). When earnings fall before the first expiry, EV is taken under HV30 
 opened in the calculator shows the same max profit / loss, PoP and EV (at the chain's prices and time).
 
 Click a row of **Trade ideas** (or the Summary's top ideas, or a **Strategies** screener report) to open that exact
-strategy — its option legs and stock legs — in the symbol's calculator, priced at the live mid / IV. It replaces the
+strategy — its option legs and stock legs — in the symbol's calculator, priced at the live mid. It replaces the
 calculator's legs; a note offers **Undo** to bring the earlier legs back.
 
 ## Portfolio (read-only)

@@ -89,7 +89,7 @@ def _install_errors(app: FastAPI) -> None:
 
     @app.exception_handler(BadRequest)
     async def bad_request(_: Request, exc: BadRequest):
-        return _detail(422, str(exc), exc.code)
+        return _detail(422, str(exc), exc.code, getattr(exc, "extra", None))
 
     @app.exception_handler(RequestValidationError)
     async def invalid(_: Request, exc: RequestValidationError):

@@ -1,4 +1,6 @@
 import math
+
+import numpy as np
 from datetime import date, datetime
 
 import pytest
@@ -8,7 +10,7 @@ from optionlens.analytics.calendar import NY
 from optionlens.analytics.chain import ChainArrays
 from optionlens.models import ChainSnapshot, Quote
 
-from .helpers import contract, load_aapl_chain
+from .helpers import contract, given_ivs, load_aapl_chain
 
 NOW = datetime(2026, 1, 5, 12, 0, tzinfo=NY)
 
@@ -22,7 +24,7 @@ def aapl():
 def test_keys_exact(aapl):
     _, _, m = aapl
     assert set(m) == set(cm.METRIC_KEYS)
-    assert len(cm.METRIC_KEYS) == 32 and m["iv_computed"] is False   # the fixture chain has feed IVs
+    assert len(cm.METRIC_KEYS) == 32 and m["iv_computed"] is True    # the IV rule: solved from the quotes' prices
 
 
 def test_iv30_close_to_cboe(aapl):
@@ -42,7 +44,8 @@ def test_volume_oi_totals_equal_fixture_sums(aapl):
     assert m["put_volume"] == sum(int(o["volume"]) for o in opts if side(o) == "P")
     assert m["call_oi"] == sum(int(o["open_interest"]) for o in opts if side(o) == "C")
     assert m["put_oi"] == sum(int(o["open_interest"]) for o in opts if side(o) == "P")
-    nd = sum(o["volume"] * o["delta"] * 100 for o in opts)
+    ca = ChainArrays.from_snapshot(load_aapl_chain()[0])      # deltas of the IV rule's IVs (none without an IV)
+    nd = float(np.nansum(ca.volume * ca.delta * 100))
     assert m["net_delta_volume"] == pytest.approx(nd)
 
 
@@ -108,7 +111,7 @@ def _small_chain():
         contract(e2, 100, "C", 4.0, 4.4, iv=0.26, delta=0.52, volume=7, oi=70),
         contract(e2, 100, "P", 3.8, 4.2, iv=0.28, delta=-0.48, volume=3, oi=30, last=4.0),
     ]
-    return ChainArrays.from_contracts(rows, 101.0, NOW, symbol="TEST")
+    return given_ivs(ChainArrays.from_contracts(rows, 101.0, NOW, symbol="TEST"), rows)
 
 
 def test_small_chain_buckets_and_premium():

@@ -41,13 +41,12 @@ CONVENTIONS = """\
 - delayed: true = delayed market data (no real-time subscription for that class).
 - after_hours: the stored quote / chain / row was collected after its session closed (frozen closing data of that
   session: evening, weekend, before the open). It is that session's close, not a new trade.
-- iv_source: the chain source (e.g. ibkr, questrade), computed_mid (Black-Scholes from the bid/ask mid) or
-  computed_last (from a last trade of the session). greeks_source: the source, or computed (from the IV).
-  atm_iv_computed / iv_computed: a metric uses engine-computed IVs because the source gave none.
-- contracts_from_cache: the chain's contract list was a saved one (IBKR's contract server was down); quotes are
-  current, newly listed expiries may be missing.
-- optionable: true = a chain is stored, false = every chain source serving the symbol confirmed it lists no options,
-  null = not known yet (e.g. one source lists none, another has not answered).
+- IV rule: every IV is solved from a price (the bid/ask mid, else a last trade of the session) against the
+  underlying price at that price's time (a delayed quote: its own minute) — never a source's IV field next to a
+  price from another time. iv_source: computed_mid / computed_last (solved from that price), or the chain source
+  (e.g. ibkr, questrade) for a contract without any price (its feed IV as the fallback); null with no IV (a zero
+  bid, a price below intrinsic value, no underlying price then). greeks_source: computed (from the IV), or the
+  source with its feed IV. atm_iv_computed / iv_computed: true = solved from prices; false = only feed IVs.
 - IV30 and IV rank / percentile are of the latest stored value (iv30_asof); rank / percentile are null when that
   value is not from the last session.
 

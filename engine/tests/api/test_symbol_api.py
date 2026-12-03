@@ -101,7 +101,10 @@ def test_iv_surface(client):
     assert {c["value"] for c in vs["cells"][8] if c["reliable"]} == {0.0}      # the ATM row: zero
     m = get(client, f"{S}/iv-surface?rows=moneyness&mode=chg_1d")             # the prior EOD archive holds the same chain
     assert m["prior_date"] == "2026-11-18" and m["rows"][0] == -0.2
-    assert {c["value"] for r in m["cells"] for c in r if c["reliable"]} == {0.0}
+    # the same quotes a session earlier: the IV rule solves them with a day more to expiry, so beyond the first
+    # weeks the IVs barely move
+    later = [j for j, e in enumerate(m["expiries"]) if e["dte"] >= 21]
+    assert later and all(abs(r[j]["value"]) < 0.01 for r in m["cells"] for j in later if r[j]["reliable"])
     k = get(client, f"{S}/iv-surface?rows=strike")
     assert k["rows"] == sorted(k["rows"]) and all(abs(x / k["spot"] - 1) <= 0.2 for x in k["rows"])
     assert all(c["right"] == ("C" if c["strike"] >= k["spot"] else "P") for r in k["cells"] for c in r if c["osi"])

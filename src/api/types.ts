@@ -286,8 +286,11 @@ export interface OptionRow {
   source?: DataSource;
   /** When `last` traded (null = unknown: on a weekend snapshot it can be days old). */
   last_ts?: ISODateTime | null;
-  /** Where `iv` came from: the chain source, or computed by the engine from the mid / a current-session last (Black-Scholes). */
+  /** Where `iv` came from (the IV rule): solved by the engine from the mid / a current-session last (Black-Scholes, at
+   *  the underlying price of the quote's time), or the chain source's own IV for a contract without any price. */
   iv_source?: IvSource | null;
+  /** Why `iv` is null (a zero bid, a price below intrinsic value, no underlying price at the quote's time…). */
+  iv_reason?: string | null;
   /** Where delta/gamma/theta/vega came from: the chain source, or computed by the engine from `iv`. */
   greeks_source?: DataSource | "computed" | null;
 }
@@ -515,8 +518,9 @@ export interface Leg {
   kind: "stock" | "option";
   right?: Right; strike?: number; expiry?: ISODate;
   qty: number;                     // +long / -short; options in contracts (x100), stock in shares
-  price?: number | null;           // entry price per share/contract-unit; default mid
-  iv?: number | null;              // default contract IV
+  price?: number | null;           // entry price per share/contract-unit; default the stored mid
+  price_at?: string | null;        // when `price` was quoted (a delayed quote); default: the price is current
+  iv?: number | null;              // a pinned IV; default the IV rule (solved from the leg's price)
 }
 export interface CalcRequest {
   symbol: string; legs: Leg[];
@@ -542,6 +546,10 @@ export interface CalcLeg extends Leg {
   iv_eval: number | null; iv_expiry: number | null;   // vol used at the eval date / at expiry_used (incl. iv_shift); null: expired or stock
   iv_base?: number | null; base_floored?: boolean;    // calculator: the leg's ex-event IV when the crush applies to it; floored: hit the floor
   greeks: CalcGreeks;                                 // this leg's position greeks
+  /** The IV rule: where `iv` came from (your pinned IV, solved from the leg's price, or the feed's for a contract
+   *  without a price), the underlying price it was solved at and that price's quote time (delayed quotes). */
+  iv_from?: "user" | "price" | "source" | null; iv_spot?: number | null; iv_at?: ISODateTime | null;
+  iv_reason?: string | null;
 }
 export interface CalcResult {
   spot: number; asof: ISODateTime | null; legs: CalcLeg[];
