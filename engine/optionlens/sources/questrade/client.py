@@ -1,6 +1,8 @@
 """Questrade REST client: bearer auth from the TokenManager, the RateGate before every call, retries. Failures
 raise errors.QuestradeError, classified per errors.py:
 
+- a refusal of one security (code 1022, HTTP 401: not in the user's market data package, errors.py "entitlement")
+  fails that call only: no token refresh, no flag (source.py isolates the security in batch calls);
 - 401 (code 1017 "Access token is invalid"): the access token is dropped, refreshed once and the call retried; a
   second 401, any 403 (e.g. 1016 "out of allowed OAuth scopes") and codes 1014-1017: the token manager is told the
   source needs attention (TokenManager.flag: no further calls until a new token is pasted) and the call fails.
@@ -84,7 +86,7 @@ class QuestradeClient:
                 await self.sleep(BACKOFF_S * 2 ** (failures - 1))
                 continue
             self.gate.observe(r.headers, r.status_code)
-            if r.status_code == 401 and not reauthed:
+            if r.status_code == 401 and not reauthed and _error(url, r).kind == "auth":
                 self.tokens.invalidate(access)
                 reauthed = True
                 continue

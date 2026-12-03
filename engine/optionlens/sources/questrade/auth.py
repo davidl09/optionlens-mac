@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -27,6 +28,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from ...fileio import read_json, write_json_atomic
+from .errors import classify
 
 log = logging.getLogger(__name__)
 
@@ -96,6 +98,18 @@ class TokenStore:
             pass
 
 
+def _still_auth(reason: str | None, detail: str | None) -> bool:
+    """Whether a stored needs_attention flag (its `reason`, e.g. "401 code 1022 (…)", or the `detail` of an older
+    version, "… (HTTP 401 code 1022: …") is still an auth-class answer by errors.classify: a flag set by an answer
+    that is now classified per request (code 1022) is dropped on load. Unknown shapes are kept."""
+    text = f"{reason or ''} {detail or ''}"
+    code = re.search(r"\bcode (\d+)", text)
+    if code is None:
+        return True
+    status = re.search(r"(?:^|HTTP )(\d{3})\b", text.strip())
+    return classify(int(status.group(1)) if status else None, int(code.group(1))) == "auth"
+
+
 class TokenManager:
     """Access tokens from the stored refresh token (one refresh at a time: a refresh token works once)."""
 
@@ -110,6 +124,11 @@ class TokenManager:
         self.detail: str | None = rec.get("detail")
         self.refreshed_at: str | None = rec.get("refreshed_at")
         self.reason: str | None = rec.get("reason") if self.state == "needs_attention" else None
+        if self.state == "needs_attention" and not _still_auth(self.reason, self.detail):
+            log.warning("questrade: cleared the stored 'needs attention' state (%s): that answer refuses one "
+                        "security, not the token", self.reason or self.detail)
+            self.reason = None
+            self._record("connected", None)
 
     def unusable(self) -> str | None:
         """Why no call can be made now (not connected, token refused, waiting after a failed refresh), else None."""

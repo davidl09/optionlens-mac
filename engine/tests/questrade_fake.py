@@ -69,6 +69,10 @@ class FakeQuestrade:
                                        + fixture("accounts_positions_us.json")["positions"]}}
         self.balances = fixture("doc_accounts_balances.json")
         self.symbol_details = {s["symbolId"]: s for s in fixture("symbols_ids.json")["symbols"]}
+        # Securities outside the user's market data package: 401 code 1022 for any request that includes one — symbol /
+        # option ids (quotes, candles) or (underlyingId, "YYYY-MM-DD") option-quote filters.
+        self.not_in_package: set = set()
+        self.quotable = {1000: "XYZ"}   # markets/quotes answers these ids (XYZ: equity_quote)
 
     def http(self) -> httpx.AsyncClient:
         return httpx.AsyncClient(transport=httpx.MockTransport(self.handle))
@@ -88,6 +92,10 @@ class FakeQuestrade:
             return httpx.Response(401, json={"code": 1017, "message": "Access token is invalid"})
         if self.scope_denied:
             return httpx.Response(403, json={"code": 1016, "message": "Request is out of allowed OAuth scopes"})
+        if self.not_in_package & self._securities(request):
+            return httpx.Response(401, json={"code": 1022, "message": "You can't view quote information for this "
+                                             "security with your current market data package. Update your data "
+                                             "package in myQuestrade to get access."})
         h = self.headers
         if path.startswith("/v1/accounts"):
             return self._account(path, request.method)
@@ -109,7 +117,9 @@ class FakeQuestrade:
             if request.url.params.get("stream") == "true":
                 return httpx.Response(200, json={"streamPort": self.stream_port}, headers=h)
             ids = [int(i) for i in request.url.params.get("ids", "1000").split(",")]
-            return httpx.Response(200, json={"quotes": [self.equity_quote()] if 1000 in ids else []}, headers=h)
+            return httpx.Response(200, json={"quotes": [self.equity_quote() if i == 1000 else {
+                "symbol": self.quotable[i], "symbolId": i, "lastTradePrice": 50.0, "lastTradePriceTrHrs": 49.0}
+                for i in ids if i in self.quotable]}, headers=h)
         if path == "/v1/symbols/1000/options":
             return httpx.Response(200, json=_chain(), headers=h)
         if path == "/v1/markets/quotes/options" and request.method == "POST":
@@ -121,6 +131,20 @@ class FakeQuestrade:
         if path.startswith("/v1/markets/candles/"):
             return httpx.Response(200, json={"candles": self.candles(request.url.params)}, headers=h)
         return httpx.Response(404, json={"code": 1001, "message": "Invalid endpoint."})
+
+    @staticmethod
+    def _securities(request: httpx.Request) -> set:
+        """The securities a market-data request includes (see not_in_package)."""
+        path = request.url.path
+        if path == "/v1/markets/quotes":
+            return {int(i) for i in request.url.params.get("ids", "").split(",") if i}
+        if path.startswith("/v1/markets/candles/"):
+            return {int(path.rsplit("/", 1)[1])}
+        if path == "/v1/markets/quotes/options" and request.method == "POST":
+            body = json.loads(request.content)
+            return set(body.get("optionIds") or []) | {(f["underlyingId"], f["expiryDate"][:10])
+                                                       for f in body.get("filters") or []}
+        return set()
 
     def _account(self, path: str, method: str) -> httpx.Response:
         if method != "GET":

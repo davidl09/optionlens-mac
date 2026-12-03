@@ -831,7 +831,8 @@ The engine fetches option chains and underlying quotes itself from the user's Qu
 
 **Errors** (errors.py, client.py). Every failed call is a `QuestradeError` with a class and a grouping reason
 ("403 code 1016 (missing market-data permission)"):
-- *auth / permission*: HTTP 401 after the one token refresh, any 403, codes 1014-1017. Every further call would fail the
+- *auth / permission*: codes 1014-1017, or HTTP 401 (after the one token refresh) / 403 without a code. Every further
+  call would fail the
   same way, so the source **needs attention** at once (circuit breaker): state `needs_attention` (persisted with the
   token), the running sweep or refresh stops asking (at most the calls already in flight), nothing is retried, and no
   Questrade job runs — sweeps, fills, on-demand refreshes, the keep-alive — until a new token is saved. The detail says
@@ -840,7 +841,17 @@ The engine fetches option chains and underlying quotes itself from the user's Qu
   bridge's chain work resumes its full role (§6 "Splitting chain work").
 - *rate limit*: 429 / 1006: wait for the reset (Pacing), then retry.
 - *transient*: 5xx, timeouts, connection errors: client backoff, then the sweep's one retry pass.
-- *other* (e.g. 404 1019): that symbol fails; not retried.
+- *entitlement*: code 1022 (HTTP 401, not in the documented table: "You can't view quote information for this security
+  with your current market data package"). It refuses ONE security, never the token: no refresh, no needs attention.
+  Batch calls (`markets/quotes?ids=`, `markets/quotes/options` ids or filters) are split in halves until the refused
+  ids / expiry filters are isolated; those are remembered for the New York day (skipped by later calls), the rest is
+  quoted, and one log line names them ("questrade: not in your market data package: XYZ (code 1022); quoted the other
+  N"). A one-symbol call (the chain's underlying quote, candles) fails for that symbol only; a chain whose every
+  expiry is refused fails (never "no options"), so the bridge may serve it. Diagnostics only: the symbol's refresh
+  status ("Questrade: not included in your market data package"), `QuestradeStatus.not_in_package` and the Status
+  line. Live data leaves them out (a refused stream request: one snapshot isolates them, then the stream reopens
+  without them). A stored `needs_attention` set by a 1022 (before 0.1.49) is dropped when the engine starts.
+- *other* (e.g. 404 1019, or an unknown code with 401 / 403): that symbol fails; not retried.
 Failure reasons are counted per source over 24 h (jobs/source_health.py) and shown grouped: `QuestradeStatus.failures`
 (`[{reason, count}]`, top 3), the sweep detail ("failures: 1,141 × 403 code 1016 (missing market-data permission)")
 and the Status line. The IBKR source shows its own the same way (`BridgeStatus.failures`).

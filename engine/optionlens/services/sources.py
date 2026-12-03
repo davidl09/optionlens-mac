@@ -37,7 +37,8 @@ def questrade_status() -> dict:
     """GET /api/sources/questrade: state (disconnected | connected | expired | error | needs_attention), detail,
     last refresh, last chain served, last sweep, the top failure reasons of the last 24 h ([{reason, count}]), call
     pacing (calls in the last hour of the hourly budget, the API's remaining / reset), whether the last chain was
-    delayed, the last token check (verification), the sweep shape, and the account access of the Portfolio page
+    delayed, what Questrade refused today as not in the market data package (`not_in_package`), the last token check
+    (verification), the sweep shape, and the account access of the Portfolio page
     (`account_access` {state, detail}: ok | needs_permission | error | not_connected | disabled | waiting)."""
     src = _questrade()
     at, detail = _last_sweep(src.name)
@@ -54,6 +55,8 @@ def _summary(st: dict) -> str:
         parts.append("delayed data" if st["delayed"] else "real-time data")
     if st["failures"]:
         parts.append(f"failures (24 h): {source_health.format_failures(st['failures'])}")
+    if st["not_in_package"]:
+        parts.append(f"not included in your market data package: {', '.join(st['not_in_package'])}")
     parts.append(f"{st['calls_last_hour']:,}/{st['hour_budget']:,} calls this hour"
                  + (f" (Questrade reports {st['remaining']:,} left)" if st["remaining"] is not None else ""))
     if st["last_sweep_detail"]:

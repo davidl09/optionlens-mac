@@ -144,7 +144,10 @@ async def _fetch(sym: str, src: chain_source.ChainSource, r: Round, expiry: date
         a = Attempt("unavailable", _now(), f"{label(src.name)} does not list {sym}")
     except FetchError as e:
         reason = chains.failure_reason(e)
-        a = Attempt("failed", _now(), getattr(e, "attention", None) or reason, reason=reason)
+        if getattr(e, "kind", None) == "entitlement":   # the source may not quote it (not in the user's data package)
+            a = Attempt("unavailable", _now(), f"{label(src.name)}: {getattr(e, 'meaning', reason)}", reason=reason)
+        else:
+            a = Attempt("failed", _now(), getattr(e, "attention", None) or reason, reason=reason)
     except Exception as e:  # noqa: BLE001 - reported, never raised into the loop
         log.exception("refresh %s%s from %s failed", sym, f" {expiry}" if expiry else "", src.name)
         a = Attempt("failed", _now(), chains.failure_reason(e), reason=chains.failure_reason(e))

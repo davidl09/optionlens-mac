@@ -146,6 +146,8 @@ export interface QuestradeStatus {
   last_chain_at: ISODateTime | null; last_sweep_at: ISODateTime | null; last_sweep_detail: string | null;
   /** Most frequent failure reasons of the last 24 h, most frequent first (at most 3). */
   failures: FailureCount[];
+  /** Symbols / option expiries Questrade refused today as not in the user's market data package (code 1022; other sources may serve them). */
+  not_in_package: string[];
   /** The one market-data call made right after a token was saved ("Token OK: market data permitted" or what failed). */
   verification: { ok: boolean; message: string; at: ISODateTime } | null;
   /** The Portfolio's account access (INTEGRATION.md §11): needs_permission = the app lacks "Retrieve balances,

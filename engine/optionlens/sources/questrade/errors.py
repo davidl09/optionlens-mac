@@ -10,12 +10,21 @@ Error table of questrade.com/api/documentation/error-handling (read 2026-11-22),
 403 1016 Request is out-of-allowed OAuth scopes · 401 1017 Access token is invalid · 404 1018 Account number not found ·
 404 1019 Symbol not found · 404 1020 Order not found · 500 1021 Unexpected error (with undefined handling).
 
-Classes (what the engine does):
-- "auth": HTTP 401 (after one token refresh) or 403, or codes 1014-1017. Every further call would fail the same way:
+Not in that table, observed (2026-12-03): 401 1022 "You can't view quote information for this security with your
+current market data package": a refusal of ONE security (a quote, option-quote filter or candles request), not of the
+token — calls without that security keep working.
+
+Classes (what the engine does), from CODES (the code decides; the HTTP status only when there is no known code):
+- "auth": codes 1014-1017, or HTTP 401 / 403 without a code. Every further call would fail the same way:
   the source "needs attention" (sweeps and on-demand refreshes stop at once) until a new token is pasted.
+- "entitlement": code 1022 (whatever the status): the security is not in the user's market data package. Batch
+  calls isolate it (source.py, Uncovered) and quote the rest; that symbol fails alone, never the source.
 - "rate": HTTP 429 / code 1006: wait for the limit's reset (ratelimit.RateGate), then retry.
 - "transient": 5xx, timeouts, connection errors: retried (client backoff, then the sweep's retry pass).
-- "other": the request itself was refused (e.g. 404 1019): that symbol fails, nothing is retried.
+- "other": the request itself was refused (e.g. 404 1019): that symbol fails, nothing is retried. Also any code not
+  in CODES with HTTP 401 / 403: only the documented token codes stop the source.
+Audit of 401 / 403 answers: the documented ones are 1014 (401), 1016 (403) and 1017 (401), all token-level; 1022 (401)
+is request-level; every other documented code comes with a 4xx / 5xx other than 401 / 403.
 """
 from __future__ import annotations
 
@@ -23,21 +32,23 @@ from typing import Literal
 
 from ...net import FetchError
 
-Kind = Literal["auth", "rate", "transient", "other"]
+Kind = Literal["auth", "entitlement", "rate", "transient", "other"]
 
-AUTH_CODES = frozenset({1014, 1015, 1016, 1017})
-RATE_CODE = 1006
-
-# Short meaning of a code, for grouped failure reasons ("403 code 1016 (missing market-data permission)").
-MEANING = {
-    1001: "invalid endpoint", 1002: "invalid argument", 1003: "argument too long", 1004: "missing argument",
-    1005: "request too long", 1006: "rate limit exceeded", 1007: "Questrade business error",
-    1008: "Questrade technical error", 1009: "Questrade unexpected error", 1010: "invalid response from Questrade",
-    1011: "Questrade timed out", 1012: "method not supported", 1013: "not JSON",
-    1014: "missing authorization header", 1015: "malformed authorization header",
-    1016: "missing market-data permission", 1017: "access token invalid", 1018: "account not found",
-    1019: "symbol not found", 1020: "order not found", 1021: "Questrade unexpected error",
+# The one classification table: code -> (short meaning, for grouped failure reasons, e.g. "403 code 1016 (missing
+# market-data permission)"; class).
+CODES: dict[int, tuple[str, Kind]] = {
+    1001: ("invalid endpoint", "other"), 1002: ("invalid argument", "other"), 1003: ("argument too long", "other"),
+    1004: ("missing argument", "other"), 1005: ("request too long", "other"), 1006: ("rate limit exceeded", "rate"),
+    1007: ("Questrade business error", "transient"), 1008: ("Questrade technical error", "transient"),
+    1009: ("Questrade unexpected error", "transient"), 1010: ("invalid response from Questrade", "transient"),
+    1011: ("Questrade timed out", "transient"), 1012: ("method not supported", "other"), 1013: ("not JSON", "other"),
+    1014: ("missing authorization header", "auth"), 1015: ("malformed authorization header", "auth"),
+    1016: ("missing market-data permission", "auth"), 1017: ("access token invalid", "auth"),
+    1018: ("account not found", "other"), 1019: ("symbol not found", "other"), 1020: ("order not found", "other"),
+    1021: ("Questrade unexpected error", "transient"),
+    1022: ("not included in your market data package", "entitlement"),
 }
+NOT_IN_PACKAGE = 1022
 
 NEW_TOKEN = "generate a new manual token in Questrade's API Centre and paste it here."
 # What the user has to do, per auth code (shown as the source's status and in refresh results).
@@ -64,9 +75,11 @@ def scope_missing(status: int | None, code: int | None) -> bool:
 
 
 def classify(status: int | None, code: int | None) -> Kind:
-    if status in (401, 403) or code in AUTH_CODES:
-        return "auth"
-    if status == 429 or code == RATE_CODE:
+    if code in CODES:
+        return CODES[code][1]
+    if status in (401, 403):
+        return "auth" if code is None else "other"   # an unknown code: a refused request, not the token
+    if status == 429:
         return "rate"
     if status is None or status >= 500:
         return "transient"
@@ -78,7 +91,7 @@ def reason(status: int | None, code: int | None, message: str | None = None) -> 
     head = f"{status}" if status is not None else "no response"
     if code is not None:
         head += f" code {code}"
-    meaning = MEANING.get(code) if code is not None else None
+    meaning = CODES[code][0] if code in CODES else None
     meaning = meaning or (message or "").strip().rstrip(".") or None
     return f"{head} ({meaning})" if meaning else head
 
@@ -103,6 +116,11 @@ class QuestradeError(FetchError):
         self.code, self.message = code, message
         self.kind: Kind = kind or classify(status, code)
         self.reason = reason_text or reason(status, code, message)
+
+    @property
+    def meaning(self) -> str:
+        """The code's short meaning (e.g. "not included in your market data package"), else the reason."""
+        return CODES[self.code][0] if self.code in CODES else self.reason
 
     @property
     def attention(self) -> str | None:

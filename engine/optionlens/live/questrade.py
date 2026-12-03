@@ -15,6 +15,10 @@ Two modes (the user's setting, live/mode.py; switchable at runtime with set_mode
   after STREAM_RETRY_S. Questrade documents that L1 streaming through
   the API freezes the market data of any other IQ platform the user has open at the same time: hence opt-in.
 
+Securities outside the user's market data package (Questrade code 1022) never stop live data: polling leaves them out
+(QuestradeSource.quotes / contract_quotes isolate them), and a stream request refused for them is followed by one such
+snapshot, then the stream is reopened without them.
+
 Ids: underlying symbolIds from the source's cache (symbols/search once per symbol), option symbolIds from the chain
 structure (symbols/:id/options once per underlying per New York day). Quotes map like the sweeps' (mapping.live_quote /
 live_option); stream messages are merged per symbolId first (they may carry only changed fields).
@@ -33,7 +37,7 @@ from typing import Awaitable, Callable, Iterable, Mapping, Sequence, TypeVar
 from ..sources.chain_source import NotListed
 from ..sources.questrade.auth import TokenError
 from ..sources.questrade.errors import QuestradeError
-from ..sources.questrade.mapping import Listed, live_option, live_quote, option_quotes
+from ..sources.questrade.mapping import Listed, live_option, live_quote
 from .mode import MODES, Mode
 from ..analytics.markets import MARKETS
 from .session import session_at
@@ -124,6 +128,7 @@ class QuestradeLive:
         self._conn: Conn | None = None
         self._msg_at: deque[float] = deque()
         self._raw: dict[int, dict] = {}
+        self._stream_names: dict[int, str] = {}   # id -> symbol / OSI of the current stream plan (log lines)
 
     # ------------------------------------------------------------------ Driver contract (live/hub.py)
     def usable(self) -> str | None:
@@ -269,15 +274,13 @@ class QuestradeLive:
         sids = await self._symbol_ids(w.symbols)
         prev = await self._prev_closes(sids)
         sym_of = {sid: s for s, sid in sids.items()}
-        for chunk in chunks(sorted(sym_of)):
-            payload = await self.source.api.get("markets/quotes", {"ids": ",".join(map(str, chunk))})
-            calls += 1
-            self._equity(list(payload.get("quotes") or []), sym_of, prev)
+        if sym_of:
+            self._equity(await self.source.quotes(sym_of), sym_of, prev)
+            calls += len(chunks(sorted(sym_of)))
         opt = await self._option_ids(w.contracts)
-        for chunk in chunks(sorted(opt)):
-            payload = await self.source.api.post("markets/quotes/options", {"optionIds": chunk})
-            calls += 1
-            self._options(list(option_quotes(payload).values()), opt)
+        if opt:
+            self._options(await self.source.contract_quotes({qid: hit[0] for qid, hit in opt.items()}), opt)
+            calls += len(chunks(sorted(opt)))
         return calls
 
     async def _wait_change(self, timeout: float) -> bool:
@@ -352,7 +355,7 @@ class QuestradeLive:
             try:
                 await self._streamer().run(subs, on_quotes, opened, lambda: self._message(conn), silent_s)
             except QuestradeError as e:
-                if e.kind == "auth":
+                if e.kind in ("auth", "entitlement"):   # entitlement: _stream_session drops the refused ids
                     raise
                 raise _FallBack("handshake failed", f"stream request: {e.reason}") from e
             except TokenError as e:
@@ -375,7 +378,9 @@ class QuestradeLive:
         sids = await self._symbol_ids(w.symbols)
         prev = await self._prev_closes(sids)
         opt = await self._option_ids(w.contracts)
-        sym_of = {sid: s for s, sid in sids.items()}
+        sym_of = {sid: s for s, sid in sids.items() if sid not in self.source.uncovered}   # not in the data package
+        opt = {qid: hit for qid, hit in opt.items() if qid not in self.source.uncovered}
+        self._stream_names = {**sym_of, **{qid: hit[0] for qid, hit in opt.items()}}
         subs: dict[Kind, tuple[int, ...]] = {}
         if sym_of:
             subs["equity"] = tuple(sorted(sym_of))
@@ -388,6 +393,20 @@ class QuestradeLive:
             else:
                 self._options(quotes, opt)
         return subs, on_quotes
+
+    async def _isolate(self, subs: Mapping[Kind, Sequence[int]]) -> bool:
+        """A stream request of `subs` was refused as not in the market data package (code 1022): one snapshot of the
+        same ids isolates and remembers the refused ones (the stream plan leaves them out). Whether any was found."""
+        def named(kind: Kind) -> dict[int, str]:
+            return {i: self._stream_names.get(i, str(i)) for i in subs.get(kind, ())}
+        try:
+            await self.source.quotes(named("equity"))
+            await self.source.contract_quotes(named("option"))
+        except QuestradeError as e:
+            if e.kind == "auth":
+                raise
+            return False
+        return any(i in self.source.uncovered for ids in subs.values() for i in ids)
 
     async def _stream_session(self) -> None:
         """The one stream of the wanted set while streaming is on. A changed set (after STREAM_DEBOUNCE_S) reopens it:
@@ -438,8 +457,13 @@ class QuestradeLive:
                 changed.cancel()
                 await asyncio.gather(changed, return_exceptions=True)
                 e = running[1].exception()
+                streamed = running[0]
                 running = None
                 self._conn = None
+                if isinstance(e, QuestradeError) and e.kind == "entitlement":
+                    if await self._isolate(streamed):
+                        continue                    # reopened without the ids outside the market data package
+                    e = _FallBack("handshake failed", f"stream request: {e.reason}")
                 if isinstance(e, _FallBack):
                     self._fall_back(e)
                     return

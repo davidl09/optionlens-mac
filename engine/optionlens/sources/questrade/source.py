@@ -23,6 +23,11 @@ Daily bars of Canadian listings (fetch_daily; Nasdaq does not cover them):
   GET v1/markets/candles/:id        interval OneDay, the same MAX_CANDLES limit and continuation. Not documented:
                                     how far back daily candles go and whether they are split / dividend adjusted
                                     (stored as returned; the weekly refresh replaces the history when it changes)
+Securities outside the user's market data package (code 1022, errors.py "entitlement"): a batch call (markets/quotes
+of many ids, markets/quotes/options of many ids or filters) refused with 1022 is split in halves until the refused
+ids / filters are isolated (isolate); they are remembered for the New York day (Uncovered: the package may change),
+skipped by later calls, and one log line names them ("questrade: not in your market data package: …"). A one-symbol
+call (the chain's underlying quote, candles) fails for that symbol only.
 Intraday bars (fetch_candles):
   GET v1/markets/candles/:id        OHLCV candles of startTime..endTime at `interval`; at most MAX_CANDLES per
                                     response ("This call is limited to returning 2,000 candlesticks in a single
@@ -35,7 +40,7 @@ import dataclasses
 import logging
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
-from typing import Callable
+from typing import Awaitable, Callable, Hashable, Mapping, TypeVar
 
 import httpx
 
@@ -50,13 +55,15 @@ from ..chain_source import NotListed
 from ..osi import format_osi
 from .auth import TokenError, TokenManager, TokenStore
 from .client import QuestradeClient
-from .errors import QuestradeError
+from .errors import NOT_IN_PACKAGE, QuestradeError
 from .mapping import (CANDLE_INTERVAL, DAILY_INTERVAL, Listed, SymbolInfo, candle_time, candles, current_dividend,
                       daily_bars, extended_quote, fundamentals, listed_contracts, option_filters, option_quotes,
                       listings, parse_quote, snapshot, symbol_info)
 from .ratelimit import RateGate
 
 log = logging.getLogger(__name__)
+T = TypeVar("T")
+R = TypeVar("R")
 
 NAME = "questrade"
 NEGATIVE_TTL = timedelta(days=7)
@@ -107,6 +114,53 @@ class SymbolIds:
             log.warning("questrade: could not save the symbol id cache: %s", e)
 
 
+async def isolate(items: list[T], call: Callable[[list[T]], Awaitable[R]]
+                  ) -> tuple[list[R], list[T], QuestradeError | None]:
+    """call(items); when Questrade refuses it as not in the market data package (code 1022), each half again, down
+    to single items: (the answers, the refused items, a 1022 error or None). Every other error is raised."""
+    try:
+        return [await call(items)], [], None
+    except QuestradeError as e:
+        if e.kind != "entitlement":
+            raise
+        if len(items) <= 1:
+            return [], list(items), e
+        mid = len(items) // 2
+        a, ra, ea = await isolate(items[:mid], call)
+        b, rb, eb = await isolate(items[mid:], call)
+        return a + b, ra + rb, ea or eb
+
+
+class Uncovered:
+    """What Questrade refused with code 1022 (not in the user's market data package) on a New York day: keys (symbol
+    ids, option ids, (underlyingId, expiryDate) filters) and their names (symbols, OSI; for diagnostics). Kept for
+    that day only: the user may change the package."""
+
+    def __init__(self) -> None:
+        self._day: date | None = None
+        self._names: dict[Hashable, str] = {}
+
+    def _today(self) -> dict[Hashable, str]:
+        today = now_ny().date()
+        if self._day != today:
+            self._day, self._names = today, {}
+        return self._names
+
+    def __contains__(self, key: Hashable) -> bool:
+        return key in self._today()
+
+    def add(self, key: Hashable, name: str) -> None:
+        self._today()[key] = name
+
+    def names(self) -> list[str]:
+        return sorted(set(self._today().values()))
+
+    @staticmethod
+    def error(name: str) -> QuestradeError:
+        """The error of a call skipped because `name` was refused earlier today."""
+        return QuestradeError(f"questrade:{name}", 401, NOT_IN_PACKAGE, "refused earlier today")
+
+
 class QuestradeSource:
     name = NAME
 
@@ -120,6 +174,7 @@ class QuestradeSource:
         self._info: dict[str, tuple[date, SymbolInfo]] = {}
         self._option_ids: dict[str, tuple[date, dict[str, tuple[int, Listed]]]] = {}
         self._probed: dict[str, date] = {}   # symbol -> the New York day its other listings were last tried
+        self.uncovered = Uncovered()
         self.last_delayed: bool | None = None
         self.verification: dict | None = None   # result of the check after a token was saved (verify)
 
@@ -135,9 +190,10 @@ class QuestradeSource:
         return self.tokens.reason if self.tokens.state == "needs_attention" else None
 
     def status(self) -> dict:
-        """Connection state, call pacing, whether the last chain was delayed and the last token check (never a
-        token)."""
+        """Connection state, call pacing, whether the last chain was delayed, the securities refused today as not in
+        the market data package (names) and the last token check (never a token)."""
         return {**self.tokens.status(), **self.gate.stats(), "delayed": self.last_delayed,
+                "not_in_package": self.uncovered.names(),
                 "expiries": self.expiries, "moneyness": self.moneyness, "verification": self.verification}
 
     async def verify(self) -> dict:
@@ -192,20 +248,60 @@ class QuestradeSource:
 
     async def fetch_extended(self, symbols: list[str]) -> list[ExtendedQuote]:
         """Level 1 quotes of the `symbols` whose Questrade id is cached (the sweeps searched them; no searches here),
-        MAX_IDS per call. Raises QuestradeError."""
+        MAX_IDS per call; securities outside the market data package are left out (quotes). Raises QuestradeError."""
         now = datetime.now(timezone.utc)
         ids = {sid: s for s in symbols if type(sid := self.ids.get(s, now)) is int}   # not None / False (bool)
-        out: list[ExtendedQuote] = []
-        order = sorted(ids)
-        for i in range(0, len(order), MAX_IDS):
-            chunk = order[i:i + MAX_IDS]
-            payload = await self.api.get("markets/quotes", {"ids": ",".join(map(str, chunk))})
-            at = datetime.now(timezone.utc)
-            for q in payload.get("quotes") or []:
-                sym = ids.get(int(q.get("symbolId", -1)))
-                if sym is not None:
-                    out.append(extended_quote(q, sym, at))
+        at = datetime.now(timezone.utc)
+        return [extended_quote(q, ids[sid], at) for q in await self.quotes(ids)
+                if (sid := int(q.get("symbolId", -1))) in ids]
+
+    async def quotes(self, names: Mapping[int, str]) -> list[dict]:
+        """Level 1 quotes (GET markets/quotes) of the symbol ids `names` ({symbolId: symbol}), MAX_IDS per call; ids
+        outside the market data package are isolated and skipped (_batched). Raises QuestradeError."""
+        async def call(chunk: list[int]) -> list[dict]:
+            return (await self.api.get("markets/quotes", {"ids": ",".join(map(str, chunk))})).get("quotes") or []
+        return [q for got in await self._batched(names, call) for q in got]
+
+    async def contract_quotes(self, names: Mapping[int, str]) -> list[dict]:
+        """Option quotes (POST markets/quotes/options {"optionIds"}) of the option ids `names` ({id: OSI}), MAX_IDS per
+        call; ids outside the market data package are isolated and skipped (_batched). Raises QuestradeError."""
+        async def call(chunk: list[int]) -> list[dict]:
+            return list(option_quotes(await self.api.post("markets/quotes/options", {"optionIds": chunk})).values())
+        return [q for got in await self._batched(names, call) for q in got]
+
+    async def _batched(self, names: Mapping[Hashable, str], call: Callable[[list], Awaitable[R]]) -> list[R]:
+        """call() per MAX_IDS of the keys of `names` not refused earlier today; keys refused now (code 1022) are
+        isolated, remembered and named in one log line."""
+        keys = sorted((k for k in names if k not in self.uncovered), key=str)
+        out: list[R] = []
+        refused: list[Hashable] = []
+        for i in range(0, len(keys), MAX_IDS):
+            got, bad, _ = await isolate(keys[i:i + MAX_IDS], call)
+            out += got
+            refused += bad
+        self._refused(refused, names, f"quoted the other {len(keys) - len(refused)}")
         return out
+
+    async def _single(self, sid: int, symbol: str, call: Callable[[], Awaitable[R]]) -> R:
+        """call() for one security (`sid`, `symbol`): skipped when refused as not in the market data package earlier
+        today; a refusal now is remembered and logged. Raises QuestradeError."""
+        if sid in self.uncovered:
+            raise self.uncovered.error(symbol)
+        try:
+            return await call()
+        except QuestradeError as e:
+            if e.kind == "entitlement":
+                self._refused([sid], {sid: symbol}, "that symbol only")
+            raise
+
+    def _refused(self, keys: list[Hashable], names: Mapping[Hashable, str], rest: str) -> None:
+        """Remember `keys` as not in the market data package today; one log line names them."""
+        if not keys:
+            return
+        for k in keys:
+            self.uncovered.add(k, names[k])
+        log.warning("questrade: not in your market data package: %s (code %d); %s",
+                    ", ".join(sorted({names[k] for k in keys})), NOT_IN_PACKAGE, rest)
 
     async def option_ids(self, symbol: str) -> dict[str, tuple[int, Listed]]:
         """{OSI: (option symbolId, Listed)} of the standard contracts Questrade lists for `symbol` (symbols/:id/options
@@ -283,7 +379,8 @@ class QuestradeSource:
         ±`moneyness` in one markets/quotes/options request; the snapshot carries every listed expiry."""
         today = now_ny().date()
         sid, info, (expiries, listed) = await self._optioned_listing(symbol, await self.symbol_id(symbol), today)
-        quotes = (await self.api.get("markets/quotes", {"ids": str(sid)})).get("quotes") or []
+        quotes = (await self._single(sid, symbol, lambda: self.api.get("markets/quotes", {"ids": str(sid)}))
+                  ).get("quotes") or []
         fetched = datetime.now(timezone.utc)
         if not quotes:
             raise FetchError(f"questrade:markets/quotes/{sid}", None, f"no quote for {symbol}")
@@ -298,10 +395,31 @@ class QuestradeSource:
         picks = set(choose(open_expiries))
         contracts = [c for c in listed.values() if c.expiry in picks and lo <= c.strike <= hi]
         filters = option_filters(sid, [expiries[d] for d in sorted(picks)], lo, hi)
-        oq = option_quotes(await self.api.post("markets/quotes/options", {"filters": filters})) if filters else {}
+        oq, refused = await self._option_filters(symbol, filters)
+        contracts = [c for c in contracts if expiries[c.expiry] not in refused]
         snap = dataclasses.replace(snapshot(quote, contracts, oq, fetched), listed_expiries=tuple(open_expiries))
         self.last_delayed = snap.delayed
         return snap
+
+    async def _option_filters(self, symbol: str, filters: list[dict]) -> tuple[dict[int, dict], set[str]]:
+        """POST markets/quotes/options of `filters` (one per expiry) in one request: ({option id: quote}, the
+        expiryDates refused as not in the market data package, isolated per filter; remembered for the day). Raises
+        QuestradeError (1022 too when every filter is refused: no option of `symbol` can be quoted)."""
+        def key(f: dict) -> tuple[int, str]:
+            return f["underlyingId"], f["expiryDate"]
+        names = {key(f): f"{symbol} options {f['expiryDate'][:10]}" for f in filters}
+        asked = [f for f in filters if key(f) not in self.uncovered]
+        if filters and not asked:
+            raise self.uncovered.error(f"{symbol} options")
+        answers, bad, err = await isolate(
+            asked, lambda fs: self.api.post("markets/quotes/options", {"filters": fs})) if asked else ([], [], None)
+        self._refused([key(f) for f in bad], names, f"quoted the other {len(asked) - len(bad)} expiries of {symbol}")
+        if asked and len(bad) == len(asked) and err is not None:
+            raise err
+        oq: dict[int, dict] = {}
+        for a in answers:
+            oq.update(option_quotes(a))
+        return oq, {f["expiryDate"] for f in filters if key(f) in self.uncovered}
 
     async def fetch_candles(self, symbol: str, interval: str, start: datetime, end: datetime) -> list[IntradayBar]:
         """Candles of `symbol` starting in [start, end] (every hour Questrade has), ascending. One request per
@@ -312,8 +430,8 @@ class QuestradeSource:
         out: dict[datetime, IntradayBar] = {}
         for a, b in intraday.request_windows((start, end), interval, MAX_CANDLES, market_of(symbol).code):
             while a < b:
-                got = candles(await self.api.get(f"markets/candles/{sid}", {
-                    "startTime": candle_time(a), "endTime": candle_time(b), "interval": CANDLE_INTERVAL[interval]}))
+                got = candles(await self._single(sid, symbol, lambda: self.api.get(f"markets/candles/{sid}", {
+                    "startTime": candle_time(a), "endTime": candle_time(b), "interval": CANDLE_INTERVAL[interval]})))
                 _log_fetch(symbol, interval, b, got)
                 out.update((c.ts, c) for c in got if start <= c.ts <= end)
                 if len(got) < MAX_CANDLES:
@@ -328,8 +446,8 @@ class QuestradeSource:
         a, b = datetime.combine(start, time(0), NY), datetime.combine(end, time(23, 59, 59), NY)
         out: dict[date, Bar] = {}
         while a <= b:
-            payload = await self.api.get(f"markets/candles/{sid}", {
-                "startTime": candle_time(a), "endTime": candle_time(b), "interval": DAILY_INTERVAL})
+            payload = await self._single(sid, symbol, lambda: self.api.get(f"markets/candles/{sid}", {
+                "startTime": candle_time(a), "endTime": candle_time(b), "interval": DAILY_INTERVAL}))
             got = daily_bars(payload, symbol)
             out.update((x.date, x) for x in got if start <= x.date <= end)
             if len(payload.get("candles") or []) < MAX_CANDLES or not got:
