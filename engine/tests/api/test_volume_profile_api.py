@@ -7,6 +7,7 @@ from datetime import datetime, time, timedelta
 import pytest
 
 from optionlens.analytics.calendar import NY, is_early_close, prev_trading_day
+from optionlens.analytics.sessions import trade_date
 from optionlens.services import intraday as intraday_svc
 
 from .tsschema import load_types, mismatches
@@ -33,7 +34,9 @@ def test_intraday_profile_from_bars_the_bridge_pushed(client):
     schema = load_types().parse("VolumeProfile")
     body = client.get("/api/symbol/DELL/volume-profile?range=1d").json()
     assert mismatches(body, schema) == [] and body["interval"] == "1m" and body["bins"] == [] and body["missing"]
-    day = datetime.fromisoformat(body["missing"][0]["start"]).astimezone(NY).date()
+    # the window's trade date: its end's (the window starts at the overnight session, 21:00 ET the day before)
+    today = trade_date(datetime.fromisoformat(body["missing"][0]["end"]))
+    day = today
     if datetime.fromisoformat(body["missing"][0]["end"]).astimezone(NY).time() < time(10, 30):
         day = prev_trading_day(day)                    # (before 10:30 ET: the bars are pushed for the day before)
     while is_early_close(day):
@@ -48,7 +51,7 @@ def test_intraday_profile_from_bars_the_bridge_pushed(client):
     push = {"source": "ibkr", "symbol": "DELL", "interval": "1m", "delayed": None,
             "spans": [{"start": start, "end": end}], "bars": bars}
     assert client.post("/api/ingest/intraday-bars", json=push).status_code == 200
-    rng = "1d" if day == datetime.fromisoformat(body["missing"][0]["start"]).astimezone(NY).date() else "5d"
+    rng = "1d" if day == today else "5d"
     body = client.get(f"/api/symbol/DELL/volume-profile?range={rng}").json()
     assert mismatches(body, schema) == [] and body["sources"] == ["ibkr"] and body["bars"] == 60
     assert body["total_volume"] == 59 * 10 + 10_000 and body["bins"][0]["low"] == 50 and body["bins"][-1]["high"] == 55
