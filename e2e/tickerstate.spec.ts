@@ -30,14 +30,17 @@ function requests(page: Page, part: string): string[] {
   return out;
 }
 
-test("Chart: range, interval, extended hours and SMAs are kept per ticker", async ({ page }) => {
+test("Chart: range, interval, SMA, VWAP, volume profile and gamma chips are kept per ticker", async ({ page }) => {
   const errors = await mockEngine(page);
   const bars = requests(page, "/bars");
   await page.goto("/s/AAPL/chart?range=5d");
   await radio(page, "Interval", "15m").click();
-  await chip(page, "Extended hours").click();
+  await expect(chip(page, "Extended hours")).toHaveCount(0);
   await chip(page, "SMA 20").click();
   await chip(page, "SMA 200").click();
+  await chip(page, "VWAP").click();
+  await chip(page, "Volume profile").click();
+  await chip(page, "Gamma levels").click();
   await expect(chip(page, "SMA 20")).toHaveClass(/\bon\b/);
   await expect(page.locator(".chart-summary")).toHaveAttribute("data-bars", String(4 * 64 + 47));
 
@@ -45,21 +48,25 @@ test("Chart: range, interval, extended hours and SMAs are kept per ticker", asyn
   await expect(page.getByText("Ranked by edge (EV under HV ÷ risk)")).toBeVisible();
   const before = bars.length;
   await tab(page, "Chart");
-  await expect(page).toHaveURL(/\/s\/AAPL\/chart\?range=5d&interval=15m&ext=1$/);
+  await expect(page).toHaveURL(/\/s\/AAPL\/chart\?range=5d&interval=15m$/);
   await expectChecked(page, "Range", "5D");
   await expectChecked(page, "Interval", "15m");
-  await expect(chip(page, "Extended hours")).toHaveClass(/\bon\b/);
+  await expect(chip(page, "VWAP")).not.toHaveClass(/\bon\b/);
+  await expect(chip(page, "Volume profile")).toHaveClass(/\bon\b/);
+  await expect(chip(page, "Gamma levels")).toHaveClass(/\bon\b/);
+  await expect(chip(page, "Gamma exposure")).not.toHaveClass(/\bon\b/);
   await expect(chip(page, "SMA 20")).toHaveClass(/\bon\b/);
   await expect(chip(page, "SMA 50")).toHaveClass(/\bon\b/);
   await expect(chip(page, "SMA 200")).not.toHaveClass(/\bon\b/);
   await expect(page.locator(".chart-summary")).toHaveAttribute("data-bars", String(4 * 64 + 47));
   // restored before the tab mounted: only the remembered bars were asked for, never the default 1Y daily ones
-  expect(bars.slice(before)).toEqual(["/api/symbol/AAPL/bars?interval=15m&range=5d&extended=1"]);
+  expect(bars.slice(before)).toEqual(["/api/symbol/AAPL/bars?interval=15m&range=5d"]);
   expect(bars.some((b) => b.endsWith("/bars?range=1y"))).toBe(false);
 
   await otherSymbol(page, "MSFT", "Chart");
   await expect(page).toHaveURL(/\/s\/MSFT\/chart$/);
   await expectChecked(page, "Range", "1Y");
+  await expect(chip(page, "Gamma levels")).not.toHaveClass(/\bon\b/);
   await expect(chip(page, "SMA 20")).not.toHaveClass(/\bon\b/);
   await expect(chip(page, "SMA 50")).toHaveClass(/\bon\b/);
   await expect(chip(page, "SMA 200")).toHaveClass(/\bon\b/);

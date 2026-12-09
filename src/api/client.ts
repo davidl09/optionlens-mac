@@ -223,12 +223,13 @@ export const api = {
   summary: (s: string) => get<SymbolSummary>(`${sym(s)}/summary`),
   keyStats: (s: string) => get<KeyStats>(`${sym(s)}/key-stats`),
   bars: (s: string, range: string) => get<Bar[]>(`${sym(s)}/bars${qs({ range })}`),
-  /** Not cached: the engine fetches the missing spans and serves the newest bars on every call. */
-  intradayBars: (s: string, interval: IntradayInterval, range: IntradayRange, extended: boolean) =>
-    get<IntradayBars>(`${sym(s)}/bars${qs({ interval, range, extended: extended ? 1 : 0 })}`, 0),
-  /** Not cached, like intradayBars (live-built bars included). */
-  volumeProfile: (s: string, range: string, extended: boolean, window: { start: string | null; end: string | null } = { start: null, end: null }) =>
-    get<VolumeProfile>(`${sym(s)}/volume-profile${qs({ range, extended: extended ? 1 : 0, start: window.start, end: window.end })}`, 0),
+  /** Every session (the engine's default). Not cached: the engine fetches the missing spans and serves the newest bars
+   * on every call. */
+  intradayBars: (s: string, interval: IntradayInterval, range: IntradayRange) =>
+    get<IntradayBars>(`${sym(s)}/bars${qs({ interval, range })}`, 0),
+  /** Every session (the engine's default). Not cached, like intradayBars (live-built bars included). */
+  volumeProfile: (s: string, range: string, window: { start: string | null; end: string | null } = { start: null, end: null }) =>
+    get<VolumeProfile>(`${sym(s)}/volume-profile${qs({ range, start: window.start, end: window.end })}`, 0),
   priceAction: (s: string, range = "1y") => get<PriceAction>(`${sym(s)}/price-action${qs({ range })}`),
   chain: (s: string, expiry?: string | null) => get<Chain>(`${sym(s)}/chain${qs({ expiry })}`),
   activity: (s: string, expiry?: string | null) => get<Activity>(`${sym(s)}/activity${qs({ expiry })}`),

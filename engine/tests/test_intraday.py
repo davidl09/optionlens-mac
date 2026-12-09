@@ -2,7 +2,7 @@
 retention) and the IBKR fallback (spans pushed by the bridge), offline."""
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 
 import pytest
 
@@ -124,7 +124,7 @@ async def test_only_missing_spans_are_fetched(tmpdb, questrade, monkeypatch):
     monkeypatch.setattr(chain_source, "REGISTRY", {"questrade": lambda: src})
     r = await service.bars("AAPL", "5m", "5d", False, now=TUE)
     assert r["sources"] == ["questrade"] and r["missing"] == [] and r["problem"] is None
-    assert r["has_extended"] is True and all(intraday.is_regular(b["ts"]) for b in r["bars"])
+    assert all(intraday.is_regular(b["ts"]) and b["session"] == "regular" for b in r["bars"])
     assert r["bars"][0]["ts"] == ny(2026, 11, 11, 9, 30) and r["bars"][-1]["ts"] <= TUE
     n = len(candle_calls(fake))
     again = await service.bars("AAPL", "5m", "5d", False, now=TUE + timedelta(minutes=5))
@@ -295,6 +295,9 @@ async def test_after_the_switch_the_extended_view_includes_the_overnight_session
     assert ext["gaps"] == [] and ext["missing"] == []
     tue = next(b for b in ext["bars"] if b["ts"] == ny(2026, 12, 14, 21, 0))
     assert tue["vwap"] == pytest.approx((tue["high"] + tue["low"] + tue["close"]) / 3)   # restarts at 21:00
+    kinds = {b["ts"].astimezone(NY).time(): b["session"] for b in ext["bars"] if b["ts"] >= ny(2026, 12, 14, 0, 0)}
+    assert (kinds[time(0, 0)], kinds[time(4, 0)], kinds[time(9, 30)], kinds[time(16, 0)], kinds[time(21, 0)]) \
+        == ("overnight", "pre", "regular", "post", "overnight")                  # each bar's session (sessions.py)
     assert ext["trade_date_end"] == ny(2026, 12, 15, 20, 0)
     assert candle_calls(fake)[0].url.params["startTime"] == "2026-12-13T21:00:00-05:00"     # overnight hours asked for
     reg = await service.bars("AAPL", "15m", "1d", False, now=now)

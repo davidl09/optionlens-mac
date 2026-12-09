@@ -199,17 +199,21 @@ Unchanged from the API contract in optionlens-mac `src/api/types.ts` (same paths
   session; `expiries[].earnings_expiry` flags the first column on/after the reaction session. The panel greys
   (hatches) unreliable cells, adds a reliable cell's contract to the calculator on click (qty +1, no price: it
   follows live data) and outlines cells whose contract is in the calculator; it reloads with the stored chain.
-- **Intraday bars**: `GET /api/symbol/{sym}/bars?interval=1m|5m|15m|1h&range=1d|5d|1m|3m&extended=0|1` →
+- **Intraday bars**: `GET /api/symbol/{sym}/bars?interval=1m|5m|15m|1h&range=1d|5d|1m|3m&extended=1|0` →
   `IntradayBars` (types.ts); without `interval` the endpoint is the daily one, unchanged (`Bar[]`, ranges
   1m…10y|max). Offered combinations (else 422): 1d: 1m/5m/15m; 5d: 5m/15m/1h; 1m: 15m/1h; 3m: 1h. A range is 1 or
-  5 trade dates (in the overnight session the extended view adds the trade date that just closed: 1D = that day and the
-  night so far, 5D = 6 trade dates, as the regular view still shows that day), or 1 or 3 calendar months, ending now (the latest trade date
+  5 trade dates (in the overnight session the every-session view adds the trade date that just closed: 1D = that day
+  and the night so far, 5D = 6 trade dates, as the regular view still shows that day), or 1 or 3 calendar months, ending now (the latest trade date
   is the newest one whose first session
   has started: its 09:30 ET open, or with `extended` its first extended-hours session — 04:00 ET, or from US 23/5
   trading its overnight session at 21:00 ET the evening before; the window starts at its first trade date's first
   session). Session hours: `analytics/sessions.py` (§9 "Sessions"). `bars[].ts` is the bar's start (UTC, the UI shows
-  New York time); regular hours (09:30 to the close) unless `extended=1`; `has_extended` says whether extended-hours
-  bars are stored (the UI offers the toggle only then), `trade_date_end` where the newest bar's trade date ends (live
+  New York time); `extended` defaults to true: every session the symbol has bars for (US: overnight, pre-market,
+  regular, after-hours; Canada: its data hours 04:00–20:00) — what the chart always shows; `extended=0` keeps regular
+  hours (09:30 to the close) only. `bars[].session` is each bar's session (`overnight` | `pre` | `regular` | `post`,
+  `sessions.kind_at`): the chart lightly shades the non-regular ones and names the session in the bar's tooltip, so
+  regular hours stay identifiable without the renderer knowing any hours (its live candles take the session of the
+  live quote's tag, §9). `trade_date_end` is where the newest bar's trade date ends (live
   candles after it start no VWAP of the old day), `has_overnight` whether the bars shown include overnight-session
   ones (the chart's note names the sessions shown). Bars are stored per (symbol, interval) in `intraday_bars` with the spans already fetched
   (`intraday_spans`), kept 10 days (1m), 60 days (5m) or a year (15m, 1h); a request fetches only the missing spans.
@@ -227,7 +231,7 @@ Unchanged from the API contract in optionlens-mac `src/api/types.ts` (same paths
   minutes), and pushes each window:
   `POST /api/ingest/intraday-bars {source, symbol, interval, delayed: bool|null, spans: [{start, end}], bars: [{ts,
   open, high, low, close, volume}]}` → `{stored, symbol}` (spans: what the window covered; bars outside regular hours
-  are kept for the extended view). `sources` / `delayed` describe the bars shown (Questrade's `delayed` is the
+  are kept: the chart shows every session). `sources` / `delayed` describe the bars shown (Questrade's `delayed` is the
   account's last seen quote delay; IBKR historical bars: null, unknown). Live-built bars (source `live`): the
   candle source answers the latest minutes late (Questrade's candles end ~15 minutes before now, even on a real-time
   account; each fetch is logged with its window end, count, newest candle and lag), so while a symbol is live (§9,
@@ -239,8 +243,8 @@ Unchanged from the API contract in optionlens-mac `src/api/types.ts` (same paths
   where live bars alone cover it, so those minutes are asked for again until the source has them. `lag_s`: seconds
   from the end of the source's newest bar to now (null without source bars); the chart notes "latest minutes built
   from live quotes" when it exceeds 2 minutes while live-built bars are shown, and reloads the bars every 60 s while
-  visible. `gaps: [{start, end, kind}]`: the holes inside the hours shown (regular sessions, or every session with
-  `extended`; the hours between sessions — nights before 23/5 trading, the 20:00–21:00 ET pause, weekends and
+  visible. `gaps: [{start, end, kind}]`: the holes inside the hours shown (every session with `extended`, else
+  the regular sessions; the hours between sessions — nights before 23/5 trading, the 20:00–21:00 ET pause, weekends and
   holidays — never) that hold no bar and that the chart marks instead of collapsing,
   each at least one bar long: `lag` — from the end of the source's newest bar to the first live-built bar after it (or
   the bar forming now), when it starts within 45 minutes of now (a symbol that was not live before its chart opened:
@@ -252,30 +256,29 @@ Unchanged from the API contract in optionlens-mac `src/api/types.ts` (same paths
   reload or remount of the chart keeps them: merged with the loaded bars by start (a loaded bar replaces a closed live
   one; the forming one replaces the loaded bar of its start). **VWAP** — one rule, computed by the engine only (analytics/intraday.day_vwap): per trade date
   (sessions.trade_date), Σ(typical price × volume) / Σ volume over the bars shown so far, typical price =
-  (high + low + close) / 3. `bars[].vwap` is that VWAP after each bar: without `extended`, over the regular-hours bars
-  from 09:30 (null in extended hours); with `extended=true`, over every bar of the trade date from its first session's
-  first bar through after-hours (with US 23/5 trading it restarts at 21:00 ET, the overnight session of the next trade
-  date). `vwap_source` is `"computed"` (null without a VWAP). Sources' VWAP fields are never used: Questrade's quote
+  (high + low + close) / 3. `bars[].vwap` is that VWAP after each bar: with `extended` (the default, the chart's
+  VWAP line), over every bar of the trade date from its first session's first bar through after-hours (with US 23/5 trading it restarts at 21:00 ET, the overnight session of the next trade
+  date); with `extended=0`, over the regular-hours bars from 09:30. `vwap_source` is `"computed"` (null without a VWAP). Sources' VWAP fields are never used: Questrade's quote
   `VWAP` was seen equal to the last price (SPY 739.92 at 739.92, 2026-12-02), and its candles' `VWAP` is not the
   candle's own average — a day VWAP weighting it by each candle's volume ran up to 0.7 below the typical-price one on
   SPY, one-signed and widening through the day (it behaves as the running session VWAP, so weighting it again
   double-smooths). **Session VWAP** (services/vwap.py; `Quote.vwap`, the report columns `vwap` / `pct_vs_vwap`, alerts
   on them, the live patches' `vwap` / `vwap_extended`): the same rule over the symbol's stored 1m bars followed by the
   live-built ones; `vwap` = the regular-session VWAP of the latest trade date whose regular session has started (in
-  the pre-market and overnight session the one that last closed, as the regular-hours 1D chart shows), `vwap_extended`
-  = the latest trade date's over every session so far (the extended chart's). It needs the 1m bars from where it
+  the pre-market and overnight session the one that last closed; the institutional benchmark the symbol header shows
+  as "VWAP (regular)", with the price's % against it), `vwap_extended` = the latest trade date's over every session
+  so far (the chart's VWAP line). It needs the 1m bars from where it
   starts counting — a fetched 1m candle span holding that start, or live bars built since before it — else null,
   never a VWAP of part of a session. Coverage: symbols whose 1m candles were fetched (a 1m chart) and live symbols (on
   screen, or followed in the background: holdings, watchlists, recently viewed); for live symbols the engine fetches
   the 1m candles itself when they do not reach back to the start or leave a hole before the live bars (at most every
   3 min). Reports read it in bulk (symbols without 1m bars cost nothing and show "—"). Live: every 10 s the hub
   recomputes the live symbols' session VWAPs and patches `vwap` / `vwap_extended` when they change (explicit null when
-  unknown); the chart's live candles take `vwap` (regular-hours chart) or `vwap_extended` (extended), the header
-  `vwap`.
+  unknown); the chart's live candles take `vwap_extended`, the header `vwap`.
   Intraday SMAs are over the loaded bars
   ("SMA 20 (bars)"); earnings / dividend markers are drawn on daily ranges only; the time axis has one slot per bar
   (nights and weekends collapsed).
-- **Volume profile**: `GET /api/symbol/{sym}/volume-profile?range=1d|5d|1m|3m|6m|1y|3y|5y|10y|max&extended=0|1&bins=N&start=…&end=…`
+- **Volume profile**: `GET /api/symbol/{sym}/volume-profile?range=1d|5d|1m|3m|6m|1y|3y|5y|10y|max&extended=1|0&bins=N&start=…&end=…`
   → `VolumeProfile` (types.ts): volume at price over the chart's range, or over the window `start`..`end` of it
   (inclusive, on the bars' start; ISO times for intraday ranges, dates for daily ones; either side optional; a bad
   value is 400): what the chart sends for the part in view once its zoom has rested 200 ms, an open side when the
@@ -284,7 +287,7 @@ Unchanged from the API contract in optionlens-mac `src/api/types.ts` (same paths
   `/bars` because it is built from other bars than the chart shows (the finest stored interval for the whole window,
   so the profile does not change with the chart's interval) and answers a small aggregate instead of bars. 1d and 5d
   from 1m bars (kept 10 days), 1m from 5m (60 days), 3m from 15m (a year), loaded exactly as `/bars?interval=…`
-  loads them (missing spans fetched, live-built bars after the source's newest one, regular hours unless `extended`;
+  loads them (missing spans fetched, live-built bars after the source's newest one, every session unless `extended=0`;
   spans no engine-side source could fill come back as `missing` and the desktop app asks the IBKR bridge for them as
   for the chart, one shared request when both want the same spans); 6m and longer from the daily bars (today's from
   the live quote), `interval: "1d"`, `approximate: true`, `extended` ignored. `bins` (default 60, 10–200; else 422)
@@ -1041,7 +1044,8 @@ when it is connected (§7).
   `event: patch` `{quotes: {SYM: {price, change, change_pct, bid, ask, open, high, low, prev_close, volume, delayed,
   halted, session, source, ts, vwap, vwap_extended}}, options: {OSI: {bid, ask, mid, last, volume, oi, iv, delta, gamma, theta, vega, delayed,
   source, ts}}}` with only changed fields (`session`: the symbol's market's session when the quote arrived, so the
-  renderer keeps no session hours of its own: a regular-hours chart takes live ticks of the regular session only; `vwap` / `vwap_extended`: the engine's session
+  renderer keeps no session hours of its own: a live candle takes the session of its first quote's tag, an
+  `extended` one the pre-market's or after-hours' by the bar before it; `vwap` / `vwap_extended`: the engine's session
   VWAPs, §5 "VWAP", null when unknown); a `: keep-alive` comment every 15 s. A window without an open stream for 30 s is dropped.
   `GET /api/live/status` is the current status.
 - **Sessions** (`analytics/sessions.py`, the one definition of session hours; America/New_York). Each session belongs

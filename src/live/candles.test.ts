@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { IntradayBar } from "../api/types";
 import { barLabel, chartView, smaOf } from "../lib/chartRange";
-import { bucketStart, liveVwapFor, nextCandle, tickCounts, vwapValues, withLiveCandle, type LiveCandle } from "./candles";
+import { bucketStart, liveBarSession, nextCandle, vwapValues, withLiveCandle, type LiveCandle } from "./candles";
 import { LiveStore } from "./store";
 
 const M5 = 300_000;
@@ -27,7 +27,7 @@ describe("live candle", () => {
     expect(c).toMatchObject({ high: 102, low: 98.5, close: 98.5, volume: 1400 });
     const shown = withLiveCandle(stored, c);
     expect(shown).toHaveLength(2);
-    expect(shown[1]).toEqual({ ts: "2026-11-17T14:55:00.000Z", open: 100, high: 102, low: 98.5, close: 98.5, volume: 1400 });
+    expect(shown[1]).toEqual({ ts: "2026-11-17T14:55:00.000Z", open: 100, high: 102, low: 98.5, close: 98.5, volume: 1400, session: null });
   });
 
   it("rolls to a new bar at the boundary, counting volume from the last day volume seen", () => {
@@ -112,17 +112,6 @@ describe("chart ranges", () => {
     expect(barLabel("2026-07-01T13:30:00Z", "1m")).toBe("07-01 09:30");   // EDT
   });
 
-  it("a live quote counts for a regular-hours chart only in the regular session (the engine's tag)", () => {
-    expect(tickCounts("regular", false)).toBe(true);
-    expect(tickCounts("extended", false)).toBe(false);
-    expect(tickCounts("overnight", false)).toBe(false);
-    expect(tickCounts("overnight", true)).toBe(true);
-    expect(tickCounts("closed", false)).toBe(false);
-    expect(tickCounts(undefined, false)).toBe(false);
-    expect(tickCounts("extended", true)).toBe(true);
-    expect(tickCounts(undefined, true)).toBe(true);
-  });
-
   it("SMA over the series itself", () => {
     expect(smaOf([1, 2, 3, 4].map((close) => ({ close })), 3)).toEqual([null, null, 2, 3]);
   });
@@ -140,16 +129,32 @@ describe("vwapValues", () => {
   });
 });
 
-describe("liveVwapFor", () => {
-  it("uses the engine's session VWAP: the regular one on a regular-hours chart, the extended one with extended hours", () => {
-    const live = { vwap: 1.05, vwap_extended: 1.02, price: 1.3 };
-    expect(liveVwapFor(false, live)).toBe(1.05);
-    expect(liveVwapFor(true, live)).toBe(1.02);
+describe("live candle sessions (the engine's tag, no session hours in the renderer)", () => {
+  it("takes regular and overnight as tagged; extended is the pre-market after overnight / pre-market bars, else after-hours", () => {
+    expect(liveBarSession("regular", "pre")).toBe("regular");
+    expect(liveBarSession("overnight", "post")).toBe("overnight");
+    expect(liveBarSession("extended", "overnight")).toBe("pre");
+    expect(liveBarSession("extended", "pre")).toBe("pre");
+    expect(liveBarSession("extended", "regular")).toBe("post");
+    expect(liveBarSession("extended", "post")).toBe("post");
+    expect(liveBarSession("extended", null)).toBe("post");
   });
-  it("is null when the engine knows none (or nothing flows)", () => {
-    expect(liveVwapFor(false, { vwap: null, vwap_extended: 1.02 })).toBeNull();
-    expect(liveVwapFor(true, { vwap: 1.05 })).toBeNull();
-    expect(liveVwapFor(false, null)).toBeNull();
+  it("untagged or closed (a Canadian listing's data hours): the bar before's session", () => {
+    expect(liveBarSession("closed", "post")).toBe("post");
+    expect(liveBarSession(undefined, "pre")).toBe("pre");
+    expect(liveBarSession(undefined, undefined)).toBeNull();
+  });
+  it("a candle keeps its first tick's session; the loaded bar of its start keeps the engine's", () => {
+    const regular = bar("2026-11-17T20:55:00.000Z", { session: "regular" });              // 15:55 ET
+    let c = nextCandle(null, { price: 101, volume: 10, at: t("2026-11-17T20:58:00Z"), session: "regular" }, M5, regular);
+    expect(c?.session).toBe("regular");
+    c = nextCandle(c, { price: 101.5, volume: 20, at: t("2026-11-17T21:01:00Z"), session: "extended" }, M5, regular);   // 16:01
+    expect(c?.session).toBe("post");
+    c = nextCandle(c, { price: 101.4, volume: 30, at: t("2026-11-17T21:02:00Z"), session: "regular" }, M5, regular);   // a late tag
+    expect(c?.session).toBe("post");
+    const pre = bar("2026-11-18T14:25:00.000Z", { session: "pre" });                       // 09:25 ET
+    expect(nextCandle(null, { price: 1, volume: 1, at: t("2026-11-18T14:27:00Z"), session: "regular" }, M5, pre)?.session).toBe("pre");
+    expect(withLiveCandle([regular], c).map((b) => b.session)).toEqual(["regular", "post"]);
   });
 });
 

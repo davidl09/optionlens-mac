@@ -1,7 +1,7 @@
 // Per-symbol fixtures conforming to src/api/types.ts.
 import type {
   Activity, BacktestResult, BacktestTrade, Bar, Chain, ContractHistory, Dividends, Earnings, EarningsStrategyResult, Events, ExpiryInfo,
-  Fundamentals, Gex, GexRange, GexWalls, ImpliedMoves, Insiders, IntradayBars, IntradayInterval, IntradayRange, NewsItem, OpenInterest, OptionRow, PriceAction, Profile, Quote, ReportResult, Seasonality, Skew, IvSurface, SurfaceCell, SurfaceMode, SurfaceRows,
+  Fundamentals, Gex, GexRange, GexWalls, ImpliedMoves, Insiders, IntradayBar, IntradayBars, IntradayInterval, IntradayRange, NewsItem, OpenInterest, OptionRow, PriceAction, Profile, Quote, ReportResult, Seasonality, Skew, IvSurface, SurfaceCell, SurfaceMode, SurfaceRows,
   IvHvZ, KeyStats, Leg, StraddleInfo, SymbolSummary, TradeIdea, TradeIdeas, VolSeasonality, Volatility, VolumeProfile,
 } from "../../src/api/types";
 import { addDays, between, NOW, pick, reseed, rnd, round, rowsFor, SYMBOLS, TODAY, tradingDays, walk } from "./gen";
@@ -19,29 +19,34 @@ const HISTORY_DAYS = (sym: string) => (sym === "DELL" ? 150 : 2520);
 const INTERVAL_MIN: Record<IntradayInterval, number> = { "1m": 1, "5m": 5, "15m": 15, "1h": 60 };
 const SESSIONS: Record<IntradayRange, number> = { "1d": 1, "5d": 5, "1m": 21, "3m": 63 };
 
-/** Like the engine's /bars?interval=…: bars of the range's sessions up to NOW (15:45 ET), times as
- * EST (−05:00) throughout; extended adds 04:00–09:30 and (before today) 16:00–20:00. */
-export function intradayBars(sym: string, interval: IntradayInterval, range: IntradayRange, extended: boolean): IntradayBars {
+/** Like the engine's /bars?interval=… (every session, its default): bars of the range's sessions up to NOW (15:45 ET),
+ * times as EST (−05:00) throughout, each with its session: 04:00–09:30 pre-market, 09:30–16:00 regular, 16:00–20:00
+ * after-hours (before today); Canadian listings (.TO) only the regular session and a flat closing-price after-hours hour
+ * (16:00–17:00: the TSX has no pre-market trading). The VWAP counts every bar of the trade date (the chart's). */
+export function intradayBars(sym: string, interval: IntradayInterval, range: IntradayRange): IntradayBars {
   const step = INTERVAL_MIN[interval];
   const days = tradingDays(SESSIONS[range]);
+  const canada = sym.endsWith(".TO");
   reseed(7 + step);
   let p = SPOT * 0.98;
   const bars = days.flatMap((d) => {
-    const out = [];
+    const out: IntradayBar[] = [];
     const nowMin = d === TODAY ? 15 * 60 + 45 : 24 * 60;
-    let pv = 0, vol = 0;   // the session VWAP from typical prices, as the engine computes it (regular hours only)
-    for (let m = extended ? 4 * 60 : 9 * 60 + 30; m < Math.min(extended ? 20 * 60 : 16 * 60, nowMin); m += step) {
+    let pv = 0, vol = 0;
+    for (let m = canada ? 9 * 60 + 30 : 4 * 60; m < Math.min(canada ? 17 * 60 : 20 * 60, nowMin); m += step) {
+      const session = m < 9 * 60 + 30 ? "pre" : m < 16 * 60 ? "regular" : "post";
       const o = p;
-      p = round(p * (1 + (rnd() - 0.5) * 0.002));
-      const bar = { ts: new Date(Date.parse(`${d}T05:00:00Z`) + m * 60_000).toISOString(), open: round(o), high: round(Math.max(o, p) * 1.0005), low: round(Math.min(o, p) * 0.9995), close: p, volume: Math.round(between(1e4, 9e4) * step) };
-      const regular = m >= 9 * 60 + 30 && m < 16 * 60;
-      if (regular) { pv += ((bar.high + bar.low + bar.close) / 3) * bar.volume; vol += bar.volume; }
-      out.push({ ...bar, vwap: regular ? round(pv / vol) : null });
+      if (session === "regular" || !canada) p = round(p * (1 + (rnd() - 0.5) * (session === "regular" ? 0.002 : 0.001)));
+      const flat = canada && session === "post";
+      const bar = { ts: new Date(Date.parse(`${d}T05:00:00Z`) + m * 60_000).toISOString(), open: round(o), high: flat ? p : round(Math.max(o, p) * 1.0005), low: flat ? p : round(Math.min(o, p) * 0.9995), close: p,
+        volume: Math.round(between(1e4, 9e4) * step * (session === "regular" ? 1 : 0.15)) };
+      pv += ((bar.high + bar.low + bar.close) / 3) * bar.volume; vol += bar.volume;
+      out.push({ ...bar, vwap: round(pv / vol), session });
     }
     return out;
   });
   return {
-    symbol: sym, interval, range, extended, start: `${days[0]}T09:00:00Z`, end: NOW, bars, has_extended: true, has_overnight: false, trade_date_end: `${days[days.length - 1]}T20:00:00-05:00`,
+    symbol: sym, interval, range, extended: true, start: `${days[0]}T09:00:00Z`, end: NOW, bars, has_overnight: false, trade_date_end: `${days[days.length - 1]}T20:00:00-05:00`,
     sources: ["questrade"], delayed: false, missing: [], problem: null, vwap_source: "computed",
   };
 }
@@ -50,17 +55,17 @@ export function intradayBars(sym: string, interval: IntradayInterval, range: Int
  * on, POC and the 70% value area grown by pairs of bins. Intraday from the range's default chart interval (the engine
  * uses its finest stored bars; here each interval is its own random walk, so the chart's bars keep the levels in
  * view). */
-export function volumeProfile(sym: string, range: string, extended: boolean, start: string | null = null, end: string | null = null): VolumeProfile {
+export function volumeProfile(sym: string, range: string, start: string | null = null, end: string | null = null): VolumeProfile {
   const intervals: Record<string, IntradayInterval> = { "1d": "1m", "5d": "5m", "1m": "15m", "3m": "1h" };
   const interval = intervals[range];
   const all: { open: number; high: number; low: number; close: number; volume: number | null; ts?: string; date?: string }[] = interval
-    ? intradayBars(sym, interval, range as IntradayRange, extended).bars : bars(sym, range);
+    ? intradayBars(sym, interval, range as IntradayRange).bars : bars(sym, range);
   // the window: bars starting in [start, end] (times compared as instants, dates as strings)
   const at = (r: { ts?: string; date?: string }) => (r.ts ? Date.parse(r.ts) : r.date!);
   const bound = (v: string | null) => (v === null ? null : interval ? Date.parse(v) : v.slice(0, 10));
   const [a, b] = [bound(start), bound(end)];
   const rows = all.filter((r) => (a === null || at(r) >= a) && (b === null || at(r) <= b));
-  const meta = { symbol: sym, range, extended: interval ? extended : false, interval: interval ?? "1d", approximate: !interval, bars: rows.length,
+  const meta = { symbol: sym, range, extended: !!interval, interval: interval ?? "1d", approximate: !interval, bars: rows.length,
     sources: interval ? ["questrade" as const] : [], missing: [], problem: null, value_area_share: 0.7 };
   if (!rows.length) {
     return { ...meta, start: null, end: null, bins: [], total_volume: 0, bin_size: null, poc: null, value_area_high: null, value_area_low: null, value_area_volume: null };

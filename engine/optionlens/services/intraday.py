@@ -135,7 +135,6 @@ class Series:
     shown: list[dict]           # `rows` of the hours asked for (regular hours unless extended)
     missing: list[Span]         # spans no engine-side source could fill
     problem: str | None
-    has_extended: bool
 
 
 async def load(symbol: str, interval: str, rng: str, extended: bool, now: datetime) -> Series:
@@ -150,12 +149,12 @@ async def load(symbol: str, interval: str, rng: str, extended: bool, now: dateti
     live_rows = await asyncio.to_thread(_live_rows, sym, want, live.pending_bars(sym))
     rows = intraday.with_live(source, live_rows, interval)
     shown = rows if extended else [r for r in rows if intraday.is_regular(r["ts"], market)]
-    return Series(sym, want, source, rows, shown, missing, problem,
-                  any(not intraday.is_regular(r["ts"], market) for r in rows))
+    return Series(sym, want, source, rows, shown, missing, problem)
 
 
 async def bars(symbol: str, interval: str, rng: str, extended: bool, now: datetime | None = None) -> dict:
-    """IntradayBars (types.ts) of `symbol`: bars of `rng` at `interval`, regular hours unless `extended`."""
+    """IntradayBars (types.ts) of `symbol`: bars of `rng` at `interval`, every session with `extended`, else regular
+    hours only."""
     try:
         intraday.check(interval, rng)
     except ValueError as e:
@@ -169,15 +168,17 @@ async def bars(symbol: str, interval: str, rng: str, extended: bool, now: dateti
     gaps = intraday.chart_gaps([r["ts"] for r in shown], source[-1]["ts"] if source else None, first_live, missing,
                                interval, now, extended, market)
     vwap = intraday.day_vwap(shown, extended, market)
+    kinds = [sessions.kind_at(r["ts"], market) for r in shown]
     return {
         "symbol": sym, "interval": interval, "range": rng, "extended": extended,
-        "start": want[0], "end": want[1], "has_extended": se.has_extended,
+        "start": want[0], "end": want[1],
         # the shown bars include overnight-session ones (the chart's note names the sessions shown)
-        "has_overnight": any(sessions.kind_at(r["ts"], market) == "overnight" for r in shown),
+        "has_overnight": "overnight" in kinds,
         # where the newest bar's trade date ends: live candles from then on start a new day VWAP
         "trade_date_end": intraday.trade_date_end(shown[-1]["ts"], market) if shown else None,
-        "bars": [{**{k: r[k] for k in ("ts", "open", "high", "low", "close", "volume")}, "vwap": v}
-                 for r, v in zip(shown, vwap)],
+        # each bar's session (sessions.kind_at: overnight / pre / regular / post): charts shade the non-regular ones
+        "bars": [{**{k: r[k] for k in ("ts", "open", "high", "low", "close", "volume")}, "vwap": v, "session": kind}
+                 for r, v, kind in zip(shown, vwap, kinds)],
         # the engine computes every VWAP (intraday.day_vwap): 'computed' whenever there is one
         "vwap_source": "computed" if any(v is not None for v in vwap) else None,
         "sources": sources, "delayed": delayed,

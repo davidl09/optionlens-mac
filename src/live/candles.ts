@@ -2,11 +2,15 @@
 // a new bar at the interval boundary. Volume: the quote's day volume minus its value when the bar began (deltas);
 // without day volumes the bar keeps the source's volume (null for a bar the source does not have yet). The candles are
 // kept per series in the live store (LiveStore.candle), so a reload or remount of the chart continues them.
-import type { IntradayBar } from "../api/types";
+import type { BarSession, IntradayBar } from "../api/types";
 import { nyParts } from "../lib/chartRange";
-import type { LiveFields, LiveSession } from "./store";
+import type { LiveSession } from "./store";
 
-export interface LiveTick { price: number; /** The quote's cumulative day volume. */ volume: number | null; at: number }
+export interface LiveTick {
+  price: number; /** The quote's cumulative day volume. */ volume: number | null; at: number;
+  /** The engine's session tag of the quote (its market's live session). */
+  session?: LiveSession;
+}
 
 export interface LiveCandle {
   start: number; open: number; high: number; low: number; close: number;
@@ -15,11 +19,24 @@ export interface LiveCandle {
   /** The last day volume seen (the next bar's anchor). */
   lastVolume: number | null;
   volume: number | null;
+  /** The bar's session (liveBarSession; null: unknown). */
+  session: BarSession | null;
   /** Bars this live candle rolled over from (after the stored ones), oldest first. */
   closed: IntradayBar[];
 }
 
-const asBar = (c: LiveCandle): IntradayBar => ({ ts: new Date(c.start).toISOString(), open: c.open, high: c.high, low: c.low, close: c.close, volume: c.volume });
+const asBar = (c: LiveCandle): IntradayBar => ({ ts: new Date(c.start).toISOString(), open: c.open, high: c.high, low: c.low, close: c.close, volume: c.volume, session: c.session });
+
+/**
+ * A live candle's session from the engine's tag of its first quote, the renderer keeping no session hours of its own:
+ * "regular" and "overnight" as tagged; "extended" (pre-market or after-hours) the pre-market after an overnight or
+ * pre-market bar, else after-hours; untagged or "closed" (e.g. a Canadian listing's data hours) the bar before's.
+ */
+export function liveBarSession(tag: LiveSession | undefined, before: BarSession | null | undefined): BarSession | null {
+  if (tag === "regular" || tag === "overnight") return tag;
+  if (tag === "extended") return before === "overnight" || before === "pre" ? "pre" : "post";
+  return before ?? null;
+}
 
 /** Start of the interval bar holding `at`: on the stored bars' grid within the same New York day, else on the
  * clock grid of New York time (1h bars at whole hours). */
@@ -45,42 +62,28 @@ export function nextCandle(state: LiveCandle | null, tick: LiveTick, intervalMs:
   }
   if (state && start < state.start) return state;   // out of order
   const stored = last && Date.parse(last.ts) === start ? last : null;
+  const session = stored?.session ?? liveBarSession(tick.session, state ? state.session : last?.session);
   const base = stored ? stored.volume : tick.volume !== null ? 0 : null;
   const anchor = tick.volume === null ? null : state?.lastVolume ?? tick.volume;
   const volume = tick.volume !== null && anchor !== null ? (base ?? 0) + Math.max(0, tick.volume - anchor) : base;
   return {
     start, open: stored ? stored.open : p, high: Math.max(stored?.high ?? p, p), low: Math.min(stored?.low ?? p, p), close: p,
-    baseVolume: base, volumeAnchor: anchor, lastVolume: tick.volume, volume,
+    baseVolume: base, volumeAnchor: anchor, lastVolume: tick.volume, volume, session,
     closed: state ? [...state.closed, asBar(state)].slice(-MAX_CLOSED) : [],
   };
-}
-
-/** Whether a live quote goes into a chart's candle: with extended hours always, else only a quote of the regular
- * session (the engine tags each quote with its market's session; the renderer keeps no session hours of its own). */
-export function tickCounts(session: LiveSession | undefined, extended: boolean): boolean {
-  return extended || session === "regular";
 }
 
 /** Closed live candles kept per series (a day of 1m bars is ~1,000). */
 export const MAX_CLOSED = 2000;
 
 /**
- * The session VWAP per bar: the loaded bars' (engine: per trade date; outside regular hours null, or with extended
- * hours counted from the trade date's first session), `liveVwap` for the live candles (they carry none), null without
- * it — and null for a live candle starting at or after `tradeDateEnd` (the engine's end of the loaded bars' trade date:
+ * The chart's VWAP per bar: the loaded bars' (engine: per trade date, counted from its first session), `liveVwap` (the
+ * engine's live `vwap_extended`, the same rule) for the live candles (they carry none), null without it — and null for a live candle starting at or after `tradeDateEnd` (the engine's end of the loaded bars' trade date:
  * that candle belongs to the next trade date, whose VWAP starts afresh on the chart's next reload).
  */
 export function vwapValues(bars: IntradayBar[], liveVwap: number | null | undefined, tradeDateEnd?: string | null): (number | null)[] {
   const end = tradeDateEnd ? Date.parse(tradeDateEnd) : Infinity;
   return bars.map((b) => (b.vwap === undefined ? (Date.parse(b.ts) >= end ? null : liveVwap ?? null) : b.vwap));
-}
-
-/**
- * The VWAP for the live candles: the engine's session VWAP from the live patch (computed from the same 1-minute bars
- * as the loaded line, live-built ones included) — `vwap` on a regular-hours chart, `vwap_extended` with extended hours.
- */
-export function liveVwapFor(extended: boolean, live: Pick<LiveFields, "vwap" | "vwap_extended"> | null | undefined): number | null {
-  return (extended ? live?.vwap_extended : live?.vwap) ?? null;
 }
 
 /**

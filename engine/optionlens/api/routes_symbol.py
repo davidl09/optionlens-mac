@@ -46,20 +46,22 @@ async def key_stats(sym: str = Sym):
 
 
 @router.get("/bars")
-async def bars(sym: str = Sym, range: BarsRange = "1y", interval: Interval | None = None, extended: bool = False):
+async def bars(sym: str = Sym, range: BarsRange = "1y", interval: Interval | None = None, extended: bool = True):
     """Daily bars (Bar[]) of `range` (1m..max); with `interval`, intraday bars (IntradayBars) of `range` 1d|5d|1m|3m
-    (1d: 1m/5m/15m, 5d: 5m/15m/1h, 1m: 15m/1h, 3m: 1h), regular hours unless `extended`."""
+    (1d: 1m/5m/15m, 5d: 5m/15m/1h, 1m: 15m/1h, 3m: 1h), every session (default) or regular hours only with
+    `extended=false`."""
     if interval is not None:
         return ApiJSON(await intraday.bars(sym, interval, _literal(range, IntradayRange), extended))
     return await respond(symbol.bars, sym, _literal(range, Range))
 
 
 @router.get("/volume-profile")
-async def volume_profile_(sym: str = Sym, range: BarsRange = "1d", extended: bool = False,
+async def volume_profile_(sym: str = Sym, range: BarsRange = "1d", extended: bool = True,
                           bins: int = volume_profile.DEFAULT_BINS, start: str | None = None, end: str | None = None):
     """Volume at price (VolumeProfile) over `range` in `bins` (10..200) equal price bins: volume per bin (each bar's
     volume spread evenly over its low-high range), the point of control and the 70% value area. 1d/5d from 1m bars,
-    1m from 5m, 3m from 15m (regular hours unless `extended`, live-built bars included); 6m and longer from daily bars
+    1m from 5m, 3m from 15m (every session by default, regular hours only with `extended=false`; live-built bars
+    included); 6m and longer from daily bars
     (`approximate`). `start` / `end` (ISO times; dates for daily ranges; either optional): only the bars of that window
     of the range (the part of a chart in view)."""
     return ApiJSON(await volume_profile.profile(sym, range, extended, bins, start=start, end=end))

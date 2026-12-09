@@ -34,7 +34,7 @@ Control → where it lives → stateful per ticker now? ("table" = the table's s
 | Tab | Control | Where it lives | Per ticker |
 | --- | --- | --- | --- |
 | Summary | Top trade ideas table | `table.ideas` (useTabState) | yes |
-| Chart | Range, interval, extended hours | URL `range`, `interval`, `ext` (TabView) | yes |
+| Chart | Range, interval | URL `range`, `interval` (TabView; an old `ext` / `extended` parameter is ignored: intraday charts always show every session) | yes |
 | Chart | SMA chips | `smas` (useTabState) | yes |
 | Chart | VWAP chip (intraday, on by default) | `vwap` | yes |
 | Chart | Gamma exposure and Gamma levels chips | `gex`, `gammaLevels` (their GEX settings: the Gamma exposure tab's remembered query) | yes |

@@ -28,8 +28,8 @@ export interface Quote {
   source?: DataSource; delayed?: boolean;
   /** Collected after its session's close (IBKR frozen data: evening, weekend, before the open). */
   after_hours?: boolean;
-  /** The session VWAP, computed by the engine from the 1-minute bars (regular hours; outside them the last regular
-   * session's); null without those bars. */
+  /** The regular-session VWAP (the header's "VWAP (regular)"), computed by the engine from the 1-minute bars (outside
+   * regular hours the last regular session's); null without those bars. */
   vwap?: number | null;
   /** Trading halted (Questrade isHalted, observed within 90 min); null = unknown. */
   halted?: boolean | null;
@@ -46,10 +46,15 @@ export type IntradayInterval = "1m" | "5m" | "15m" | "1h";
 export type IntradayRange = "1d" | "5d" | "1m" | "3m";
 export interface IntradayBar {
   ts: ISODateTime; open: number; high: number; low: number; close: number; volume: number | null;   // ts: the bar's start
-  /** The trade date's VWAP after this bar (regular-hours bars only unless the chart shows extended hours, then from the
-   * trade date's first session); null where it does not count and without volume. */
+  /** The trade date's VWAP after this bar (with `extended`, the chart's view: every bar from the trade date's first
+   * session on; else regular-hours bars only); null where it does not count and without volume. */
   vwap?: number | null;
+  /** The bar's session (the engine's analytics/sessions.py); absent from live-built candles the renderer makes and
+   * from older engines. */
+  session?: BarSession | null;
 }
+/** A trade date's session: the regular one, and the extended-hours ones the chart shades (Canada: data hours). */
+export type BarSession = "overnight" | "pre" | "regular" | "post";
 export interface TimeSpan { start: ISODateTime; end: ISODateTime }
 /** A hole in the hours shown that the chart marks instead of collapsing (INTEGRATION.md §5 "Intraday bars"): `lag` —
  * the candle source has not answered these minutes yet and no live-built bar covers them; `missing` — no source could
@@ -58,8 +63,7 @@ export interface IntradayGap extends TimeSpan { kind: "lag" | "missing" }
 export interface IntradayBars {
   symbol: string; interval: IntradayInterval; range: IntradayRange; extended: boolean;
   start: ISODateTime; end: ISODateTime;
-  bars: IntradayBar[];              // regular hours only unless `extended`
-  has_extended: boolean;            // the stored bars include extended-hours ones (the toggle is offered)
+  bars: IntradayBar[];              // every session (the engine's default); regular hours only with extended=false
   /** The bars shown include overnight-session ones (US 23/5 trading: 21:00 the evening before to 04:00 ET). */
   has_overnight: boolean;
   /** Where the newest bar's trade date ends (its last session's end): later live candles belong to the next trade

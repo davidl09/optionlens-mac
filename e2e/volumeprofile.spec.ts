@@ -17,19 +17,19 @@ test("the toggle shows the range's volume profile with its levels, and the toolt
   const asked: string[] = [];
   page.on("request", (r) => { if (r.url().includes("/volume-profile")) asked.push(new URL(r.url()).search); });
   await page.goto("/s/AAPL/chart?range=1d");
-  await expect(page.locator(".chart-summary")).toHaveAttribute("data-bars", String(6 * 60 + 15));
+  await expect(page.locator(".chart-summary")).toHaveAttribute("data-bars", String(11 * 60 + 45));
   await expect(chip(page)).not.toHaveClass(/\bon\b/);
   await expect(page.locator(".profile-summary")).toHaveCount(0);
   expect(asked).toEqual([]);                                                            // off by default: not loaded
 
   await chip(page).click();
-  const p = volumeProfile("AAPL", "1d", false);
+  const p = volumeProfile("AAPL", "1d");
   const levels = `POC ${num2(p.poc!)}, VAH ${num2(p.value_area_high!)}, VAL ${num2(p.value_area_low!)}`;
   await expect(page.locator(".profile-summary")).toHaveText(`Volume profile: ${levels}`);
   await expect(page.locator(".profile-summary")).toHaveAttribute("data-bins", "60");
-  await expect(page.locator(".profile-note")).toContainText(`Volume profile from 1m bars · POC ${num2(p.poc!)} · value area ${num2(p.value_area_low!)}–${num2(p.value_area_high!)} (70.0% of volume)`);
+  await expect(page.locator(".profile-note")).toContainText(`Volume profile from 1m bars of every session · POC ${num2(p.poc!)} · value area ${num2(p.value_area_low!)}–${num2(p.value_area_high!)} (70.0% of volume)`);
   await expect(page.locator(".profile-note")).toContainText("a buy/sell proxy");
-  expect(asked).toEqual(["?range=1d&extended=0"]);
+  expect(asked).toEqual(["?range=1d"]);
 
   // hover the panel (right of the plot) at the POC's height: the tooltip names that bin
   const canvas = page.locator(".echart canvas").first();
@@ -61,11 +61,11 @@ test("the toggle shows the range's volume profile with its levels, and the toolt
 
   // the range follows the chart; the choice is remembered
   await radio(page, "Range", "5D").click();
-  const p5 = volumeProfile("AAPL", "5d", false);
+  const p5 = volumeProfile("AAPL", "5d");
   await expect(page.locator(".profile-summary")).toHaveText(`Volume profile: POC ${num2(p5.poc!)}, VAH ${num2(p5.value_area_high!)}, VAL ${num2(p5.value_area_low!)}`);
   await radio(page, "Range", "1Y").click();
   await expect(page.locator(".profile-note")).toContainText("Volume profile from daily bars (approximate");
-  expect(asked).toEqual(["?range=1d&extended=0", "?range=5d&extended=0", "?range=1y&extended=0"]);
+  expect(asked).toEqual(["?range=1d", "?range=5d", "?range=1y"]);
   await page.reload();
   await expect(chip(page)).toHaveClass(/\bon\b/);
   await chip(page).click();
@@ -81,10 +81,10 @@ test("zooming the chart profiles only the bars in view", async ({ page }) => {
   page.on("request", (r) => { if (r.url().includes("/volume-profile")) asked.push(new URL(r.url()).search); });
   await page.goto("/s/AAPL/chart?range=1d");
   await chip(page).click();
-  const whole = volumeProfile("AAPL", "1d", false);
+  const whole = volumeProfile("AAPL", "1d");
   const text = (v: typeof whole) => `Volume profile: POC ${num2(v.poc!)}, VAH ${num2(v.value_area_high!)}, VAL ${num2(v.value_area_low!)}`;
   await expect(page.locator(".profile-summary")).toHaveText(text(whole));
-  expect(asked).toEqual(["?range=1d&extended=0"]);
+  expect(asked).toEqual(["?range=1d"]);
 
   // zoom into the last part of the day (the wheel over the plot's right end): one request, once the zoom settles
   const box = (await page.locator(".echart canvas").first().boundingBox())!;
@@ -95,19 +95,19 @@ test("zooming the chart profiles only the bars in view", async ({ page }) => {
   const start = q.get("start");
   expect(start).toMatch(/^2026-.*T/);
   const bars = Number(/^(\d+) bars/.exec((await page.locator(".chart-summary").textContent())!)![1]);
-  const windowed = volumeProfile("AAPL", "1d", false, start, q.get("end"));
+  const windowed = volumeProfile("AAPL", "1d", start, q.get("end"));
   expect(windowed.bars).toBeLessThan(bars / 2);                                 // the last part of the day only
   await expect(page.locator(".profile-summary")).toHaveText(text(windowed));
   expect(text(windowed)).not.toBe(text(whole));
-  await expect(page.locator(".profile-note")).toContainText(`Volume profile from 1m bars in view (`);
+  await expect(page.locator(".profile-note")).toContainText(`Volume profile from 1m bars of every session in view (`);
   await expect(page.locator(".profile-note")).toContainText(`POC ${num2(windowed.poc!)} · value area ${num2(windowed.value_area_low!)}–${num2(windowed.value_area_high!)}`);
   await page.waitForTimeout(500);
   expect(asked).toHaveLength(2);                                                // settled: no more requests
 
   // another range starts unzoomed: the whole range again
   await radio(page, "Range", "5D").click();
-  await expect(page.locator(".profile-summary")).toHaveText(text(volumeProfile("AAPL", "5d", false)));
-  expect(asked.at(-1)).toBe("?range=5d&extended=0");
+  await expect(page.locator(".profile-summary")).toHaveText(text(volumeProfile("AAPL", "5d")));
+  expect(asked.at(-1)).toBe("?range=5d");
   expect(live.errors).toEqual([]);
 });
 

@@ -251,11 +251,16 @@ Nasdaq's history where it has one, else dividends derived from IBKR's dividend-a
 backfills ten years per symbol, a few hours on the first connection), else Questrade's current dividend — each with
 its source, and amounts that disagree between sources flagged.
 
-The session VWAP (symbol header with "% vs VWAP", the chart's VWAP line, the `VWAP` / `% vs VWAP` report columns) is
-computed by OptionLens from the 1-minute bars — typical price × volume, regular hours (the last regular session
-outside them; the chart's extended view counts every session of the trading day) — never taken from a data source
-(Questrade's quote "VWAP" is the last price, its candles' "VWAP" is not the bar's own). Symbols without today's
+The session VWAP is computed by OptionLens from the 1-minute bars — typical price × volume — never taken from a data
+source. The symbol header's **VWAP (regular)** with its "% vs VWAP" and the `VWAP` / `% vs VWAP` report columns are the
+regular session's (the institutional benchmark; the last regular session outside it); the chart's VWAP line counts
+every session of the trading day from its first one (overnight / pre-market on). Questrade's quote "VWAP" is the
+last price, and its candles' "VWAP" is not the bar's own. Symbols without today's
 1-minute bars (not charted, not live, not followed) show none.
+
+Intraday charts (1D to 3M) always show every session the symbol has bars for — US stocks: the overnight session,
+pre-market, regular hours and after-hours; Canadian listings: their 04:00–20:00 ET data hours — with the time outside
+regular hours lightly shaded and the session named in each bar's tooltip.
 
 ### Canadian markets (with Questrade)
 
@@ -287,7 +292,7 @@ quotes are US-only (the TSX has no extended-hours trading). The IBKR bridge cove
 
 ## Symbol pages keep their settings
 
-While you stay on a ticker, each of its tabs keeps what you set — chart range, interval, extended hours and SMAs,
+While you stay on a ticker, each of its tabs keeps what you set — chart range, interval, SMA, VWAP and overlay chips,
 the chain's expiry, side, strike range and greeks, gamma-exposure expiries / strikes / walls, skew and IV-surface
 views, the Trade ideas filter, calculator settings, table sorting, filters and columns — when you move to another tab
 and back. Another symbol starts at the defaults. Nothing is saved between sessions (see
@@ -325,7 +330,7 @@ price bins; green/red splits it by bars closing up / down (a buy/sell proxy, not
 row shows the bin's price range, volume and share of the total. Zooming or panning the chart (the slider, the wheel or
 a drag) recomputes it from the bars in view once the zoom settles; the note under the chart names the window. It is
 built from the finest bars stored for the range, whatever interval the chart shows: 1-minute bars for 1D and 5D,
-5-minute for 1M, 15-minute for 3M (extended hours with the chart's toggle; the minutes built from live quotes
+5-minute for 1M, 15-minute for 3M (every session, as the chart shows; the minutes built from live quotes
 included, refreshed every minute while live), and daily bars from 6M on (approximate: a day's volume spread over its
 whole range). `GET /api/symbol/{sym}/volume-profile?range=…&start=…&end=…`.
 
@@ -340,7 +345,8 @@ flip as dash-dot lines across the price plot, labelled at its right edge ("Call 
 engine has no value for is left out. Both use the Gamma exposure page's settings for the symbol (expiries, strike
 range, walls rule) when that page has been opened, else its defaults (all expiries, ±15%, support / resistance), and
 follow the live price like that page. A symbol without an option chain gets a one-line note instead. Intraday
-ranges also have a **VWAP** chip (on by default) that shows or hides the session VWAP line. These chips are kept per
+ranges also have a **VWAP** chip (on by default) that shows or hides the trading day's VWAP line (every session from
+the first, unlike the header's regular-session VWAP). These chips are kept per
 ticker while you stay on the symbol (docs/ticker-state.md).
 
 ## IV/HV z-score
@@ -405,7 +411,7 @@ Sunday 2026-12-06 21:00 ET (pending SIP readiness): an overnight session 21:00�
 then pre-market, regular hours and after-hours as before (after a 13:00 early close, after-hours ends at 17:00), and a
 pause 20:00–21:00. OptionLens follows it: US stock
 quotes stay live overnight (the header says **LIVE** with "Overnight session: stock quotes only"; **MARKET CLOSED**
-in the pause and from Friday 20:00 to Sunday 21:00), the chart's **Extended hours** view and the session VWAP start
+in the pause and from Friday 20:00 to Sunday 21:00), intraday charts and the chart's VWAP line start
 at 21:00 the evening before, and the **Overnight movers** report lists the overnight moves. An overnight session
 belongs to the next trading day, so its change is against the close that just happened (blank until that close is
 known, never against an older one). The Status and Dashboard "Market" badge names the session. Options and Canadian markets

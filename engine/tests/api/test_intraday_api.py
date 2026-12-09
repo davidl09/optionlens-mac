@@ -48,13 +48,16 @@ def test_bridge_push_fills_the_missing_spans(client):
     assert client.post("/api/ingest/intraday-bars", json={**push, "spans": []}).status_code == 422
     r = client.post("/api/ingest/intraday-bars", json=push)
     assert r.status_code == 200 and r.json() == {"stored": 7, "symbol": "DELL"}
-    body = client.get("/api/symbol/DELL/bars?interval=1h&range=3m").json()
+    body = client.get("/api/symbol/DELL/bars?interval=1h&range=3m").json()       # every session by default
     assert mismatches(body, schema) == [] and body["sources"] == ["ibkr"] and body["delayed"] is None
-    assert [b["close"] for b in body["bars"]] == [50.5] * 6                       # 16:00 is after the close
-    # the push has no VWAP per bar: the session VWAP is computed from typical prices and labelled so
+    assert body["extended"] is True and [b["close"] for b in body["bars"]] == [50.5] * 7
+    assert [b["session"] for b in body["bars"]] == ["regular"] * 6 + ["post"]    # each bar's session, for the chart
+    # the push has no VWAP per bar: the session VWAP is computed from typical prices and labelled so; every bar of
+    # the trade date counts (the 16:00 after-hours bar too)
     assert body["vwap_source"] == "computed"
     assert all(b["vwap"] == pytest.approx((51 + 49 + 50.5) / 3) for b in body["bars"])
-    assert len(client.get("/api/symbol/DELL/bars?interval=1h&range=3m&extended=1").json()["bars"]) == 7
+    regular = client.get("/api/symbol/DELL/bars?interval=1h&range=3m&extended=0").json()
+    assert len(regular["bars"]) == 6 and {b["session"] for b in regular["bars"]} == {"regular"}   # 16:00: after the close
     left = [datetime.fromisoformat(m["end"]) - datetime.fromisoformat(m["start"]) for m in body["missing"]]
     assert all(d <= intraday.RECENT + timedelta(minutes=1) for d in left)       # only the unsettled tail
 
@@ -67,9 +70,9 @@ def test_questrade_candles_are_cached(client, monkeypatch, tmp_path):
     monkeypatch.setitem(chain_source.REGISTRY, "questrade", lambda: src)
     assert client.post("/api/sources/questrade/token", json={"refresh_token": "pasted-token"}).status_code == 200
     calls = lambda: [r for r in fake.requests if r.url.path.startswith("/v1/markets/candles/")]
-    body = client.get("/api/symbol/SPY/bars?interval=15m&range=1m").json()
+    body = client.get("/api/symbol/SPY/bars?interval=15m&range=1m&extended=0").json()
     assert mismatches(body, load_types().parse("IntradayBars")) == []
-    assert body["sources"] == ["questrade"] and body["missing"] == [] and body["has_extended"] is True
+    assert body["sources"] == ["questrade"] and body["missing"] == []
     assert body["vwap_source"] == "computed" and all(b["vwap"] is not None for b in body["bars"])
     first_day = [b for b in body["bars"] if b["ts"][:10] == body["bars"][0]["ts"][:10]
                  and intraday.is_regular(datetime.fromisoformat(b["ts"]))]
@@ -77,7 +80,7 @@ def test_questrade_candles_are_cached(client, monkeypatch, tmp_path):
     assert first_day[0]["vwap"] == pytest.approx(tp)                           # the typical price, not the candle's
     first = len(calls())
     assert 1 <= first <= 2
-    client.get("/api/symbol/SPY/bars?interval=15m&range=1m&extended=1")
+    client.get("/api/symbol/SPY/bars?interval=15m&range=1m")                    # every session: the same series
     again = calls()[first:]
     assert len(again) <= 1                                                     # at most the recent tail
     assert all(datetime.fromisoformat(r.url.params["startTime"]) >= datetime.now(timezone.utc) - intraday.RECENT

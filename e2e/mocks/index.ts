@@ -100,10 +100,10 @@ export function handle(method: string, url: URL, body: unknown): MockResponse | 
       case "summary": return ok(s.summary(sym));
       case "key-stats": return ok(s.keyStats(sym));
       case "bars":
-        if (q.get("interval")) return ok(s.intradayBars(sym, q.get("interval") as IntradayInterval, (q.get("range") ?? "1d") as IntradayRange, q.get("extended") === "1"));
+        if (q.get("interval")) return ok(s.intradayBars(sym, q.get("interval") as IntradayInterval, (q.get("range") ?? "1d") as IntradayRange));
         return ok(s.bars(sym, q.get("range") ?? "1y"));
       case "volume-profile":
-        return ok(s.volumeProfile(sym, q.get("range") ?? "1d", q.get("extended") === "1", q.get("start"), q.get("end")));
+        return ok(s.volumeProfile(sym, q.get("range") ?? "1d", q.get("start"), q.get("end")));
       case "price-action": return ok(s.priceAction());
       case "chain": return ok(s.chain(sym, exp));
       case "activity": return ok(s.activity(sym, exp));
