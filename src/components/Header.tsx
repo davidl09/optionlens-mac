@@ -52,6 +52,7 @@ export function buildMenus(defs: ReportDef[]): Menu[] {
     ] }] },
     { label: "My", sections: [{ items: [
       { to: "/watchlists", label: "Watchlists" }, { to: "/portfolio", label: "Portfolio" }, { to: "/alerts", label: "Alerts & notifications" },
+      { to: "/signals", label: "Signal scorecard", title: "How reliable the Gamma exposure tab's dealer-positioning signals have been" },
       { to: "/status", label: "Data status" }, { to: "/settings", label: "Settings" }, { to: "/about", label: "About & data limits" },
     ] }] },
   ].map((m) => ({ ...m, sections: m.sections.filter((s) => s.items.length) }));

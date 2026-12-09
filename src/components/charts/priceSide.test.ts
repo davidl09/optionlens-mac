@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import type { GammaLevel } from "../../lib/gex";
+import type { GammaLevel } from "../../lib/dealer";
 import { edgeTags, lastClose } from "./priceSide";
 
 // a price axis from 718 (bottom, y=300) to 724 (top, y=0): 50 px per dollar
 const yOf = (price: number) => (724 - price) * 50;
-const L = (kind: GammaLevel["kind"], price: number, label: string): GammaLevel => ({ kind, price, label });
+const L = (kind: GammaLevel["kind"], price: number, label: string): GammaLevel => ({ kind, price, label, note: null });
 
 describe("edgeTags", () => {
   it("pins levels outside the visible range to the nearer edge with their distance from spot; in-range levels get none", () => {

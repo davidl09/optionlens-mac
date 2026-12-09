@@ -4,8 +4,8 @@ import { Link, useParams, useSearchParams } from "react-router-dom";
 import type { ColumnDef, ExpiryInfo, IvHvZ, Leg, ReportRow, TradeIdea } from "../../api/types";
 import { MoneyText } from "../../components/Money";
 import { describeLeg } from "../../state/legs";
-import { todayNY } from "../../lib/dates";
-import { fmt, MONTHS } from "../../lib/format";
+import { shortDate, todayNY } from "../../lib/dates";
+import { fmt } from "../../lib/format";
 import { ivhvZClass, ivhvZHint } from "../../lib/ivhv";
 import { NullValue } from "../../components/ui";
 import { fetchingText, useSymbolRefresh } from "./ChainRefresh";
@@ -27,10 +27,7 @@ export function useQueryValue(key: string, fallback: string | null = null): [str
   return [value, set];
 }
 
-export function shortDate(iso: string): string {
-  const [y, m, d] = iso.split("-");
-  return `${MONTHS[Number(m) - 1]} ${Number(d)}${y !== String(new Date().getFullYear()) ? ` ’${y.slice(2)}` : ""}`;
-}
+export { shortDate } from "../../lib/dates";
 
 /** "Nov 20" for an IV30 as-of date that is not today (NY), else null (today's value needs no date). */
 export function ivAsOf(asof: string | null): string | null {

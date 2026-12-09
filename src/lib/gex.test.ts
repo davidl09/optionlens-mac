@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { gammaLevels, GEX_DEFAULTS, gexMaxInView, gexPanel, gexRegimeText, gexSegments, gexSettings, gexStrikeTip, strikeIndexOf } from "./gex";
+import { GEX_DEFAULTS, gexFilterParts, gexMaxInView, gexPanel, gexRegimeText, gexSegments, gexSettings, gexStrikeTip, strikeIndexOf } from "./gex";
 
 const FLOW = { net_vanna: 0, net_charm: 0, call_oi_low: 1, call_oi_high: 1, put_oi_low: 1, put_oi_high: 1 };
 
@@ -20,9 +20,15 @@ describe("gamma exposure helpers", () => {
   });
   it("reads the Gamma exposure tab's settings from its query string, the defaults for the rest", () => {
     expect(gexSettings("")).toEqual(GEX_DEFAULTS);
-    expect(gexSettings("?expiries=week&range=25&walls=largest")).toEqual({ expiries: "week", range: "25", walls: "largest" });
+    expect(gexSettings("?expiries=week&range=25&walls=largest&sign_model=otm_customer")).toEqual({ expiries: "week", range: "25", walls: "largest", sign_model: "otm_customer" });
     expect(gexSettings("?expiries=2026-12-18")).toEqual({ ...GEX_DEFAULTS, expiries: "2026-12-18" });
-    expect(gexSettings("?range=99&walls=nope")).toEqual(GEX_DEFAULTS);
+    expect(gexSettings("?range=99&walls=nope&sign_model=x")).toEqual(GEX_DEFAULTS);
+  });
+
+  it("words the settings: the expiry set (or the one expiry), strikes, walls and sign model", () => {
+    expect(gexFilterParts(GEX_DEFAULTS, ["2026-12-18", "2027-01-15"])).toEqual(["All expiries", "strikes ±15%", "walls support / resistance", "sign model naive"]);
+    expect(gexFilterParts({ ...GEX_DEFAULTS, expiries: "2026-12-18", range: "all", walls: "largest", sign_model: "covered_call" }, ["2026-12-18"]))
+      .toEqual(["2026-12-18 expiries", "strikes All", "walls largest", "sign model covered calls"]);
   });
   it("lists a strike's GEX and open interest in its tooltip", () => {
     const tip = gexStrikeTip({ strike: 245, call_gex: 1.2e6, put_gex: -3.4e5, net_gex: 8.6e5, call_oi: 1234, put_oi: 567, ...FLOW });
@@ -47,15 +53,5 @@ describe("gamma exposure helpers", () => {
   it("draws call GEX right of the centre line and put GEX left of it", () => {
     expect(gexSegments(strike(100, 4, -8), 500, 60, 8)).toEqual({ call: [500, 530], put: [440, 500] });
     expect(gexSegments(strike(100, 0, 0), 500, 60, 0)).toEqual({ call: [500, 500], put: [500, 500] });
-  });
-
-  it("labels the walls and the flip, leaving out the ones without a value", () => {
-    const wall = (strike: number) => ({ strike, gex: 1 });
-    expect(gammaLevels({ call_wall: wall(745), put_wall: wall(732.5), flip: 738.2 })).toEqual([
-      { kind: "call", price: 745, label: "Call wall 745" },
-      { kind: "put", price: 732.5, label: "Put wall 732.5" },
-      { kind: "flip", price: 738.2, label: "Flip 738.20" },
-    ]);
-    expect(gammaLevels({ call_wall: null, put_wall: wall(735), flip: null })).toEqual([{ kind: "put", price: 735, label: "Put wall 735" }]);
   });
 });

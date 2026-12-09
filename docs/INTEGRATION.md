@@ -308,12 +308,15 @@ Unchanged from the API contract in optionlens-mac `src/api/types.ts` (same paths
   tooltip of the series). It reloads with the intraday bars (every 60 s while quotes flow) and with the window in view.
 - **Gamma overlays on the chart**: the chart's "Gamma exposure" and "Gamma levels" chips read `GET /gex` (one request
   for both) with the symbol's Gamma exposure tab settings (its remembered query string, docs/ticker-state.md), else
-  that tab's defaults `expiries=all&range=15&walls=sides`, passing the live `spot` at most every 5 s like the tab
+  that tab's defaults `expiries=all&range=15&walls=sides&sign_model=naive`, passing the live `spot` at most every 5 s like the tab
   (`src/pages/symbol/liveGex.ts`). "Gamma exposure": a second side panel (right of the volume profile), one row per
   strike, call GEX right of a centre line and put GEX left, scaled to the largest GEX among the strikes in view; item
   tooltip: strike, call / put / net GEX, OI. "Gamma levels": `call_wall`, `put_wall` and `flip` as mark lines on the
-  price axis (hidden by ECharts outside its range, so they never widen it; null ones omitted), labelled at the plot's
-  right edge. A `no_chain` / `no_options` answer becomes a one-line note under the chart.
+  price axis (hidden by ECharts outside its range, so they never widen it; null ones omitted; tags at the plot's top /
+  bottom edge instead), labelled at the plot's right edge, each wall with its `walls_detail` status (unless `away`)
+  and zone in short ("Put wall 215 · testing · support · below: short gamma (faster moves)", from `beyond_regime`),
+  and `transition_zone` shaded as a mark area (a zone without width is not drawn). A `no_chain` / `no_options` answer
+  becomes a one-line note under the chart.
 - **Dealer positioning** (`GET /api/symbol/{sym}/gex` → `Gex`, `/gex/cashout` → `GexCashout`, `/gex/clock` →
   `GexClock`, `/gex/history` → `GexHistory`; `GET /api/market/events` → `MacroEvents`; `GET /api/signals/scorecard`
   → `SignalScorecard`; services/symbol_gex.py over analytics `gex`, `dealer_flows`, `walls`, `oi_estimate`,
@@ -376,6 +379,11 @@ Unchanged from the API contract in optionlens-mac `src/api/types.ts` (same paths
   - *Gamma clock* (`/gex/clock`): `net_gex[i][j]` = total net GEX at `times[i]` (from now, or the session's open when
     it is ahead, to its close every 15 minutes) if the price were `prices[j]` (spot ± 3% in 0.25% steps), each
     contract's time to expiry shrinking with the clock (expired: no gamma); `flips[i]` per time on the price axis.
+  - *Renderer* (src/pages/symbol/GexTab.tsx, GexPanels.tsx, GexParts.tsx; texts in src/lib/dealer.ts): the tab keeps
+    `/gex` live (above) and asks `/gex/clock` and `/gex/cashout?n=10` with the tab's `expiries` and `sign_model` and
+    the live spot, again every 60 s while quotes flow; `sign_model` is the tab's URL query (per ticker). `hold_rate`
+    null reads "collecting"; the scorecard page (My → Signal scorecard, `/signals`) shows "Collecting data" ("Collecting
+    since Dec 9" when the answer carries a `since` date) while `available` is false, and the rows' fields otherwise.
   - *Phase-2 contracts.* `/gex/history` (`GexHistory`: `snapshots[]` of `GexSnapshot`, every 5 minutes) and
     `/api/signals/scorecard` (`SignalScorecard`: `signals[]` of `SignalStat`) answer
     `{"available": false, "reason": "collecting", ...empty lists}` until the signal logger has data.

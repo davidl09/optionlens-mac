@@ -25,7 +25,8 @@ import { loadPref, savePref } from "../../lib/storage";
 import { levelLabels, profileOverlay, type ProfileOverlay } from "../../lib/volumeProfile";
 import { useTabQuery, useTabState } from "../../state/tabState";
 import { type ChartWindow, sameWindow } from "../../lib/chartWindow";
-import { gammaLevels, GEX_EXPIRY_SETS, GEX_RANGES, GEX_WALLS, gexPanel, gexSettings } from "../../lib/gex";
+import { flipBand, flipZoneText, gammaLevels } from "../../lib/dealer";
+import { gexFilterParts, gexPanel, gexSettings } from "../../lib/gex";
 import { noChainCode } from "./ChainRefresh";
 import { useLiveGex } from "./liveGex";
 
@@ -249,13 +250,13 @@ function GammaNote({ sym, st, settings }: { sym: string } & ReturnType<typeof us
   }
   const g = st.data;
   if (!g) return null;
-  const label = <T extends string>(opts: { value: T; label: string }[], v: string) => opts.find((o) => o.value === v)?.label ?? v;
-  const expiries = g.selected_expiries.length === 1 && !GEX_EXPIRY_SETS.some((o) => o.value === settings.expiries) ? g.selected_expiries[0] : label(GEX_EXPIRY_SETS, settings.expiries);
+  const [expiries, strikes, walls, model] = gexFilterParts(settings, g.selected_expiries);
+  const zone = flipZoneText(flipBand(g.transition_zone));
   return (
     <div className="legend-note small muted gamma-note">
-      Gamma exposure ({expiries} expiries · strikes {label(GEX_RANGES, settings.range)} · walls {label(GEX_WALLS, settings.walls).toLowerCase()}, as on the Gamma exposure tab)
+      Gamma exposure ({[expiries, strikes, walls, ...(settings.sign_model === "naive" ? [] : [model])].join(" · ")}, as on the Gamma exposure tab)
       {g.strikes.length ? " · bars right = call GEX, left = put GEX, the longest = the largest in view" : " · no open interest within this strike range"}
-      {" "}· {gammaLevels(g).map((l) => l.label).join(" · ") || "no walls or flip"}
+      {" "}· {gammaLevels(g).map((l) => l.label).join(" · ") || "no walls or flip"}{zone ? ` · ${zone.toLowerCase()} (shaded)` : ""}
     </div>
   );
 }
@@ -286,7 +287,8 @@ export function ChartTab() {
   const g = gamma.st.error ? null : gamma.st.data;
   const gex = useMemo(() => (gexOn && g ? gexPanel(g) : null), [gexOn, g]);
   const levels = useMemo(() => (levelsOn && g ? gammaLevels(g) : []), [levelsOn, g]);
-  const overlays: PriceOverlays = { profile: overlay, gex, levels, onWindow: profileOn ? onWindow : undefined };
+  const band = useMemo(() => (levelsOn && g ? flipBand(g.transition_zone) : null), [levelsOn, g]);
+  const overlays: PriceOverlays = { profile: overlay, gex, levels, flipBand: band, onWindow: profileOn ? onWindow : undefined };
   return (
     <Card title="Price chart" actions={
       <div className="toolbar">
@@ -313,7 +315,7 @@ export function ChartTab() {
           <label className={`chip ${gexOn ? "on" : ""}`} title="Dealer gamma exposure by strike in a panel beside the price axis (call GEX right, put GEX left), with the Gamma exposure tab's settings">
             <input type="checkbox" checked={gexOn} onChange={() => setGexOn((on) => !on)} />Gamma exposure
           </label>
-          <label className={`chip ${levelsOn ? "on" : ""}`} title="The call wall, put wall and gamma flip as lines across the price chart (when in its price range)">
+          <label className={`chip ${levelsOn ? "on" : ""}`} title="The call wall, put wall and gamma flip as lines across the price chart (when in its price range; tags at its edge otherwise), each wall labelled with its status and what lies beyond it, and the flips' transition zone shaded">
             <input type="checkbox" checked={levelsOn} onChange={() => setLevelsOn((on) => !on)} />Gamma levels
           </label>
         </div>

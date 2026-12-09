@@ -49,7 +49,9 @@ Control → where it lives → stateful per ticker now? ("table" = the table's s
 | Activity | Top contracts table | `table.topContracts` | yes |
 | Open interest | Expiry | URL `expiry` | yes |
 | Open interest | Max pain, OI increases / decreases tables | `table.maxPain`, `table.increases`, `table.decreases` | yes |
-| Gamma exposure | Expiries (set or single expiry), strike range, walls | URL `expiries`, `range`, `walls` | yes |
+| Gamma exposure | Expiries (set or single expiry), strike range, walls, sign model | URL `expiries`, `range`, `walls`, `sign_model` (the chart's gamma overlays and the tab's gamma clock and cash-out list use them too) | yes |
+| Gamma exposure | Vanna & charm by-strike switch | `flowGreek` | yes |
+| Gamma exposure | Cash-out tracker table | `table.cashout` | yes |
 | Calculator | Legs | `LegsProvider` | yes (as before) |
 | Calculator | Base expiry, template, evaluation date, IV shift, IV crush switch | `base`, `template`, `evalDays`, `ivShift`, `crush` | yes |
 | Calculator | P/L by price table | `table.pl` | yes |

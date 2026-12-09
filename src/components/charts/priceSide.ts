@@ -3,7 +3,8 @@
 // price axis); it draws right of the plot (not clipped to it: lib/priceSide.ts places it), rows clipped to the plot's
 // height, so it shares the price axis exactly: same scale, same zoom and rescaling. Hovering a row shows its tooltip.
 // Level lines are mark lines on the price axis (hidden by ECharts when outside its range).
-import type { GammaLevel, GexPanel } from "../../lib/gex";
+import { flipZoneText, type GammaLevel, levelText } from "../../lib/dealer";
+import type { GexPanel } from "../../lib/gex";
 import { gexMaxInView, gexSegments, gexStrikeTip } from "../../lib/gex";
 import type { MoneyStyle } from "../../lib/format";
 import { clipBand, type PanelBox } from "../../lib/priceSide";
@@ -117,12 +118,18 @@ export function lastClose(bars: ({ close: number } | null | undefined)[]): numbe
 }
 
 /** The call wall, put wall and gamma flip across the plot, labelled at its right edge (below the line: the volume
- * profile's labels sit above theirs). */
-export function gammaLevelsSeries(levels: GammaLevel[], p: Palette) {
+ * profile's labels sit above theirs) with each wall's status and zone; the flips' transition zone (`band`) shaded
+ * between its lowest and highest flip. */
+export function gammaLevelsSeries(levels: GammaLevel[], band: [number, number] | null, p: Palette) {
   const color = LEVEL_COLORS(p);
   return {
     name: "Gamma levels", type: "line", data: [], silent: true,
-    markLine: { silent: true, symbol: "none", animation: false, data: levels.map((l) => levelLine(l.price, l.label, color[l.kind], DASH_DOT, p, true)) },
+    markLine: { silent: true, symbol: "none", animation: false, data: levels.map((l) => levelLine(l.price, levelText(l), color[l.kind], DASH_DOT, p, true)) },
+    ...(band ? { markArea: { silent: true, animation: false, data: [[
+      { yAxis: band[0], name: flipZoneText(band), itemStyle: { color: color.flip, opacity: 0.1 },
+        label: { position: "insideLeft", color: color.flip, fontSize: 10, fontWeight: 600 } },
+      { yAxis: band[1] },
+    ]] } } : {}),
   };
 }
 

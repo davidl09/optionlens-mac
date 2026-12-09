@@ -31,7 +31,7 @@ test("Gamma exposure draws GEX by strike beside the price axis, with a tooltip; 
   await chip(page, "Gamma exposure").click();
   const g = gex("AAPL", "all", "15");
   await expect(page.locator(".gex-summary")).toHaveAttribute("data-strikes", String(g.strikes.length));
-  expect(asked).toEqual(["?expiries=all&range=15&walls=sides"]);                  // the Gamma exposure tab's defaults
+  expect(asked).toEqual(["?expiries=all&range=15&walls=sides&sign_model=naive"]); // the Gamma exposure tab's defaults
   await expect(page.locator(".gamma-note")).toContainText("Gamma exposure (All expiries · strikes ±15% · walls support / resistance, as on the Gamma exposure tab) · bars right = call GEX, left = put GEX, the longest = the largest in view");
 
   // hover the GEX panel (right of the plot) down the price axis: a strike's tooltip
@@ -47,8 +47,10 @@ test("Gamma exposure draws GEX by strike beside the price axis, with a tooltip; 
   expect(g.strikes.map((s) => s.strike)).toContain(k);
 
   await chip(page, "Gamma levels").click();
-  await expect(page.locator(".gamma-summary")).toHaveText("Gamma levels: Call wall 250, Put wall 215, Flip 226.10");
-  await expect(page.locator(".gamma-note")).toContainText("Call wall 250 · Put wall 215 · Flip 226.10");
+  // each wall labelled with its zone (status too unless away); the flips' transition zone shaded
+  await expect(page.locator(".gamma-summary")).toHaveText("Gamma levels: Call wall 250 · resistance · above: long gamma (damped moves), "
+    + "Put wall 215 · support · below: short gamma (faster moves), Flip 226.10; Flip zone 226.10 – 228.40");
+  await expect(page.locator(".gamma-note")).toContainText("Call wall 250 · Put wall 215 · Flip 226.10 · flip zone 226.10 – 228.40 (shaded)");
   expect(asked).toHaveLength(1);                                                   // one request feeds both
   await chip(page, "Gamma exposure").click();
   await expect(page.locator(".gex-summary")).toHaveCount(0);
@@ -79,8 +81,28 @@ test("the chips keep their state across the symbol's tabs; the GEX settings foll
   await expect(chip(page, "Gamma levels")).toHaveClass(/\bon\b/);
   await expect(page.getByText("VWAP computed from the bars")).toHaveCount(0);
   await expect(page.locator(".gex-summary")).toHaveAttribute("data-strikes", String(gex("AAPL", "all", "25").strikes.length));
-  expect(asked.at(-1)).toBe("?expiries=all&range=25&walls=largest");
-  await expect(page.locator(".gamma-note")).toContainText("strikes ±25% · walls largest");
+  expect(asked.at(-1)).toBe("?expiries=all&range=25&walls=largest&sign_model=naive");
+  await expect(page.locator(".gamma-note")).toContainText("strikes ±25% · walls largest, as on");
+
+  // the sign model follows the tab too, named in the note when it is not the naive one; the levels move with it
+  await tab(page, "Gamma exposure");
+  await page.getByRole("radiogroup", { name: "Sign model" }).getByRole("radio", { name: "OTM buyers" }).click();
+  await expect(page).toHaveURL(/sign_model=otm_customer/);
+  await tab(page, "Chart");
+  await expect(page.locator(".gamma-note")).toContainText("walls largest · sign model otm buyers, as on the Gamma exposure tab");
+  expect(asked.at(-1)).toBe("?expiries=all&range=25&walls=largest&sign_model=otm_customer");
+  await expect(page.locator(".gamma-summary")).toContainText("Call wall 255 · resistance");
+  await expect(page.locator(".gamma-summary")).toContainText("Flip 223.30");
+  expect(live.errors).toEqual([]);
+});
+
+test("Gamma levels label a wall being tested with its status chip and zone", async ({ page }) => {
+  const live = await setup(page);
+  live.serve(sse("status", STATUS.closed));
+  await page.goto("/s/SPY/chart?range=1d");
+  await chip(page, "Gamma levels").click();
+  await expect(page.locator(".gamma-summary")).toHaveText("Gamma levels: Call wall 250 · approaching · resistance · above: long gamma (damped moves), "
+    + "Put wall 215 · testing · support · below: short gamma (faster moves), Flip 226.10; Flip zone 226.10 – 228.40");
   expect(live.errors).toEqual([]);
 });
 

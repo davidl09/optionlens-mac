@@ -1,5 +1,5 @@
 // Routes a mocked /api request to its fixture. Returns null for unknown endpoints (test fails loudly).
-import type { CalcRequest, GexRange, GexWalls, IntradayInterval, IntradayRange, PortfolioSettings, SurfaceMode, SurfaceRows, Watchlist } from "../../src/api/types";
+import type { CalcRequest, GexRange, GexSignModel, GexWalls, IntradayInterval, IntradayRange, PortfolioSettings, SurfaceMode, SurfaceRows, Watchlist } from "../../src/api/types";
 import * as live from "./live";
 import * as mcp from "./mcp";
 import * as portfolio from "./portfolio";
@@ -44,6 +44,8 @@ export function handle(method: string, url: URL, body: unknown): MockResponse | 
   }
   if (p === "/api/search") return ok(m.search(q.get("q") ?? ""));
   if (p === "/api/market/overview") return ok(m.overview());
+  if (p === "/api/market/events") return ok(m.macroEvents());
+  if (p === "/api/signals/scorecard") return ok(m.SCORECARD_COLLECTING);
   if (p === "/api/strategy-templates") return ok(m.TEMPLATES);
   if (p === "/api/calc/strategy" && method === "POST") {
     const r = m.calc(body as CalcRequest);
@@ -110,7 +112,12 @@ export function handle(method: string, url: URL, body: unknown): MockResponse | 
       case "open-interest": return ok(s.openInterest(sym, exp));
       case "contract": return ok(s.contract(sym, decodeURIComponent(parts[4] ?? "")));
       case "volatility": return ok(s.volatility(sym));
-      case "gex": return ok(s.gex(sym, q.get("expiries") ?? "all", (q.get("range") ?? "15") as GexRange, (q.get("walls") ?? "sides") as GexWalls));
+      case "gex":
+        if (parts[4] === "cashout") return ok(s.gexCashout(sym, q.get("expiries") ?? "all"));
+        if (parts[4] === "clock") return ok(s.gexClock(sym, q.get("expiries") ?? "near"));
+        if (parts[4] === "history") return ok(s.gexHistory(sym));
+        return ok(s.gex(sym, q.get("expiries") ?? "all", (q.get("range") ?? "15") as GexRange, (q.get("walls") ?? "sides") as GexWalls,
+          (q.get("sign_model") ?? "naive") as GexSignModel));
       case "skew": return ok(s.skew(sym, exp));
       case "iv-surface": return ok(s.ivSurface(sym, (q.get("rows") ?? "delta") as SurfaceRows, (q.get("mode") ?? "iv") as SurfaceMode));
       case "implied-moves": return ok(s.impliedMoves(sym));

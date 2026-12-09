@@ -11,6 +11,7 @@ import PortfolioPage from "./pages/Portfolio";
 import ReportPage from "./pages/ReportPage";
 import ReportsIndex from "./pages/ReportsIndex";
 import SettingsPage from "./pages/SettingsPage";
+import { SignalScorecardPage } from "./pages/SignalScorecard";
 import SymbolLayout from "./pages/symbol/SymbolLayout";
 import Watchlists from "./pages/Watchlists";
 import { ViewReporter } from "./components/ViewReporter";
@@ -42,6 +43,7 @@ export default function App() {
                 <Route path="/watchlists" element={<Watchlists />} />
                 <Route path="/portfolio" element={<PortfolioPage />} />
                 <Route path="/alerts" element={<Alerts />} />
+                <Route path="/signals" element={<SignalScorecardPage />} />
                 <Route path="/status" element={<StatusPage />} />
                 <Route path="/settings" element={<SettingsPage />} />
                 <Route path="/about" element={<AboutPage />} />

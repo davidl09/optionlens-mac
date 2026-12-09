@@ -60,6 +60,7 @@ const PAGES: [string, string | RegExp][] = [
   ["/watchlists", "Earnings plays"],
   ["/portfolio", "Positions"],
   ["/alerts", "Your alerts"],
+  ["/signals", "How reliable are the dealer-positioning signals?"],
   ["/status", "Job runs"],
   ["/about", "Not available (no free source)"],
   ["/settings", "available in the OptionLens desktop app"],
@@ -562,17 +563,17 @@ test("gamma exposure: bars, walls and flip; expiry and strike filters refetch", 
   await expect(net).not.toHaveText(before ?? "");
   await expect(page.getByText(/^1 expiry · /)).toBeVisible();
   const got = (search: string) => page.waitForResponse((r) => r.url().endsWith(`/gex${search}`));
-  await Promise.all([got("?expiries=near&range=25&walls=sides"), page.getByRole("radio", { name: "±25%" }).click()]);
+  await Promise.all([got("?expiries=near&range=25&walls=sides&sign_model=naive"), page.getByRole("radio", { name: "±25%" }).click()]);
   await expect(page).toHaveURL(/range=25/);
-  await Promise.all([got("?expiries=2026-12-18&range=25&walls=sides"), page.getByLabel("Single expiry").selectOption("2026-12-18")]);
+  await Promise.all([got("?expiries=2026-12-18&range=25&walls=sides&sign_model=naive"), page.getByLabel("Single expiry").selectOption("2026-12-18")]);
   await expect(page).toHaveURL(/expiries=2026-12-18/);
   await expect(page.getByRole("radio", { name: "0–1 DTE" })).toHaveAttribute("aria-checked", "false");
-  expect(asked).toEqual(expect.arrayContaining(["?expiries=all&range=15&walls=sides", "?expiries=near&range=15&walls=sides",
-    "?expiries=near&range=25&walls=sides", "?expiries=2026-12-18&range=25&walls=sides"]));
+  expect(asked).toEqual(expect.arrayContaining(["?expiries=all&range=15&walls=sides&sign_model=naive", "?expiries=near&range=15&walls=sides&sign_model=naive",
+    "?expiries=near&range=25&walls=sides&sign_model=naive", "?expiries=2026-12-18&range=25&walls=sides&sign_model=naive"]));
   // walls: support / resistance by default; "Largest" asks for the largest of each anywhere
   const walls = page.getByRole("radiogroup", { name: "Walls" });
   await expect(walls.getByRole("radio").filter({ hasText: "Support / resistance" })).toHaveAttribute("aria-checked", "true");
-  await Promise.all([got("?expiries=2026-12-18&range=25&walls=largest"), walls.getByRole("radio").filter({ hasText: "Largest" }).click()]);
+  await Promise.all([got("?expiries=2026-12-18&range=25&walls=largest&sign_model=naive"), walls.getByRole("radio").filter({ hasText: "Largest" }).click()]);
   await expect(page).toHaveURL(/walls=largest/);
   await page.getByRole("button", { name: /Switch to light theme/ }).click();
   await page.goto("/s/AAPL/gex");

@@ -1,7 +1,7 @@
 // Per-symbol fixtures conforming to src/api/types.ts.
 import type {
   Activity, BacktestResult, BacktestTrade, Bar, Chain, ContractHistory, Dividends, Earnings, EarningsStrategyResult, Events, ExpiryInfo,
-  Fundamentals, Gex, GexRange, GexWalls, ImpliedMoves, Insiders, IntradayBar, IntradayBars, IntradayInterval, IntradayRange, NewsItem, OpenInterest, OptionRow, PriceAction, Profile, Quote, ReportResult, Seasonality, Skew, IvSurface, SurfaceCell, SurfaceMode, SurfaceRows,
+  Fundamentals, Gex, GexCashout, GexClock, GexEvent, GexHistory, GexRange, GexSignModel, GexWalls, GexWallDetail, ImpliedMoves, Insiders, IntradayBar, IntradayBars, IntradayInterval, IntradayRange, NewsItem, OpenInterest, OptionRow, PriceAction, Profile, Quote, ReportResult, Seasonality, Skew, IvSurface, SurfaceCell, SurfaceMode, SurfaceRows,
   IvHvZ, KeyStats, Leg, StraddleInfo, SymbolSummary, TradeIdea, TradeIdeas, VolSeasonality, Volatility, VolumeProfile,
 } from "../../src/api/types";
 import { addDays, between, NOW, pick, reseed, rnd, round, rowsFor, SYMBOLS, TODAY, tradingDays, walk } from "./gen";
@@ -213,8 +213,21 @@ export function openInterest(sym: string, expiry: string | null): OpenInterest {
   };
 }
 
-/** Dealer GEX: a call wall at 250 and a put wall at 215 around spot 231.42; 0–1 DTE is a third of all expiries. */
-export function gex(sym: string, which: string, range: GexRange, walls: GexWalls = "sides"): Gex {
+/** FOMC in SPY's expiries: the event card (an index / ETF symbol); the walls of SPY are near spot (statuses, a hold rate). */
+const SPY_EVENT: GexEvent = {
+  kind: "fomc", name: "FOMC statement", at: "2026-12-16T14:00:00-05:00", source: "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm", confirmed: true,
+  implied_move: 0.0123, variance: 0.000151, base_iv: 0.162, method: "pre_event", expiries_used: ["2026-12-18", "2027-01-15"], reason: null,
+  iv_drop: [{ expiry: "2026-12-18", atm_iv: 0.214, iv_after: 0.168, drop_pts: 4.6 }, { expiry: "2027-01-15", atm_iv: 0.189, iv_after: 0.171, drop_pts: 1.8 }],
+  vanna_flow: 1.84e9,
+};
+/** The sign models' shift of the flip and the walls against naive (mocked). */
+const MODEL_SHIFT: Record<GexSignModel, Gex["model_shift"]> = {
+  naive: { flip: 0, call_wall: 0, put_wall: 0 }, otm_customer: { flip: -2.8, call_wall: 5, put_wall: 0 }, covered_call: { flip: 1.4, call_wall: 0, put_wall: 0 },
+};
+
+/** Dealer GEX: a call wall at 250 and a put wall at 215 around spot 231.42; 0–1 DTE is a third of all expiries. The sign
+ * model moves the flip and the call wall (MODEL_SHIFT); SPY's walls are being tested / approached and it has an FOMC event. */
+export function gex(sym: string, which: string, range: GexRange, walls: GexWalls = "sides", signModel: GexSignModel = "naive"): Gex {
   const scale = which === "near" ? 0.3 : which === "all" ? 1 : 0.6;
   const lim = range === "15" ? 0.15 : range === "25" ? 0.25 : 1;
   const rows = STRIKES.filter((k) => Math.abs(k / SPOT - 1) <= lim).map((k) => {
@@ -225,32 +238,70 @@ export function gex(sym: string, which: string, range: GexRange, walls: GexWalls
       net_vanna: round(-(call + put) * 0.4, 0), net_charm: round(-(call + put) * 0.02, 0),
       call_oi_low: Math.round(call_oi * 0.9), call_oi_high: Math.round(call_oi * 1.1), put_oi_low: Math.round(put_oi * 0.9), put_oi_high: Math.round(put_oi * 1.1) };
   });
+  const spy = sym === "SPY";
+  const flip = round(226.1 + (MODEL_SHIFT[signModel].flip ?? 0));
+  const callWall = 250 + (MODEL_SHIFT[signModel].call_wall ?? 0);
   const sets: Record<string, string[]> = { all: EXPIRY_DATES, near: EXPIRY_DATES.slice(0, 1), week: EXPIRY_DATES.slice(0, 1), "30d": EXPIRY_DATES.slice(0, 3) };
   const total = (key: "call_gex" | "put_gex") => rows.reduce((a, r) => a + r[key], 0);
   return {
     symbol: sym, asof: NOW, spot: SPOT, expiries_filter: which, range, walls, expiries: listedExpiries(), selected_expiries: sets[which] ?? [which],
     strikes: rows, total_net_gex: total("call_gex") + total("put_gex"), total_call_gex: total("call_gex"), total_put_gex: total("put_gex"),
-    regime: "long_gamma", call_wall: { strike: 250, gex: scale * 9.1e7 }, put_wall: { strike: 215, gex: -scale * 7.08e7 },
-    flip: 226.1, flip_pct: round(226.1 / SPOT - 1, 5), flip_reason: null, spot_above_flip: true, contracts: 412, contracts_without_gamma: 0,
-    evaluated_at: NOW, sign_model: "naive",
+    regime: "long_gamma", call_wall: { strike: callWall, gex: scale * 9.1e7 }, put_wall: { strike: 215, gex: -scale * 7.08e7 },
+    flip, flip_pct: round(flip / SPOT - 1, 5), flip_reason: null, spot_above_flip: true, contracts: 412, contracts_without_gamma: 0,
+    evaluated_at: NOW, sign_model: signModel,
     vanna: { total: -4.1e8 }, charm: { total_per_hour: -2.2e7 },
-    flows: { charm_to_close: { flow: 2.1e7, until: NOW, hours: 1, path: [{ at: NOW, flow: 0 }] },
+    flows: { charm_to_close: { flow: 2.1e7, until: "2026-11-19T16:00:00-05:00", hours: 0.25, path: [{ at: NOW, flow: 0 }, { at: "2026-11-19T16:00:00-05:00", flow: 2.1e7 }] },
              vanna: [-10, -5, -1, 1, 5, 10].map((p) => ({ iv_change_pts: p, flow: -p * 4.3e8 })) },
-    flips: { near: 228.4, week: 227.2, all: 226.1, selected: 226.1 }, transition_zone: [226.1, 228.4],
+    flips: { near: 228.4, week: 227.2, all: 226.1, selected: flip }, transition_zone: [226.1, 228.4],
     oi_asof: "2026-11-18T21:00:00Z", oi_age_hours: 23,
     oi_band: { volume_counted: true, low: { total_net_gex: 8e8, flip: 224.9, call_wall: 250, put_wall: 215 },
                high: { total_net_gex: 6e8, flip: 227.3, call_wall: 250, put_wall: 220 },
                flip_range: [224.9, 227.3], call_wall_range: [250, 250], put_wall_range: [215, 220] },
-    model_shift: { flip: 0, call_wall: 0, put_wall: 0 },
+    model_shift: MODEL_SHIFT[signModel],
     walls_detail: {
-      call: { strike: 250, gex: scale * 9.1e7, distance: round(250 - SPOT), distance_pct: round(250 / SPOT - 1, 5), strength: 0.12, strength_bucket: "moderate",
-              status: "away", beyond_regime: "long_gamma", zone: "250: resistance until broken; above it, dealers are long gamma — moves are damped", hold_rate: null },
+      call: { strike: callWall, gex: scale * 9.1e7, distance: round(callWall - SPOT), distance_pct: round(callWall / SPOT - 1, 5), strength: 0.12, strength_bucket: "moderate",
+              status: spy ? "approaching" : "away", beyond_regime: "long_gamma", zone: `${callWall}: resistance until broken; above it, dealers are long gamma — moves are damped`,
+              hold_rate: spy ? { rate: 0.71, n: 48, strength_bucket: "moderate" } : null },
       put: { strike: 215, gex: -scale * 7.08e7, distance: round(215 - SPOT), distance_pct: round(215 / SPOT - 1, 5), strength: 0.09, strength_bucket: "moderate",
-             status: "away", beyond_regime: "short_gamma", zone: "215: support until broken; below it, dealers are short gamma — moves speed up", hold_rate: null },
-      strike_step: 2.5, bars: 0 },
-    event: null,
+             status: spy ? "testing" : "away", beyond_regime: "short_gamma", zone: "215: support until broken; below it, dealers are short gamma — moves speed up", hold_rate: null },
+      strike_step: 2.5, bars: spy ? 352 : 0 } satisfies Record<"call" | "put", GexWallDetail> & { strike_step: number; bars: number },
+    event: spy ? SPY_EVENT : null,
   };
 }
+
+/** Contracts traded today by closing-flow risk (GET /gex/cashout). */
+export function gexCashout(sym: string, which: string): GexCashout {
+  const item = (strike: number, right: "C" | "P", volume: number, oi: number, profit: number, score: number, flow: number, text: string) => ({
+    osi: `${sym}261218${right}00${strike}000`, expiry: "2026-12-18", strike, right, volume, oi, vol_oi: round(volume / oi, 2),
+    moneyness: round(strike / SPOT - 1, 4), itm: right === "P" ? strike > SPOT : strike < SPOT, distance: round(strike - SPOT),
+    price: 3.2, basis_price: round(3.2 / (1 + profit), 2), profit_pct: profit, dealer_sign: right === "P" ? -1 : 1, delta: right === "P" ? -0.55 : 0.48,
+    unwind_flow: flow, score, text,
+  });
+  return {
+    symbol: sym, asof: NOW, evaluated_at: NOW, spot: SPOT, expiries_filter: which, selected_expiries: EXPIRY_DATES.slice(0, 3), sign_model: "naive",
+    basis: { kind: "prev_close", date: "2026-11-18" },
+    items: [
+      item(235, "P", 33100, 5400, 0.4, 82, 1.4e8, "235P: 33.1k traded, ~6× OI, now in the money, +40% today — customers likely to take profits; dealers then buy (they unwind short puts)"),
+      item(240, "C", 21000, 9000, -0.2, 41, -6.1e7, "240C: 21k traded, ~2× OI, out of the money, -20% today — dealers then sell (they unwind long calls)"),
+      item(230, "C", 15000, 12000, 0.15, 63, -9.8e7, "230C: 15k traded, ~1× OI, now in the money, +15% today — dealers then sell (they unwind long calls)"),
+    ],
+  };
+}
+
+/** Net GEX by price × time to the close (GET /gex/clock): 3 quarter-hours, 5 prices; the flip drifts up into the close. */
+export function gexClock(sym: string, which: string): GexClock {
+  const prices = [-0.01, -0.005, 0, 0.005, 0.01].map((f) => round(SPOT * (1 + f)));
+  const times = ["2026-11-19T15:30:00-05:00", "2026-11-19T15:45:00-05:00", "2026-11-19T16:00:00-05:00"];
+  const flips = [229.6, 230.4, 231.1];
+  return {
+    symbol: sym, asof: NOW, evaluated_at: NOW, spot: SPOT, expiries_filter: which, selected_expiries: EXPIRY_DATES.slice(0, 1), sign_model: "naive",
+    prices, times, until: times[2], flips,
+    net_gex: times.map((_, i) => prices.map((p) => round((p - flips[i]) * 4e7 * (1 + i), 0))),
+  };
+}
+
+/** Phase-2 stubs (GET /gex/history): nothing logged yet. */
+export const gexHistory = (sym: string): GexHistory => ({ available: false, reason: "collecting", symbol: sym, snapshots: [] });
 
 export function contract(sym: string, code: string): ContractHistory {
   const c = chain(sym, null);

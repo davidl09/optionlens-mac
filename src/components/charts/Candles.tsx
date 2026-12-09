@@ -7,7 +7,8 @@ import { useCallback, useEffect, useMemo, useRef } from "react";
 import type { Bar } from "../../api/types";
 import { chartWindow, type ChartWindow, zoomIndices } from "../../lib/chartWindow";
 import { fmt } from "../../lib/format";
-import type { GammaLevel, GexPanel } from "../../lib/gex";
+import { flipZoneText, type GammaLevel, levelText } from "../../lib/dealer";
+import type { GexPanel } from "../../lib/gex";
 import { sideLayout, type SidePanel } from "../../lib/priceSide";
 import { levelLabels, type ProfileOverlay } from "../../lib/volumeProfile";
 import { useMoney } from "../Money";
@@ -109,14 +110,16 @@ interface CandlesProps {
   gex?: GexPanel | null;
   /** Gamma levels drawn across the plot. */
   levels?: GammaLevel[];
+  /** The gamma flips' transition zone shaded across the plot (null: none). */
+  flipBand?: [number, number] | null;
   /** The window in view (null: the whole range), once the zoom settles. */
   onWindow?: (w: ChartWindow | null) => void;
 }
 
 /** What is drawn with the candles beside the bars (the page passes it through unchanged). */
-export type PriceOverlays = Pick<CandlesProps, "profile" | "gex" | "levels" | "onWindow">;
+export type PriceOverlays = Pick<CandlesProps, "profile" | "gex" | "levels" | "flipBand" | "onWindow">;
 
-export function CandlesVolume({ series, height = 460, live = false, profile = null, gex = null, levels = [], onWindow }: CandlesProps) {
+export function CandlesVolume({ series, height = 460, live = false, profile = null, gex = null, levels = [], flipBand = null, onWindow }: CandlesProps) {
   const p = usePalette();
   const money = useMoney();
   const settle = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -207,12 +210,13 @@ export function CandlesVolume({ series, height = 460, live = false, profile = nu
           }),
         },
         ...(shades.length ? [shadeSeries(shades, p)] : []),
-        ...(levels.length ? [gammaLevelsSeries(levels, p), gammaEdgeTagsSeries(levels, lastClose(bars), p)] : []),
+        ...(levels.length || flipBand ? [gammaLevelsSeries(levels, flipBand, p)] : []),
+        ...(levels.length ? [gammaEdgeTagsSeries(levels, lastClose(bars), p)] : []),
         ...(profile && side.at.profile ? [profilePanelSeries(profile, side.at.profile, p)] : []),
         ...(gex && side.at.gex ? [gexPanelSeries(gex, side.at.gex, p, money)] : []),
       ],
     };
-  }, [p, money, series, profile, gex, levels]);
+  }, [p, money, series, profile, gex, levels, flipBand]);
   const shown = series.bars.flatMap((b, i) => (b ? [i] : []));
   const n = shown.length;
   const li = shown[n - 1];
@@ -232,7 +236,7 @@ export function CandlesVolume({ series, height = 460, live = false, profile = nu
         </p>
       )}
       {gex && <p className="sr-only gex-summary" data-strikes={gex.strikes.length}>Gamma exposure by strike: {gex.strikes.length} strikes</p>}
-      {levels.length > 0 && <p className="sr-only gamma-summary">Gamma levels: {levels.map((l) => l.label).join(", ")}</p>}
+      {levels.length > 0 && <p className="sr-only gamma-summary">Gamma levels: {levels.map(levelText).join(", ")}{flipBand ? `; ${flipZoneText(flipBand)}` : ""}</p>}
     </>
   );
 }

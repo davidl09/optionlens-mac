@@ -293,7 +293,7 @@ quotes are US-only (the TSX has no extended-hours trading). The IBKR bridge cove
 ## Symbol pages keep their settings
 
 While you stay on a ticker, each of its tabs keeps what you set — chart range, interval, SMA, VWAP and overlay chips,
-the chain's expiry, side, strike range and greeks, gamma-exposure expiries / strikes / walls, skew and IV-surface
+the chain's expiry, side, strike range and greeks, gamma-exposure expiries / strikes / walls / sign model and its vanna / charm switch, skew and IV-surface
 views, the Trade ideas filter, calculator settings, table sorting, filters and columns — when you move to another tab
 and back. Another symbol starts at the defaults. Nothing is saved between sessions (see
 [docs/ticker-state.md](docs/ticker-state.md)).
@@ -319,12 +319,34 @@ Filters: all expiries, 0–1 DTE, this week, ≤ 30 DTE or one expiry; strikes w
 interest updates once a day (intraday 0DTE flow is not in it), and only the stored expiries and strikes count.
 `GET /api/symbol/{sym}/gex?expiries=all|near|week|30d|YYYY-MM-DD&range=15|25|all`.
 
-The engine also estimates the dealers' **vanna** and **charm** exposure and the hedge flows they imply (charm into the
-close, an IV drop or rise, the IV crush of the next FOMC / CPI release for index and ETF symbols or earnings for
-stocks), the flip of each expiry set (the transition zone), how old the open interest is and an intraday band for it,
-alternative dealer-sign models, wall strength and status (approaching / testing / held / broken from today's
-1-minute bars), a customer cash-out list and a price × time gamma clock — the API is in docs/INTEGRATION.md §5
-"Dealer positioning"; the screens for it come in a later release.
+The page is a dealer-positioning view; every figure is evaluated at one moment (shown with the live spot in the header,
+next to the filters and the open interest's age, e.g. "OI: yesterday's close, 18 h old"):
+
+- **Sign model** (Naive / OTM buyers / Covered calls): who is assumed long or short each contract. Naive: customers
+  long puts, short calls. OTM buyers: customers buy out-of-the-money options on both sides. Covered calls: customers
+  write calls above the money and buy puts. A non-naive model states its shift ("vs naive: flip −2.80 · call wall +5").
+- **Flip band**: the flip of 0–1 DTE, this week's and all expiries (e.g. 727.70 / 730.50 / 734.70); the range between
+  the lowest and the highest is the **transition zone**, shaded on the GEX chart (with the selected flip as a line) and
+  on the price chart's gamma levels. The flip's range with today's volume counted into the open interest is beside it.
+- **Wall status**: per wall the strike, distance, strength (share of the total GEX: strong / moderate / weak), status
+  from today's one-minute closes (approaching / testing / held / broken), what lies beyond it (e.g. "support · below:
+  short gamma (faster moves)"), the historical hold rate of walls that strong with its sample size ("collecting" until
+  enough walls are logged) and the strike's range with today's volume.
+- **Vanna & charm**: vanna (per 1 vol-point IV drop) and charm (per hour) exposure by strike and in total, the charm
+  hedge flow to the close ("Charm flow to close: +$21.0M buy (until 16:00)", with its path), the hedge flow if every IV
+  drops or rises 1 / 5 / 10 points, and an **event card** for the next scheduled vol event in the expiries (FOMC or CPI
+  for index and ETF symbols, earnings for stocks): time, implied move, ATM IV drop per expiry and the vanna flow when
+  the event's premium leaves the IVs; dates not re-read from the official schedule are marked unconfirmed. The next
+  FOMC and CPI are listed below it (and on the market dashboard). + = dealers buy the underlying, − = they sell.
+- **Gamma clock**: net GEX if the price were x (spot ± 3%) at each quarter-hour to the close, with the spot and the
+  flip over time; refreshed every minute while quotes flow.
+- **Customer cash-out tracker**: today's contracts most likely to be closed (a 0–100 score from volume / OI, closeness
+  to spot and the customers' profit today) with the dealers' unwind flow; sortable; a row opens the contract in the
+  calculator. Refreshed every minute while quotes flow.
+
+**My → Signal scorecard** (also linked from the page: "How reliable are these signals?") will show how each signal did
+against what followed it (hit rate, average move, sample size); until the engine has logged enough it says it is
+collecting. The API is in docs/INTEGRATION.md §5 "Dealer positioning".
 
 ## Volume profile
 
@@ -347,10 +369,11 @@ Symbol → Chart → **Gamma exposure** draws the dealers' gamma exposure by str
 axis (right of the volume profile when both are on): call GEX right of the panel's centre line, put GEX left of it, in
 the Gamma exposure page's colours, the longest bar being the largest GEX among the strikes in view; hovering a row
 shows the strike, call / put / net GEX and the open interest. **Gamma levels** draws the call wall, put wall and gamma
-flip as dash-dot lines across the price plot, labelled at its right edge ("Call wall 250", "Put wall 215", "Flip
-226.10"); a level outside the price range in view is not drawn (it never stretches the price axis), and one the
-engine has no value for is left out. Both use the Gamma exposure page's settings for the symbol (expiries, strike
-range, walls rule) when that page has been opened, else its defaults (all expiries, ±15%, support / resistance), and
+flip as dash-dot lines across the price plot, labelled at its right edge, each wall with its status (unless away) and
+what lies beyond it ("Put wall 215 · testing · support · below: short gamma (faster moves)"), and shades the flips'
+transition zone; a level outside the price range in view is tagged at the plot's top or bottom edge instead (it never
+stretches the price axis), and one the engine has no value for is left out. Both use the Gamma exposure page's
+settings for the symbol (expiries, strike range, walls rule, sign model) when that page has been opened, else its defaults (all expiries, ±15%, support / resistance), and
 follow the live price like that page. A symbol without an option chain gets a one-line note instead. Intraday
 ranges also have a **VWAP** chip (on by default) that shows or hides the trading day's VWAP line (every session from
 the first, unlike the header's regular-session VWAP). These chips are kept per

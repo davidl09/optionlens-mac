@@ -130,6 +130,10 @@ export function BarChart({ categories, series, yFmt = "num", height = 260, horiz
 /** A badge drawn before an x-axis label (e.g. "E" on the earnings expiry). */
 export interface XMark { index: number; badge: string }
 
+/** A line across the heatmap's rows: `xs[y]` = where it crosses row y, as a fractional x index (null: a gap). A
+ * constant `xs` draws a vertical line (e.g. the spot); a varying one a path (e.g. the gamma flip over time). */
+export interface HeatGuide { name: string; xs: (number | null)[]; tone: "accent" | "flip"; dashed?: boolean }
+
 export interface HeatmapProps {
   xLabels: string[];
   yLabels: string[];
@@ -147,6 +151,8 @@ export interface HeatmapProps {
   xMarks?: XMark[];
   /** Extra legend items after the colour bar. */
   legend?: ReactNode;
+  /** Lines drawn over the cells, labelled after their last point. */
+  guides?: HeatGuide[];
   height?: number;
   ariaLabel?: string;
 }
@@ -163,8 +169,44 @@ function hatch(x: number, y: number, w: number, h: number, color: string) {
   return out;
 }
 
+type CoordApi = { coord: (v: number[]) => number[]; size: (v: number[]) => number[] };
+
+/** A guide's pixel point on row y: interpolated between the neighbouring columns' centres. */
+function guidePoint(api: CoordApi, x: number, y: number): [number, number] {
+  const i = Math.floor(x);
+  const [x0, cy] = api.coord([i, y]);
+  const x1 = api.coord([i + 1, y])[0];
+  return [x0 + (x1 - x0) * (x - i), cy];
+}
+
+/** A heatmap guide: polylines through its rows (half a row past the first and last of each run), its name beside its
+ * top end. */
+function guideSeries(g: HeatGuide, p: Palette) {
+  const color = g.tone === "accent" ? p.accent : p.series[6];
+  return {
+    name: g.name, type: "custom", silent: true, z: 5, data: [[0, 0]], encode: { x: 0, y: 1 },
+    renderItem: (_: unknown, api: CoordApi) => {
+      const half = api.size([1, 1])[1] / 2;
+      const runs: [number, number][][] = [];
+      let run: [number, number][] = [];
+      g.xs.forEach((x, y) => {
+        if (x === null) { if (run.length) runs.push(run); run = []; return; }
+        run.push(guidePoint(api, x, y));
+      });
+      if (run.length) runs.push(run);
+      const lines = runs.map((r) => {
+        const pts = r.length === 1 ? [[r[0][0], r[0][1] + half], [r[0][0], r[0][1] - half]] : [[r[0][0], r[0][1] + half], ...r, [r[r.length - 1][0], r[r.length - 1][1] - half]];
+        return { type: "polyline", shape: { points: pts }, style: { stroke: color, lineWidth: 2, fill: "none", lineDash: g.dashed ? [5, 3] : undefined } };
+      });
+      const last = runs[runs.length - 1]?.[runs[runs.length - 1].length - 1];
+      const label = last ? [{ type: "text", style: { text: g.name, x: last[0] + 4, y: last[1] - half + 3, fill: color, fontSize: 10, fontWeight: 600, verticalAlign: "top", backgroundColor: p.panel, padding: [1, 3] } }] : [];
+      return { type: "group", children: [...lines, ...label] };
+    },
+  };
+}
+
 /** Heatmap of cells on category axes, coloured on a sequential or diverging scale, values printed where they fit. */
-export function Heatmap({ xLabels, yLabels, cells, scale: kind = "diverging", valueFmt = "pct_signed", cellText, tooltip, onCellClick, xMarks, legend, height = 320, ariaLabel }: HeatmapProps) {
+export function Heatmap({ xLabels, yLabels, cells, scale: kind = "diverging", valueFmt = "pct_signed", cellText, tooltip, onCellClick, xMarks, legend, guides, height = 320, ariaLabel }: HeatmapProps) {
   const p = usePalette();
   const scale = useMemo(() => makeScale(kind, cells.filter((c) => !c.muted).map((c) => c.value),
     kind === "diverging" ? [p.down, p.heatMid, p.up] : p.heatSeq), [kind, cells, p]);
@@ -205,9 +247,9 @@ export function Heatmap({ xLabels, yLabels, cells, scale: kind = "diverging", va
           }
           return { type: "group", children };
         },
-      }],
+      }, ...(guides ?? []).map((g) => guideSeries(g, p))],
     };
-  }, [p, xLabels, yLabels, cells, valueFmt, cellText, tooltip, onCellClick, xMarks, scale]);
+  }, [p, xLabels, yLabels, cells, valueFmt, cellText, tooltip, onCellClick, xMarks, scale, guides]);
   return (
     <>
       <EChart option={option} height={height} ariaLabel={ariaLabel}

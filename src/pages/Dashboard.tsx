@@ -7,25 +7,14 @@ import { useApi } from "../api/useApi";
 import { LineChart, LineSeries } from "../components/charts/Charts";
 import { usePalette } from "../components/charts/EChart";
 import { DataTable, inferColumns } from "../components/DataTable";
+import { MacroStrip } from "../components/MacroStrip";
+import { Sparkline } from "../components/Sparkline";
 import { StatValue } from "../components/StatGrid";
 import { CollectionTimes, PopulationNote } from "../components/Collection";
 import { AfterHoursBadge, AsOf, Async, Card, EmptyNotice, Segmented } from "../components/ui";
 import { fmt, plural, shortSector, signClass } from "../lib/format";
 import { Flash, isFlowing, MarketSessionBadge, useLive, useLiveQuote, useLiveStatus } from "../live";
 import { withLiveQuote } from "../live/merge";
-
-function Sparkline({ values, width = 96, height = 30 }: { values: number[]; width?: number; height?: number }) {
-  if (values.length < 2) return <svg width={width} height={height} aria-hidden="true" />;
-  const min = Math.min(...values), max = Math.max(...values);
-  const span = max - min || 1;
-  const pts = values.map((v, i) => `${((i / (values.length - 1)) * width).toFixed(1)},${(height - 2 - ((v - min) / span) * (height - 4)).toFixed(1)}`).join(" ");
-  const up = values[values.length - 1] >= values[0];
-  return (
-    <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} className={`spark ${up ? "pos" : "neg"}`} aria-hidden="true">
-      <polyline points={pts} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
-    </svg>
-  );
-}
 
 /** Pick a few columns: preferred keys first, then the report's first visible columns. */
 function compactColumns(rows: ReportRow[], def: ReportDef | undefined, preferred: string[], max = 5): ColumnDef[] {
@@ -175,6 +164,7 @@ export default function Dashboard() {
   return (
     <div className="stack">
       <div className="page-head"><h1 className="page-title">Market dashboard</h1>{st.data && <div className="page-head-meta"><AsOf ts={st.data.asof} /><AfterHoursBadge show={st.data.after_hours} /></div>}</div>
+      <MacroStrip />
       <Async state={st}>{(m) => <DashboardBody m={m} defs={defs.data ?? []} status={status.data} />}</Async>
     </div>
   );

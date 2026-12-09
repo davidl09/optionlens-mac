@@ -1,6 +1,6 @@
 // Market-wide, user-data, calculator and backtest fixtures.
 import type {
-  Alert, CalcRequest, CalcResult, CompareVolatility, MarketOverview, Notification, Preset, QuestradeStatus, ReportResult, Status, StrategyTemplate, SymbolRef, Watchlist,
+  Alert, CalcRequest, CalcResult, CompareVolatility, MacroEvents, MarketOverview, Notification, SignalScorecard, Preset, QuestradeStatus, ReportResult, Status, StrategyTemplate, SymbolRef, Watchlist,
 } from "../../src/api/types";
 import { between, NOW, reseed, rnd, round, rowsFor, SYMBOLS, tradingDays, walk } from "./gen";
 import { REPORT_DEFS } from "./reports";
@@ -208,3 +208,20 @@ export function questradeStatus(state: QuestradeStatus["state"] = "disconnected"
     account_access: connected ? { state: "ok", detail: null } : { state: "not_connected", detail: "Connect Questrade in Settings → Data sources." },
   };
 }
+
+/** The US macro calendar (GET /api/market/events) around the mocks' today (2026-11-19): the next CPI release is
+ * unconfirmed, the next FOMC statement confirmed. */
+export function macroEvents(): MacroEvents {
+  const ev = (kind: "fomc" | "cpi", at: string, confirmed: boolean) => ({
+    kind, name: kind === "fomc" ? "FOMC statement" : "CPI release", date: at.slice(0, 10), at, confirmed,
+    source: kind === "fomc" ? "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm" : "https://www.bls.gov/schedule/news_release/cpi.htm",
+  });
+  return {
+    from: "2026-10-01", to: "2027-03-31", coverage: { fomc: "2027-12-31", cpi: "2027-12-31" },
+    events: [ev("fomc", "2026-10-28T14:00:00-04:00", true), ev("cpi", "2026-11-13T08:30:00-05:00", false), ev("cpi", "2026-12-10T08:30:00-05:00", false),
+      ev("fomc", "2026-12-16T14:00:00-05:00", true), ev("cpi", "2027-01-13T08:30:00-05:00", false), ev("fomc", "2027-01-27T14:00:00-05:00", true)],
+  };
+}
+
+/** The signal scorecard before the signal logger has data (phase 2). */
+export const SCORECARD_COLLECTING: SignalScorecard = { available: false, reason: "collecting", signals: [] };
