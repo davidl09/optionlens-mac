@@ -10,10 +10,12 @@ Sources
   the next meeting are tentative until confirmed at the meeting before them. The 2027 October 26-27 meeting is also
   marked "Monetary Policy Strategy Meeting".
 - CPI: the BLS release schedule, https://www.bls.gov/schedule/news_release/cpi.htm (08:30 ET releases). bls.gov
-  refuses automated retrieval, so on 2026-12-09 the dates could not be re-read from it: the 2026 dates below are the
-  published 2026 schedule as known at build time (Jan 2026 CPI moved to Feb 13 after the early-2026 funding lapse)
-  and are marked `confirmed=False` until checked against the page. 2027 CPI dates are NOT included (not verified):
-  add them from the BLS page. `coverage()` tells callers how far each series reaches.
+  refuses automated retrieval. 2027: taken on 2026-12-09 from that schedule and BLS's "Schedule of Selected Releases
+  2027" (https://www.bls.gov/schedule/2027/home.htm) as shown by a web search of those pages, and cross-checked against
+  independent release calendars, which agree; earlier projected dates (e.g. Feb 10, Oct 13) were superseded by the
+  official schedule. The 2026 dates are the published 2026 schedule as known at build time (Jan 2026 CPI moved to
+  Feb 13 after the early-2026 funding lapse; Dec 10 re-checked on 2026-12-09) and stay `confirmed=False`.
+  `coverage()` tells callers how far each series reaches.
 """
 from __future__ import annotations
 
@@ -37,8 +39,12 @@ CPI_RELEASES: dict[int, tuple[date, ...]] = {
     2026: (date(2026, 1, 13), date(2026, 2, 13), date(2026, 3, 11), date(2026, 4, 10), date(2026, 5, 12),
            date(2026, 6, 10), date(2026, 7, 14), date(2026, 8, 12), date(2026, 9, 11), date(2026, 10, 14),
            date(2026, 11, 10), date(2026, 12, 10)),
+    # 2027 (reference month in comments): Dec 2026 … Nov 2027 CPI
+    2027: (date(2027, 1, 13), date(2027, 2, 11), date(2027, 3, 10), date(2027, 4, 13), date(2027, 5, 12),
+           date(2027, 6, 10), date(2027, 7, 14), date(2027, 8, 11), date(2027, 9, 14), date(2027, 10, 14),
+           date(2027, 11, 10), date(2027, 12, 10)),
 }
-CPI_CONFIRMED = False      # the CPI dates above have not been re-read from bls.gov (module docstring)
+CPI_CONFIRMED = {2026: False, 2027: True}   # per year: checked against the BLS schedule (module docstring)
 
 
 @dataclass(frozen=True)
@@ -57,8 +63,8 @@ class MacroEvent:
 def _all() -> list[MacroEvent]:
     fomc = [MacroEvent("fomc", datetime.combine(d, FOMC_TIME, NY), "FOMC statement", FOMC_URL, True)
             for ds in FOMC_STATEMENTS.values() for d in ds]
-    cpi = [MacroEvent("cpi", datetime.combine(d, CPI_TIME, NY), "CPI release", CPI_URL, CPI_CONFIRMED)
-           for ds in CPI_RELEASES.values() for d in ds]
+    cpi = [MacroEvent("cpi", datetime.combine(d, CPI_TIME, NY), "CPI release", CPI_URL, CPI_CONFIRMED.get(year, False))
+           for year, ds in CPI_RELEASES.items() for d in ds]
     return sorted(fomc + cpi, key=lambda e: e.at)
 
 

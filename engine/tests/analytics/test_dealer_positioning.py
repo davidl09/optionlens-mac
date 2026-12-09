@@ -110,8 +110,12 @@ def test_macro_calendar_covers_2026_and_2027():
     assert all(e.at.hour == 14 and e.at.minute == 0 and e.confirmed for e in fomc)
     assert date(2026, 12, 9) in {e.day for e in fomc} and date(2027, 1, 27) in {e.day for e in fomc}
     cpi = [e for e in macro_events.EVENTS if e.kind == "cpi"]
-    assert len(cpi) == 12 and all((e.at.hour, e.at.minute) == (8, 30) for e in cpi)
-    assert macro_events.coverage()["fomc"] == date(2027, 12, 31)
+    assert len(cpi) == 24 and all((e.at.hour, e.at.minute) == (8, 30) for e in cpi)
+    assert macro_events.coverage() == {"fomc": date(2027, 12, 31), "cpi": date(2027, 12, 31)}
+    by_day = {e.day: e for e in cpi}
+    assert by_day[date(2027, 1, 13)].confirmed and by_day[date(2027, 12, 10)].confirmed      # the BLS 2027 schedule
+    assert not by_day[date(2026, 12, 10)].confirmed
+    assert [e.day for e in macro_events.between(date(2027, 2, 1), date(2027, 2, 28)) if e.kind == "cpi"] == [date(2027, 2, 11)]
     nxt = macro_events.next_after(at(2026, 12, 9, 14, 0))                 # strictly after: not the 14:00 one
     assert nxt.kind == "cpi" and nxt.day == date(2026, 12, 10)
     assert macro_events.next_after(at(2026, 12, 9, 13), at(2026, 12, 9, 13, 30)) is None
