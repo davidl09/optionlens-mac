@@ -1,6 +1,6 @@
 [project]
 name = "optionlens"
-version = "0.1.51"
+version = "0.1.52"
 requires-python = ">=3.12"
 dependencies = [
   "fastapi>=0.115",
