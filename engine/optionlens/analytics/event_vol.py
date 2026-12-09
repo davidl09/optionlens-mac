@@ -64,7 +64,12 @@ def event_instant(reaction: date) -> datetime:
 
 def event_ahead(reaction: date | None, now: datetime, until: date) -> bool:
     """The reaction session opens after ``now`` and on or before the 16:00 ET close of ``until``."""
-    return reaction is not None and now < event_instant(reaction) <= close_dt(until)
+    return reaction is not None and event_ahead_at(event_instant(reaction), now, until)
+
+
+def event_ahead_at(at: datetime, now: datetime, until: date) -> bool:
+    """An event at instant ``at`` happens after ``now`` and on or before the 16:00 ET close of ``until``."""
+    return now < at <= close_dt(until)
 
 
 @dataclass(frozen=True)
@@ -74,10 +79,11 @@ class EventVol:
     base_iv: float               # the chain's ex-event ATM IV
     method: str                  # "pre_event" | "post_event_pair"
     expiries: tuple[date, date]  # the two expiries the estimate came from
+    instant: datetime | None = None   # when the jump happens; None = the open of the reaction session (earnings)
 
     @property
     def at(self) -> datetime:
-        return event_instant(self.reaction)
+        return self.instant or event_instant(self.reaction)
 
     @property
     def move(self) -> float:
@@ -85,13 +91,17 @@ class EventVol:
         return math.sqrt(self.variance)
 
 
-def estimate(term: Sequence[Mapping], reaction: date) -> tuple[EventVol | None, str | None]:
-    """(EventVol, None) or (None, why not) from ATM term-structure rows {expiry, dte, t, atm_iv}."""
+def estimate(term: Sequence[Mapping], reaction: date, at: datetime | None = None, label: str = "earnings"
+             ) -> tuple[EventVol | None, str | None]:
+    """(EventVol, None) or (None, why not) from ATM term-structure rows {expiry, dte, t, atm_iv}. ``reaction``: the
+    day of the event (an expiry on or after it includes the event: every event modelled happens before that day's
+    16:00 ET close); ``at``: its instant (None: the open of ``reaction``, earnings); ``label``: the event's name in
+    the reasons. Used for earnings and for macro events alike (analytics/macro_events.py)."""
     rows = sorted((r for r in term if r.get("atm_iv") is not None and r.get("dte", 0) >= 1 and r.get("t", 0) > 0),
                   key=lambda r: r["expiry"])
     post = [r for r in rows if r["expiry"] >= reaction]
     if not post:
-        return None, "no expiry with an ATM IV on or after the earnings reaction"
+        return None, f"no expiry with an ATM IV on or after the {label} reaction"
     p1 = post[0]
     s1, t1 = float(p1["atm_iv"]), float(p1["t"])
     pre = [r for r in rows if r["expiry"] < reaction]
@@ -113,8 +123,8 @@ def estimate(term: Sequence[Mapping], reaction: date) -> tuple[EventVol | None, 
         J = (s1 * s1 - fwd) * t1
         method, used = "post_event_pair", (p1["expiry"], p2["expiry"])
     if not J > 0:
-        return None, f"the term structure prices no earnings premium ({used[0]} vs {used[1]})"
-    return EventVol(reaction, float(J), float(base), method, used), None
+        return None, f"the term structure prices no {label} premium ({used[0]} vs {used[1]})"
+    return EventVol(reaction, float(J), float(base), method, used, at), None
 
 
 def split_legs(iv, T, ev: EventVol) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -180,7 +190,7 @@ class CrushVol:
         self.event = ev
         self._split: dict[Leg, LegSplit] = {}
         for l in legs:
-            if l.kind == "option" and l.iv is not None and event_ahead(ev.reaction, now, l.expiry):
+            if l.kind == "option" and l.iv is not None and event_ahead_at(ev.at, now, l.expiry):
                 self._split[l] = split_leg(l.iv, year_fraction_to_expiry(l.expiry, now), ev)
 
     def split(self, leg: Leg) -> LegSplit | None:

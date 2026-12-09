@@ -105,3 +105,68 @@ def test_expiry_sets():
     assert gex.select_expiries(exps, date(2026, 1, 10), "week") == exps[3:4]                 # Saturday: next week's
     with pytest.raises(ValueError):
         gex.select_expiries(exps, wed, "soon")
+
+
+# ----------------------------------------------------------------------------- sign models, flip band, clock
+def test_dealer_sign_models():
+    k, c = [90, 95, 105, 110, 95, 105], [False, False, False, True, True, True]
+    assert gex.dealer_sign(k, c, 100, "naive").tolist() == [-1, -1, -1, 1, 1, 1]
+    # otm_customer: OTM (puts ≤ spot, calls ≥ spot) short, ITM long
+    assert gex.dealer_sign(k, c, 100, "otm_customer").tolist() == [-1, -1, 1, -1, 1, -1]
+    # covered_call: calls at/above spot long, ITM calls unattributed, puts short
+    assert gex.dealer_sign(k, c, 100, "covered_call").tolist() == [-1, -1, -1, 1, 0, 1]
+    with pytest.raises(ValueError):
+        gex.dealer_sign(k, c, 100, "smart_money")
+
+
+def _book():
+    return _chain([contract(EXP, 90, "P", 1.0, 1.1, iv=0.3, oi=1000), contract(EXP, 95, "P", 1.5, 1.6, iv=0.3, oi=600),
+                   contract(EXP, 95, "C", 6, 6.2, iv=0.3, oi=400), contract(EXP, 105, "C", 1.5, 1.6, iv=0.3, oi=300),
+                   contract(EXP, 110, "C", 1.0, 1.1, iv=0.3, oi=1500)])
+
+
+def test_sign_models_change_walls_flip_and_regime():
+    ca = _book()
+    prof = gex.Profiles.of(ca)
+    naive = gex.exposure(ca, [EXP], None, sign_model="naive", profiles=prof)
+    otm = gex.exposure(ca, [EXP], None, sign_model="otm_customer", profiles=prof)
+    cc = gex.exposure(ca, [EXP], None, sign_model="covered_call", profiles=prof)
+    assert naive["call_wall"]["gex"] > 0 and otm["call_wall"]["gex"] < 0          # OTM calls: dealers short
+    assert otm["regime"] == "short_gamma" and otm["total_net_gex"] < 0
+    assert naive["call_wall"]["strike"] == otm["call_wall"]["strike"] == 110       # walls by size, any sign
+    row95 = lambda e: next(r for r in e["strikes"] if r["strike"] == 95)  # noqa: E731
+    assert row95(cc)["call_gex"] == 0 < row95(naive)["call_gex"]                    # ITM call unattributed
+    assert cc["total_net_gex"] < naive["total_net_gex"]
+    assert naive["flip"] != cc["flip"]
+
+
+def test_flip_band_on_a_synthetic_chain():
+    """A 0DTE book (puts heavy below spot) and a far book (calls heavy): each expiry set has its own flip."""
+    near_exp = date(2026, 1, 8)
+    rows = [contract(near_exp, 97, "P", 0.5, 0.6, iv=0.25, oi=4000), contract(near_exp, 103, "C", 0.5, 0.6, iv=0.25, oi=1000),
+            contract(EXP, 90, "P", 1.0, 1.1, iv=0.3, oi=500), contract(EXP, 110, "C", 1.0, 1.1, iv=0.3, oi=3000)]
+    ca = _chain(rows)
+    prof = gex.Profiles.of(ca)
+    w = lambda exps: np.where(np.isin(ca.exp_idx, [ca.expiries.index(e) for e in exps]),  # noqa: E731
+                              gex.dealer_sign(ca.strike, ca.is_call, 100) * ca.oi, 0.0)
+    near, _ = prof.flip(100, w(gex.select_expiries(ca.expiries, NOW.date(), "near")))
+    every, _ = prof.flip(100, w(ca.expiries))
+    assert near is not None and every is not None and near != pytest.approx(every)
+    assert gex.transition_zone([near, None, every]) == [min(near, every), max(near, every)]
+    assert gex.transition_zone([None, None]) is None
+    none, why = prof.flip(100, np.zeros(len(ca)))
+    assert none is None and "no contract" in why
+
+
+def test_gamma_clock_shape_and_atm_gamma_grows_toward_expiry():
+    T = 6 / (365 * 24)                                    # 6 hours to a 0DTE close
+    prices = 100 * (1 + 0.0025 * np.arange(-12, 13))
+    elapsed = np.arange(0, 6, 0.25) / (365 * 24)          # every 15 minutes
+    grid = gex.gamma_clock(prices, elapsed, [100.0], [T], [0.2], [1000.0], 0.0, 0.0)
+    assert grid.shape == (24, 25)
+    atm, far = grid[:, 12], grid[:, 0]
+    assert (np.diff(atm) > 0).all()                       # ATM gamma ∝ 1/√t: rises into the close
+    assert far[-1] < far[0]                               # 3% away it melts
+    assert (grid >= 0).all()                              # dealers long the call: long gamma everywhere
+    expired = gex.gamma_clock(prices, [T * 2], [100.0], [T], [0.2], [1000.0], 0.0, 0.0)
+    assert (expired == 0).all()

@@ -101,8 +101,32 @@ def delta(S, K, T, r, q, sigma, right):
 
 
 def gamma(S, K, T, r, q, sigma):
-    """Gamma per $1, per share (the same for a call and a put)."""
-    return greeks(S, K, T, r, q, sigma, "C")["gamma"]
+    """Gamma per $1, per share (the same for a call and a put); 0 where expired / no vol."""
+    S, K, T, r, q, sigma, live, d1, _, sqrtT = _prep(S, K, T, r, q, sigma)
+    g = np.exp(-q * np.where(live, T, 1.0)) * _pdf(d1) / (np.where(live, S, 1.0) * np.where(live, sigma, 1.0) * sqrtT)
+    return _out(np.where(live, g, 0.0))
+
+
+def vanna(S, K, T, r, q, sigma):
+    """Vanna: dDelta/dsigma per share, per 1.00 of volatility (× 0.01 for one vol point); the same for a call and a
+    put: -e^(-qT)·φ(d1)·d2/σ. 0 where expired / no vol."""
+    S, K, T, r, q, sigma, live, d1, d2, _ = _prep(S, K, T, r, q, sigma)
+    v = -np.exp(-q * np.where(live, T, 1.0)) * _pdf(d1) * d2 / np.where(live, sigma, 1.0)
+    return _out(np.where(live, v, 0.0))
+
+
+def charm(S, K, T, r, q, sigma, right):
+    """Charm: the change of delta per share as one YEAR of calendar time passes (dDelta/dt = -dDelta/dT; divide by
+    365·24 for one hour). Call: q·e^(-qT)·N(d1) - e^(-qT)·φ(d1)·(2(r-q)T - d2·σ√T)/(2T·σ√T); put: the call's minus
+    q·e^(-qT). 0 where expired / no vol."""
+    c = is_call(right)
+    S, K, T, r, q, sigma, live, d1, d2, sqrtT = _prep(S, K, T, r, q, sigma)
+    Tl, sl = np.where(live, T, 1.0), np.where(live, sigma, 1.0)
+    dfq = np.exp(-q * Tl)
+    common = dfq * _pdf(d1) * (2.0 * (r - q) * Tl - d2 * sl * sqrtT) / (2.0 * Tl * sl * sqrtT)
+    call = q * dfq * ndtr(d1) - common
+    out = np.where(c, call, call - q * dfq)
+    return _out(np.where(live, out, 0.0))
 
 
 def no_arb_bounds(S: float, K: float, T: float, r: float, q: float, right) -> tuple[float, float]:

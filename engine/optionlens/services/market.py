@@ -5,15 +5,17 @@ from __future__ import annotations
 
 import threading
 import time
-from datetime import timedelta
+from datetime import date, timedelta
 
 import numpy as np
 
+from ..analytics import macro_events
 from ..analytics.calendar import NY, next_trading_day
 from ..repo import market as market_repo
 from ..repo import quotes as quotes_repo
 from ..repo import user as user_repo
 from . import context, user
+from .errors import BadRequest
 from .reports import registry, universe
 from .reports.base import jsonable, today
 from .reports.common import after_hours_rows, bar_lists
@@ -136,3 +138,22 @@ def _vix() -> dict:
 def invalidate(*_args) -> None:
     with _lock:
         _cache.clear()
+
+
+EVENTS_DEFAULT_DAYS = 90
+EVENTS_MAX_DAYS = 800
+
+
+def events(from_: str | None = None, to: str | None = None) -> dict:
+    """MacroEvents (types.ts): the US macro calendar (analytics/macro_events.py: FOMC statements 14:00 ET, CPI releases
+    08:30 ET) on days in [from, to] (default today → +90 days), with how far each series is known (`coverage`)."""
+    try:
+        start = date.fromisoformat(from_) if from_ else today()
+        end = date.fromisoformat(to) if to else start + timedelta(days=EVENTS_DEFAULT_DAYS)
+    except ValueError:
+        raise BadRequest("from and to must be YYYY-MM-DD") from None
+    if end < start or (end - start).days > EVENTS_MAX_DAYS:
+        raise BadRequest(f"to must be on or after from, at most {EVENTS_MAX_DAYS} days later")
+    return {"from": start, "to": end, "coverage": macro_events.coverage(),
+            "events": [{"kind": e.kind, "name": e.name, "date": e.day, "at": e.at, "source": e.source,
+                        "confirmed": e.confirmed} for e in macro_events.between(start, end)]}

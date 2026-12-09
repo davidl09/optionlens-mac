@@ -319,6 +319,13 @@ Filters: all expiries, 0–1 DTE, this week, ≤ 30 DTE or one expiry; strikes w
 interest updates once a day (intraday 0DTE flow is not in it), and only the stored expiries and strikes count.
 `GET /api/symbol/{sym}/gex?expiries=all|near|week|30d|YYYY-MM-DD&range=15|25|all`.
 
+The engine also estimates the dealers' **vanna** and **charm** exposure and the hedge flows they imply (charm into the
+close, an IV drop or rise, the IV crush of the next FOMC / CPI release for index and ETF symbols or earnings for
+stocks), the flip of each expiry set (the transition zone), how old the open interest is and an intraday band for it,
+alternative dealer-sign models, wall strength and status (approaching / testing / held / broken from today's
+1-minute bars), a customer cash-out list and a price × time gamma clock — the API is in docs/INTEGRATION.md §5
+"Dealer positioning"; the screens for it come in a later release.
+
 ## Volume profile
 
 Symbol → Chart → **Volume profile** (a toggle chip beside the SMAs, off until you turn it on; the choice is remembered)

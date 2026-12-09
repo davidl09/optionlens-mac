@@ -314,6 +314,71 @@ Unchanged from the API contract in optionlens-mac `src/api/types.ts` (same paths
   tooltip: strike, call / put / net GEX, OI. "Gamma levels": `call_wall`, `put_wall` and `flip` as mark lines on the
   price axis (hidden by ECharts outside its range, so they never widen it; null ones omitted), labelled at the plot's
   right edge. A `no_chain` / `no_options` answer becomes a one-line note under the chart.
+- **Dealer positioning** (`GET /api/symbol/{sym}/gex` → `Gex`, `/gex/cashout` → `GexCashout`, `/gex/clock` →
+  `GexClock`, `/gex/history` → `GexHistory`; `GET /api/market/events` → `MacroEvents`; `GET /api/signals/scorecard`
+  → `SignalScorecard`; services/symbol_gex.py over analytics `gex`, `dealer_flows`, `walls`, `oi_estimate`,
+  `cashout`, `macro_events`, `event_vol`). Focused endpoints keep the live `/gex` request (every 5 s while quotes
+  flow) small: the cash-out list and the gamma clock are separate requests. All of them take `expiries`
+  (all | near | week | 30d | YYYY-MM-DD; `/gex/clock` defaults to near), `spot` (the live price) and `sign_model`.
+  - *One clock.* Every figure is evaluated at `evaluated_at` = now, each contract with its years to the 16:00 ET close
+    of its expiry from then (a 0DTE contract: its minutes to the close; calendar time / 365 as everywhere), at `spot`
+    (else the chain's). Expiries that closed before now are left out of every set. GEX, vanna, charm, the flip and the
+    clock use the same `t`.
+  - *Units and signs.* $ in the symbol's currency. GEX: $ per 1% move (gamma × OI × 100 × spot² × 0.01 × dealer
+    sign). Vanna exposure (`net_vanna`, `vanna.total`): change of dealers' $-delta for a 1 vol-point IV DROP =
+    dDelta/dσ × (−0.01) × OI × 100 × spot × sign. Charm exposure (`net_charm`, `charm.total_per_hour`): change of
+    dealers' $-delta per calendar hour passing = dDelta/dt / (365 × 24) × OI × 100 × spot × sign. Hedge flow =
+    −(change of dealers' delta in shares) × spot: **positive = dealers BUY the underlying**, negative = sell.
+  - *Flows.* `flows.charm_to_close`: spot and IVs held from now to the session's regular close (`until`: today's,
+    13:00 on early-close days, else the next session's), dealer delta re-read every 5 minutes (at most 78 steps: longer
+    horizons, e.g. over a weekend, step coarser; the steps telescope to the exact integral of charm; a contract
+    expiring on the way ends at its intrinsic delta), `path` every 3rd step (15 minutes in a session), cumulative.
+    `flows.vanna[]`: an instant IV change of −10/−5/−1/+1/+5/+10 vol points on every contract (full Black-Scholes
+    revaluation, IV floored at 1%).
+  - *Sign models* (`sign_model`; +1 dealers long, −1 short): `naive` (default) calls +1, puts −1; `otm_customer`
+    customers buy OTM options on both sides: OTM (calls with strike ≥ spot, puts ≤ spot) −1, ITM +1 (by parity an ITM
+    call is the OTM put plus stock; ITM OI is mostly old OTM positions); `covered_call` customers write calls above the
+    money and buy puts: calls ≥ spot +1, calls below spot 0 (unattributed), puts −1 — it differs from naive only on
+    ITM calls. Walls are the largest |GEX| strike on each side whatever the sign. `model_shift` = the active model's
+    flip / call wall / put wall minus naive's (0 for naive; null where either has none).
+  - *Flip band.* `flips {near, week, all, selected}` (each set's flip, ±20% search, null without a crossing) and
+    `transition_zone` = [lowest, highest] of them (null without any).
+  - *Open interest.* `oi_asof`: the regular close the OI is from — OCC publishes each close's OI by ~07:00 ET next
+    morning, so a chain fetched on day d at/after 07:00 has the previous trading day's (before 07:00: the one before;
+    a weekend fetch: Friday's) — and `oi_age_hours` to now. Per contract the intraday band is [max(0, OI − volume),
+    OI + volume] around the reported OI (`*_oi_low` / `*_oi_high` per strike), with the chain's volume only when its
+    session is after the OI date (`oi_band.volume_counted`). `oi_band.low` / `high`: total net GEX, flip and walls with
+    every contract at the low / high end; `*_range`: [min, max] over low, reported and high.
+  - *Walls* (`walls_detail.call` / `put`): `distance` (strike − spot, $) and `distance_pct`; `strength` = |wall GEX| /
+    Σ|GEX| of the selected expiries' contracts, `strength_bucket` strong ≥ 15% / moderate ≥ 5% / weak; `status` from
+    today's regular-session 1-minute closes (stored and live bars; nothing is fetched; `bars` = how many) then the
+    spot: `testing` within max(0.10% of the wall, ¼ strike step (`strike_step`)); `held` tested, then ≥ 0.25% back on
+    the defended side without a close beyond; `broken` a 1-minute close ≥ 0.10% beyond (above the call wall / below
+    the put wall; broken until price is back at the wall on the defended side); `approaching` none of those, within
+    0.5% on the defended side and closer than 15 minutes ago; else `away`. With walls=sides the walls are re-chosen
+    at the live spot, so `broken` mostly shows after a failed break-out or with walls=largest. `beyond_regime`: the
+    sign of the net GEX profile 0.5% past the wall; `zone`: e.g. "715: support until broken; below it, dealers are
+    short gamma — moves speed up". `hold_rate` ({rate, n, strength_bucket}) is null until phase 2 logs walls.
+  - *Event mode* (`event`): the next scheduled vol event inside the chain's unexpired expiries: FOMC statements
+    (14:00 ET) and CPI releases (08:30 ET) for index and ETF symbols (analytics/macro_events.py: the Federal Reserve's
+    and BLS's schedules; `confirmed` false for dates not re-read from the official page; `MacroEvents.coverage` says
+    how far each series reaches), the earnings reaction session (09:30 ET) for stocks. One estimator for both
+    (event_vol.estimate): the event's variance J from the ATM term structure; `implied_move` = sqrt(J) (± fraction,
+    one standard deviation); `iv_drop[]` per expiry containing the event: ATM IV now and its base after the event
+    (σ² − J/T, floored as the calculator), in vol points; `vanna_flow`: the hedge flow ($) when J leaves every
+    selected contract's IV at the event instant; `reason` when there is no estimate (null estimate fields).
+  - *Cash-out* (`/gex/cashout?n=1-50`, default 10): contracts traded today, by a 0-100 closing-flow risk score =
+    100 × (0.4 × min(volume/OI, 5)/5 + 0.3 × exp(−|strike/spot − 1| / 2%) + 0.3 × clip(profit, 0, 100%)), profit =
+    the customers' (side = −dealer sign; unattributed = long) since the previous session's archived close
+    (`basis`; option_eod, IV-rule prices: bid/ask mid, else last). `unwind_flow` = dealer sign × min(volume, OI) ×
+    delta × 100 × spot: the hedge flow if customers close (+ = dealers buy); `text` e.g. "715P: 331k traded, ~6× OI,
+    now in the money, +40% today — customers likely to take profits; dealers then buy (they unwind short puts)".
+  - *Gamma clock* (`/gex/clock`): `net_gex[i][j]` = total net GEX at `times[i]` (from now, or the session's open when
+    it is ahead, to its close every 15 minutes) if the price were `prices[j]` (spot ± 3% in 0.25% steps), each
+    contract's time to expiry shrinking with the clock (expired: no gamma); `flips[i]` per time on the price axis.
+  - *Phase-2 contracts.* `/gex/history` (`GexHistory`: `snapshots[]` of `GexSnapshot`, every 5 minutes) and
+    `/api/signals/scorecard` (`SignalScorecard`: `signals[]` of `SignalStat`) answer
+    `{"available": false, "reason": "collecting", ...empty lists}` until the signal logger has data.
 - **Markets** (SPEC §3 "Symbols and markets"): `SymbolRef`, `SymbolSummary` and profile peers carry `market` ("US" |
   "CA"), `exchange` ("TSX" | "TSXV" | null) and `currency` ("USD" | "CAD"); report and watchlist rows of a symbol carry
   `currency`. Universe reports take `market` (US default / CA / all; aggregates US / CA; US-only sources none, SPEC §7).

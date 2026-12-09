@@ -25,6 +25,9 @@ GETS = [
     (f"{S}/peers", "ReportResult"), (f"{S}/insiders", "Insiders"), (f"{S}/news", "NewsItem[]"),
     (f"{S}/profile", "Profile"), ("/api/strategy-templates", "StrategyTemplate[]"), ("/api/status", "Status"),
     ("/api/search?q=AA", "SymbolRef[]"), ("/api/compare/volatility?symbols=AAPL,SPY", "CompareVolatility"),
+    (f"{S}/gex?expiries=near&sign_model=otm_customer", "Gex"), (f"{S}/gex/cashout?n=5", "GexCashout"),
+    (f"{S}/gex/clock", "GexClock"), (f"{S}/gex/history", "GexHistory"), ("/api/signals/scorecard", "SignalScorecard"),
+    ("/api/market/events?from=2026-01-01&to=2027-12-31", "MacroEvents"),
 ]
 CALC = {"symbol": "AAPL", "legs": [{"kind": "option", "right": "C", "strike": 350, "expiry": "2026-12-18", "qty": 1},
                                    {"kind": "stock", "qty": 100}]}
@@ -33,6 +36,15 @@ OPT_BT = {"symbol": "AAPL", "strategy": "long-straddle", "strike_rule": {"type":
           "target_dte": 30, "exit": {"type": "expiry"}, "start": "2025-01-01"}
 POSTS = [("/api/calc/strategy", CALC, "CalcResult"), ("/api/backtest/stock", STOCK_BT, "BacktestResult"),
          ("/api/backtest/options", OPT_BT, "BacktestResult")]
+
+
+@pytest.fixture(autouse=True)
+def _gex_now(monkeypatch):
+    """Dealer positioning is evaluated at now: pinned to the fixture chain's session (2026-11-19 15:00 ET)."""
+    from datetime import datetime
+    from optionlens.analytics.calendar import NY
+    from optionlens.services import symbol_gex
+    monkeypatch.setattr(symbol_gex, "now_ny", lambda: datetime(2026, 11, 19, 15, 0, tzinfo=NY))
 
 
 def _schema(name: str) -> tuple:

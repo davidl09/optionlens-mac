@@ -169,13 +169,43 @@ CURATED: dict[str, Curated] = {
     "GET /api/symbol/{sym}/open-interest": Curated("symbol_open_interest", "Open interest by strike, max pain per "
                                                    "expiry, biggest OI increases / decreases since the prior session."),
     "GET /api/symbol/{sym}/gex": Curated(
-        "symbol_gamma_exposure", "Estimated dealer gamma exposure (GEX) of the stored chain, in $ per 1% move of the "
-        "underlying (the symbol's currency): per contract gamma × OI × 100 × spot² × 0.01, calls + / puts − (dealers "
-        "assumed long calls, short puts). strikes[] (call_gex, put_gex, net_gex, call_oi, put_oi) within spot ±range "
-        "(15|25|all %); totals, call_wall / put_wall (walls=sides, default: largest call GEX strike at/above spot = resistance, largest put GEX strike at/below spot = support; walls=largest: largest anywhere), flip = spot level where total "
-        "net GEX recomputed with Black-Scholes gamma crosses zero (±20% search; null + flip_reason), regime "
-        "long_gamma (moves dampened) / short_gamma (amplified). expiries=all|near (0-1 DTE)|week|30d|YYYY-MM-DD. "
-        f"OI is once a day; only stored expiries / strikes. {U_FRAC}"),
+        "symbol_gamma_exposure", "Estimated dealer positioning of the stored chain, evaluated now (evaluated_at; each "
+        "contract's time to its 16:00 ET expiry close from then) at the chain's spot or `spot`. GEX in $ per 1% move "
+        "of the underlying (the symbol's currency): gamma × OI × 100 × spot² × 0.01 × dealer sign; sign_model "
+        "naive (default: dealers long calls, short puts) | otm_customer (dealers short OTM, long ITM) | covered_call "
+        "(dealers long calls at/above spot, short puts, ITM calls unattributed). strikes[] (call_gex, put_gex, "
+        "net_gex, call_oi, put_oi, net_vanna = dealer $-delta change per 1 vol-point IV DROP, net_charm = dealer "
+        "$-delta change per calendar hour, call/put_oi_low/high = OI ∓ today's volume) within spot ±range (15|25|all "
+        "%); totals, call_wall / put_wall (walls=sides, default: largest call GEX strike at/above spot = resistance, "
+        "largest put GEX strike at/below = support; walls=largest: anywhere), flip = spot where total net GEX "
+        "recomputed with Black-Scholes gamma crosses zero (±20%; null + flip_reason), regime long_gamma (moves "
+        "dampened) / short_gamma (amplified). flips {near, week, all, selected} + transition_zone [min, max]. flows "
+        "($, + = dealers BUY the underlying): charm_to_close (spot/IV held, to the session close, path ~every 15 "
+        "min), vanna[] per IV change in vol points (negative = drop). oi_asof / oi_age_hours (OI is the previous "
+        "close's), oi_band (levels with OI at its low / high intraday estimate), model_shift (active − naive), "
+        "walls_detail (distance, strength = |wall GEX| / Σ|GEX|, status approaching|testing|held|broken|away from "
+        "today's 1-minute bars, zone text; hold_rate null until collected), event (next FOMC/CPI for index/ETF, "
+        "earnings for stocks: implied_move ± fraction, iv_drop per expiry in vol points, vanna_flow $). "
+        f"expiries=all|near (0-1 DTE)|week|30d|YYYY-MM-DD. Only stored expiries / strikes. {U_FRAC}"),
+    "GET /api/symbol/{sym}/gex/cashout": Curated(
+        "symbol_gamma_cashout", "Customer cash-out tracker: contracts traded today ranked by a 0-100 closing-flow risk "
+        "score (40% volume/OI capped at 5×, 30% nearness to spot exp(−|K/S−1|/2%), 30% customers' profit since the "
+        "previous close capped at 100%), with unwind_flow = $ dealer hedge flow (+ = buy) if customers close "
+        f"min(volume, OI) and a one-line text. n (1-50), expiries, sign_model, spot as symbol_gamma_exposure. {U_FRAC}"),
+    "GET /api/symbol/{sym}/gex/clock": Curated(
+        "symbol_gamma_clock", "Gamma clock: net_gex[time][price] in $ per 1% move on prices spot ±3% (0.25% steps) × "
+        "times from now to the session's close (15 min), contracts' time to expiry shrinking with the clock; flips[] "
+        "per time. expiries (default near), sign_model, spot as symbol_gamma_exposure."),
+    "GET /api/symbol/{sym}/gex/history": Curated(
+        "symbol_gamma_history", "Logged dealer-positioning snapshots of the symbol (every 5 minutes once collected; "
+        "available false with reason 'collecting' until then)."),
+    "GET /api/signals/scorecard": Curated(
+        "market_signals_scorecard", "Validation statistics of the logged dealer-positioning signals (hit rates per signal; "
+        "available false with reason 'collecting' until enough are logged)."),
+    "GET /api/market/events": Curated(
+        "market_macro_events", "US macro calendar: FOMC statements (14:00 ET) and CPI releases (08:30 ET) on days in "
+        "[from, to] (YYYY-MM-DD; default today → +90 days); confirmed = re-read from the official schedule at build "
+        "time; coverage = the last day each series is known through."),
     "GET /api/symbol/{sym}/contract/{osi}": Curated("symbol_contract", "One option contract: latest quote and its "
                                                     f"daily history (bid/ask/mid, iv, volume, oi, delta, underlying). "
                                                     f"{U_PRICE} {U_FRAC}"),

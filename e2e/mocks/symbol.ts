@@ -220,7 +220,10 @@ export function gex(sym: string, which: string, range: GexRange, walls: GexWalls
   const rows = STRIKES.filter((k) => Math.abs(k / SPOT - 1) <= lim).map((k) => {
     const call = round(scale * 9e7 * Math.exp(-(((k - 250) / 12) ** 2)) + scale * 1e6, 0);
     const put = round(-scale * 7e7 * Math.exp(-(((k - 215) / 10) ** 2)) - scale * 8e5, 0);
-    return { strike: k, call_gex: call, put_gex: put, net_gex: call + put, call_oi: Math.round(call / 900), put_oi: Math.round(-put / 900) };
+    const call_oi = Math.round(call / 900), put_oi = Math.round(-put / 900);
+    return { strike: k, call_gex: call, put_gex: put, net_gex: call + put, call_oi, put_oi,
+      net_vanna: round(-(call + put) * 0.4, 0), net_charm: round(-(call + put) * 0.02, 0),
+      call_oi_low: Math.round(call_oi * 0.9), call_oi_high: Math.round(call_oi * 1.1), put_oi_low: Math.round(put_oi * 0.9), put_oi_high: Math.round(put_oi * 1.1) };
   });
   const sets: Record<string, string[]> = { all: EXPIRY_DATES, near: EXPIRY_DATES.slice(0, 1), week: EXPIRY_DATES.slice(0, 1), "30d": EXPIRY_DATES.slice(0, 3) };
   const total = (key: "call_gex" | "put_gex") => rows.reduce((a, r) => a + r[key], 0);
@@ -229,6 +232,23 @@ export function gex(sym: string, which: string, range: GexRange, walls: GexWalls
     strikes: rows, total_net_gex: total("call_gex") + total("put_gex"), total_call_gex: total("call_gex"), total_put_gex: total("put_gex"),
     regime: "long_gamma", call_wall: { strike: 250, gex: scale * 9.1e7 }, put_wall: { strike: 215, gex: -scale * 7.08e7 },
     flip: 226.1, flip_pct: round(226.1 / SPOT - 1, 5), flip_reason: null, spot_above_flip: true, contracts: 412, contracts_without_gamma: 0,
+    evaluated_at: NOW, sign_model: "naive",
+    vanna: { total: -4.1e8 }, charm: { total_per_hour: -2.2e7 },
+    flows: { charm_to_close: { flow: 2.1e7, until: NOW, hours: 1, path: [{ at: NOW, flow: 0 }] },
+             vanna: [-10, -5, -1, 1, 5, 10].map((p) => ({ iv_change_pts: p, flow: -p * 4.3e8 })) },
+    flips: { near: 228.4, week: 227.2, all: 226.1, selected: 226.1 }, transition_zone: [226.1, 228.4],
+    oi_asof: "2026-11-18T21:00:00Z", oi_age_hours: 23,
+    oi_band: { volume_counted: true, low: { total_net_gex: 8e8, flip: 224.9, call_wall: 250, put_wall: 215 },
+               high: { total_net_gex: 6e8, flip: 227.3, call_wall: 250, put_wall: 220 },
+               flip_range: [224.9, 227.3], call_wall_range: [250, 250], put_wall_range: [215, 220] },
+    model_shift: { flip: 0, call_wall: 0, put_wall: 0 },
+    walls_detail: {
+      call: { strike: 250, gex: scale * 9.1e7, distance: round(250 - SPOT), distance_pct: round(250 / SPOT - 1, 5), strength: 0.12, strength_bucket: "moderate",
+              status: "away", beyond_regime: "long_gamma", zone: "250: resistance until broken; above it, dealers are long gamma — moves are damped", hold_rate: null },
+      put: { strike: 215, gex: -scale * 7.08e7, distance: round(215 - SPOT), distance_pct: round(215 / SPOT - 1, 5), strength: 0.09, strength_bucket: "moderate",
+             status: "away", beyond_regime: "short_gamma", zone: "215: support until broken; below it, dealers are short gamma — moves speed up", hold_rate: null },
+      strike_step: 2.5, bars: 0 },
+    event: null,
   };
 }
 

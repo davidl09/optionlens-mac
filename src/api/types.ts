@@ -351,19 +351,124 @@ export interface OpenInterest {
 export type GexExpiries = "all" | "near" | "week" | "30d";   // or one listed expiry (YYYY-MM-DD)
 export type GexRange = "15" | "25" | "all";
 export type GexWalls = "sides" | "largest";   // sides: call wall at/above spot, put wall at/below (resistance / support)
-export interface GexStrike { strike: number; call_gex: number; put_gex: number; net_gex: number; call_oi: number; put_oi: number }
+/** Who is long / short each contract (docs/INTEGRATION.md §5 "Dealer positioning"): naive = dealers long calls,
+ * short puts; otm_customer = dealers short every OTM contract, long ITM; covered_call = dealers long calls at/above
+ * spot, short puts, ITM calls unattributed. */
+export type GexSignModel = "naive" | "otm_customer" | "covered_call";
+/** $ figures are in the symbol's currency. GEX: $ per 1% move. net_vanna: change of dealer $-delta for a 1 vol-point
+ * IV DROP; net_charm: change of dealer $-delta per calendar hour. *_oi_low / *_oi_high: the intraday OI band
+ * (OI ∓ today's volume). */
+export interface GexStrike {
+  strike: number; call_gex: number; put_gex: number; net_gex: number; call_oi: number; put_oi: number;
+  net_vanna: number; net_charm: number;
+  call_oi_low: number; call_oi_high: number; put_oi_low: number; put_oi_high: number;
+}
 export interface GexWall { strike: number; gex: number }
+/** Hedge flows in $: + = dealers BUY the underlying, − = they sell. */
+export interface GexFlows {
+  /** Spot and IVs held, from now to the session's regular close (`until`); path every 15 min in a session (coarser over longer horizons; cumulative). */
+  charm_to_close: { flow: number; until: ISODateTime; hours: number; path: { at: ISODateTime; flow: number }[] };
+  /** An instant IV change of iv_change_pts vol points on every contract (−10, −5, −1, 1, 5, 10; negative = drop). */
+  vanna: { iv_change_pts: number; flow: number }[];
+}
+export interface GexLevels { total_net_gex: number; flip: number | null; call_wall: number | null; put_wall: number | null }
+export type GexWallStatus = "approaching" | "testing" | "held" | "broken" | "away";
+export interface GexWallDetail {
+  strike: number; gex: number;
+  distance: number;          // strike − spot ($)
+  distance_pct: number;      // strike / spot − 1
+  strength: number | null;   // |wall GEX| / Σ|GEX| of the selected expiries' contracts
+  strength_bucket: "strong" | "moderate" | "weak" | null;   // ≥ 15% / ≥ 5% / below
+  status: GexWallStatus;
+  beyond_regime: "long_gamma" | "short_gamma" | null;       // the net GEX profile 0.5% past the wall
+  zone: string;              // e.g. "715: support until broken; below it, dealers are short gamma — moves speed up"
+  /** Historical hold rate of walls of this strength bucket (filled by phase 2; null until then). */
+  hold_rate: { rate: number; n: number; strength_bucket: string } | null;
+}
+/** The next scheduled vol event inside the chain's unexpired expiries: FOMC / CPI for index and ETF symbols, the
+ * earnings reaction session for stocks. */
+export interface GexEvent {
+  kind: "fomc" | "cpi" | "earnings"; name: string; at: ISODateTime;
+  source: string | null; confirmed: boolean;   // the official schedule's URL; dates re-read from it at build time
+  implied_move: number | null;   // ± fraction (one standard deviation of the event's log move): sqrt(variance)
+  variance: number | null; base_iv: number | null; method: "pre_event" | "post_event_pair" | null;
+  expiries_used: ISODate[] | null; reason: string | null;   // reason: why there is no estimate
+  /** Per expiry containing the event: ATM IV now and after the event (base), drop in vol points. */
+  iv_drop: { expiry: ISODate; atm_iv: number; iv_after: number; drop_pts: number }[];
+  vanna_flow: number | null;   // $ hedge flow (+ = buy) when the event's variance leaves the IVs
+}
 export interface Gex {
   symbol: string; asof: ISODateTime; spot: number;
-  expiries_filter: string; range: GexRange; walls: GexWalls;
-  expiries: ExpiryInfo[]; selected_expiries: ISODate[];
+  /** The time every figure is evaluated at (each contract's time to its 16:00 ET expiry close from then). */
+  evaluated_at: ISODateTime;
+  expiries_filter: string; range: GexRange; walls: GexWalls; sign_model: GexSignModel;
+  expiries: ExpiryInfo[]; selected_expiries: ISODate[];   // selected: unexpired ones only
   strikes: GexStrike[];   // within spot ± range (totals, walls and the flip use every strike of the selected expiries)
   total_net_gex: number; total_call_gex: number; total_put_gex: number;
   regime: "long_gamma" | "short_gamma" | null;   // sign of the total net GEX
   call_wall: GexWall | null; put_wall: GexWall | null;
   flip: number | null; flip_pct: number | null; flip_reason: string | null; spot_above_flip: boolean | null;
   contracts: number; contracts_without_gamma: number;
+  vanna: { total: number };            // dealer $-delta change per 1 vol-point IV drop
+  charm: { total_per_hour: number };   // dealer $-delta change per calendar hour
+  flows: GexFlows;
+  /** The flip of each expiry set (null: none within ±20%); selected = `flip`. */
+  flips: { near: number | null; week: number | null; all: number | null; selected: number | null };
+  transition_zone: [number, number] | null;   // [lowest, highest] of the flips
+  oi_asof: ISODateTime;      // the regular close the open interest is from
+  oi_age_hours: number;
+  /** Levels with every contract's OI at the low / high end of its intraday band. volume_counted false: the chain's
+   * volume is already in its OI (band = OI). *_range: [min, max] over low, reported and high OI. */
+  oi_band: { volume_counted: boolean; low: GexLevels; high: GexLevels;
+             flip_range: [number, number] | null; call_wall_range: [number, number] | null; put_wall_range: [number, number] | null };
+  /** Active model minus naive (0 when the model is naive; null when either side has none). */
+  model_shift: { flip: number | null; call_wall: number | null; put_wall: number | null };
+  walls_detail: { call: GexWallDetail | null; put: GexWallDetail | null; strike_step: number; bars: number };
+  event: GexEvent | null;
 }
+/** GET /api/symbol/{sym}/gex/cashout: contracts traded today by closing-flow risk score (0-100). */
+export interface GexCashoutItem {
+  osi: string; expiry: ISODate; strike: number; right: Right;
+  volume: number; oi: number; vol_oi: number | null;   // null: no OI (all opened today)
+  moneyness: number; itm: boolean; distance: number;
+  price: number | null; basis_price: number | null;
+  profit_pct: number | null;   // customers' profit since the basis (fraction; customer side = −dealer sign)
+  dealer_sign: number;         // +1 dealers long, −1 short, 0 unattributed
+  delta: number | null;
+  unwind_flow: number | null;  // $ dealer hedge flow (+ = buy) if customers close min(volume, OI)
+  score: number; text: string;
+}
+export interface GexCashout {
+  symbol: string; asof: ISODateTime; evaluated_at: ISODateTime; spot: number;
+  expiries_filter: string; selected_expiries: ISODate[]; sign_model: GexSignModel;
+  basis: { kind: "prev_close" | null; date: ISODate | null };
+  items: GexCashoutItem[];
+}
+/** GET /api/symbol/{sym}/gex/clock: net_gex[i][j] = total net GEX at times[i] if the price were prices[j]. */
+export interface GexClock {
+  symbol: string; asof: ISODateTime; evaluated_at: ISODateTime; spot: number;
+  expiries_filter: string; selected_expiries: ISODate[]; sign_model: GexSignModel;
+  prices: number[]; times: ISODateTime[]; until: ISODateTime;
+  net_gex: number[][];
+  flips: (number | null)[];    // per time: the flip on the price axis (null: no crossing within ±3%)
+}
+/** GET /api/symbol/{sym}/gex/history (phase 2): logged snapshots. available false while none are collected. */
+export interface GexSnapshot {
+  at: ISODateTime; spot: number; expiries_filter: string; sign_model: GexSignModel;
+  total_net_gex: number; flip: number | null; call_wall: number | null; put_wall: number | null;
+  call_wall_status: GexWallStatus | null; put_wall_status: GexWallStatus | null;
+  vanna_total: number; charm_per_hour: number; charm_to_close: number;
+}
+export interface GexHistory { available: boolean; reason: string | null; symbol: string; snapshots: GexSnapshot[] }
+/** GET /api/signals/scorecard (phase 2): validation statistics per signal. */
+export interface SignalStat {
+  signal: string; n: number; hit_rate: number | null; avg_move: number | null; horizon_minutes: number;
+  strength_bucket: string | null;
+}
+export interface SignalScorecard { available: boolean; reason: string | null; signals: SignalStat[] }
+/** GET /api/market/events: US macro calendar. coverage: the last day each series is known through. */
+export interface MacroEvent { kind: "fomc" | "cpi"; name: string; date: ISODate; at: ISODateTime; source: string; confirmed: boolean }
+export interface MacroEvents { from: ISODate; to: ISODate; coverage: { fomc: ISODate; cpi: ISODate }; events: MacroEvent[] }
 export interface ContractHistory {
   osi: string; symbol: string; expiry: ISODate; strike: number; right: Right;
   latest: OptionRow | null;

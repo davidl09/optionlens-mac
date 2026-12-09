@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { gammaLevels, GEX_DEFAULTS, gexMaxInView, gexPanel, gexRegimeText, gexSegments, gexSettings, gexStrikeTip, strikeIndexOf } from "./gex";
 
+const FLOW = { net_vanna: 0, net_charm: 0, call_oi_low: 1, call_oi_high: 1, put_oi_low: 1, put_oi_high: 1 };
+
 describe("gamma exposure helpers", () => {
   it("places spot between strikes", () => {
     expect(strikeIndexOf([100, 105, 110], 107.5)).toBeCloseTo(1.5);
@@ -23,12 +25,12 @@ describe("gamma exposure helpers", () => {
     expect(gexSettings("?range=99&walls=nope")).toEqual(GEX_DEFAULTS);
   });
   it("lists a strike's GEX and open interest in its tooltip", () => {
-    const tip = gexStrikeTip({ strike: 245, call_gex: 1.2e6, put_gex: -3.4e5, net_gex: 8.6e5, call_oi: 1234, put_oi: 567 });
+    const tip = gexStrikeTip({ strike: 245, call_gex: 1.2e6, put_gex: -3.4e5, net_gex: 8.6e5, call_oi: 1234, put_oi: 567, ...FLOW });
     expect(tip).toContain("Strike $245.00");
     expect(tip.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim()).toBe("Strike $245.00 Call GEX 1.2M Put GEX -340.0K Net 860.0K Call OI / put OI 1,234 / 567");
   });
 
-  const strike = (k: number, call: number, put: number) => ({ strike: k, call_gex: call, put_gex: put, net_gex: call + put, call_oi: 1, put_oi: 1 });
+  const strike = (k: number, call: number, put: number) => ({ strike: k, call_gex: call, put_gex: put, net_gex: call + put, call_oi: 1, put_oi: 1, ...FLOW });
 
   it("sizes the chart's GEX panel rows by the closest strikes and its bars by the largest GEX in view", () => {
     const p = gexPanel({ strikes: [strike(110, 5, -1), strike(100, 2, -8), strike(102.5, 1, 0)] })!;

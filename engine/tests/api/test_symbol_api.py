@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 
+import numpy as np
 import pytest
 
 from optionlens.services import context as ctx
@@ -214,7 +215,18 @@ def test_earnings_history_takes_the_implied_move_from_calendar_snapshots(client)
     assert got["implied_move_pct"] == pytest.approx(0.0331) and got["timing_label"] == "AMC"
 
 
-def test_gex_on_the_fixture_chain(client):
+@pytest.fixture
+def gex_now(monkeypatch):
+    """GEX is evaluated at now: pinned to the fixture chain's session (Thursday 2026-11-19, 15:00 ET)."""
+    from datetime import datetime
+    from optionlens.analytics.calendar import NY
+    from optionlens.services import symbol_gex
+    now = datetime(2026, 11, 19, 15, 0, tzinfo=NY)
+    monkeypatch.setattr(symbol_gex, "now_ny", lambda: now)
+    return now
+
+
+def test_gex_on_the_fixture_chain(client, gex_now):
     g = get(client, f"{S}/gex")
     assert g["symbol"] == "AAPL" and g["expiries_filter"] == "all" and g["range"] == "15"
     assert g["selected_expiries"] == [e["expiry"] for e in g["expiries"]]
@@ -242,12 +254,8 @@ def test_gex_on_the_fixture_chain(client):
     get(client, f"{S}/gex?range=10", 422)
 
 
-def test_gex_at_a_live_spot_recomputes_gammas_and_the_flip(client, monkeypatch):
+def test_gex_at_a_live_spot_recomputes_gammas_and_the_flip(client, gex_now):
     """The page passes the live price: gammas (and the walls / flip that follow) are re-read at it and at now."""
-    from datetime import datetime
-    from optionlens.analytics.calendar import NY
-    from optionlens.services import symbol_gex
-    monkeypatch.setattr(symbol_gex, "now_ny", lambda: datetime(2026, 11, 19, 15, 0, tzinfo=NY))
     base = get(client, f"{S}/gex?range=all")
     up = get(client, f"{S}/gex?range=all&spot={base['spot'] * 1.03:.4f}")
     assert up["spot"] == pytest.approx(base["spot"] * 1.03, rel=1e-6)
@@ -257,3 +265,83 @@ def test_gex_at_a_live_spot_recomputes_gammas_and_the_flip(client, monkeypatch):
     same = get(client, f"{S}/gex?range=all&spot={base['spot']:.6f}")                 # the chain's own spot: ~unchanged
     assert same["total_net_gex"] == pytest.approx(base["total_net_gex"], rel=0.2)
     get(client, f"{S}/gex?spot=0", 422)
+
+
+def test_gex_dealer_positioning_fields(client, gex_now):
+    """The flip band, OI age and band, vanna / charm and flows, sign models and the event over HTTP (AAPL fixture,
+    fetched 2026-11-19 14:03 ET, now 15:00 ET)."""
+    g = get(client, f"{S}/gex?range=all")
+    assert g["evaluated_at"].startswith("2026-11-19T15:00:00") and g["sign_model"] == "naive"
+    assert set(g["flips"]) == {"near", "week", "all", "selected"} and g["flips"]["selected"] == g["flip"]
+    lo, hi = g["transition_zone"]
+    assert lo == min(f for f in g["flips"].values() if f is not None) and hi >= lo
+    assert g["oi_asof"].startswith("2026-11-18T16:00:00") and g["oi_age_hours"] == pytest.approx(23)
+    band = g["oi_band"]
+    assert band["volume_counted"] is True and band["flip_range"][0] <= g["flip"] <= band["flip_range"][1]
+    assert all(r["call_oi_low"] <= r["call_oi"] <= r["call_oi_high"] for r in g["strikes"])
+    assert g["vanna"]["total"] == pytest.approx(sum(r["net_vanna"] for r in g["strikes"]))
+    assert g["charm"]["total_per_hour"] == pytest.approx(sum(r["net_charm"] for r in g["strikes"]))
+    flows = {f["iv_change_pts"]: f["flow"] for f in g["flows"]["vanna"]}
+    assert sorted(flows) == [-10, -5, -1, 1, 5, 10] and flows[-1] > 0 > flows[1]     # naive book: IV drop → buy
+    ctc = g["flows"]["charm_to_close"]
+    assert ctc["hours"] == pytest.approx(1) and ctc["until"].startswith("2026-11-19T16:00:00")
+    assert [p["at"][11:16] for p in ctc["path"]] == ["15:00", "15:15", "15:30", "15:45", "16:00"]
+    assert ctc["path"][-1]["flow"] == ctc["flow"] and ctc["path"][0]["flow"] == 0
+    assert g["model_shift"] == {"flip": 0, "call_wall": 0, "put_wall": 0}
+    wd = g["walls_detail"]
+    assert wd["call"]["strike"] == g["call_wall"]["strike"] and 0 < wd["call"]["strength"] < 1
+    assert wd["call"]["hold_rate"] is None and wd["call"]["zone"].startswith(f"{g['call_wall']['strike']:g}: resistance")
+    assert wd["put"]["zone"].startswith(f"{g['put_wall']['strike']:g}: support") and wd["bars"] == 0
+    ev = g["event"]                                       # a stock: its next earnings
+    assert ev["kind"] == "earnings" and ev["implied_move"] > 0 and ev["iv_drop"] and ev["vanna_flow"] is not None
+    otm = get(client, f"{S}/gex?sign_model=otm_customer")
+    assert otm["sign_model"] == "otm_customer" and otm["model_shift"]["flip"] != 0
+    assert otm["total_net_gex"] < g["total_net_gex"]
+    get(client, f"{S}/gex?sign_model=smart", 422)
+
+
+def test_gex_event_mode_for_an_etf_and_wall_status_from_bars(client, gex_now, monkeypatch):
+    from optionlens.analytics.calendar import NY
+    from optionlens.models import IntradayBar
+    from optionlens.repo import intraday as intraday_repo
+    from optionlens.services import symbol_gex
+    monkeypatch.setattr(symbol_gex.symbols_repo, "get_symbol", lambda s: {"symbol": s, "kind": "etf"})
+    start = gex_now - timedelta(minutes=30)
+    closes = np.linspace(347.0, 349.2, 30)
+    bars = [IntradayBar(start + timedelta(minutes=i), c, c + 0.05, c - 0.05, c, 100) for i, c in enumerate(closes)]
+    intraday_repo.store("AAPL", "1m", bars, [(start, gex_now)], "questrade", False, gex_now, start - timedelta(days=1))
+    g = get(client, f"{S}/gex?spot=349.3")
+    ev = g["event"]                                       # the next macro event in the chain's expiries
+    assert ev["kind"] == "fomc" and ev["at"].startswith("2026-12-09T14:00:00") and ev["confirmed"] is True
+    assert ev["source"].startswith("https://www.federalreserve.gov/")
+    assert (ev["implied_move"] is None) == (ev["reason"] is not None)
+    wd = g["walls_detail"]
+    assert wd["bars"] == 30 and wd["call"]["strike"] == 350
+    assert wd["call"]["status"] == "approaching"          # 0.2% below and rising over the last 15 minutes
+    assert wd["put"]["status"] in ("away", "held")
+
+
+def test_gex_cashout_clock_and_phase2_stubs(client, gex_now):
+    c = get(client, f"{S}/gex/cashout?n=5")
+    assert len(c["items"]) == 5 and c["basis"]["kind"] == "prev_close"
+    scores = [i["score"] for i in c["items"]]
+    assert scores == sorted(scores, reverse=True) and all(0 <= s <= 100 for s in scores)
+    top = c["items"][0]
+    assert top["text"].startswith(f"{top['strike']:g}{top['right']}:") and top["volume"] > 0
+    get(client, f"{S}/gex/cashout?n=0", 422)
+    k = get(client, f"{S}/gex/clock")
+    assert k["selected_expiries"] == ["2026-11-20"] and len(k["prices"]) == 25
+    assert [t[11:16] for t in k["times"]] == ["15:00", "15:15", "15:30", "15:45"]
+    assert len(k["net_gex"]) == 4 and all(len(row) == 25 for row in k["net_gex"]) and len(k["flips"]) == 4
+    assert k["prices"][12] == pytest.approx(k["spot"])
+    assert get(client, f"{S}/gex/history") == {"available": False, "reason": "collecting", "symbol": "AAPL",
+                                                 "snapshots": []}
+    assert get(client, "/api/signals/scorecard") == {"available": False, "reason": "collecting", "signals": []}
+
+
+def test_market_events(client):
+    e = get(client, "/api/market/events?from=2027-01-01&to=2027-12-31")
+    assert [x["date"] for x in e["events"] if x["kind"] == "fomc"][:2] == ["2027-01-27", "2027-03-17"]
+    assert e["coverage"]["fomc"] == "2027-12-31"
+    get(client, "/api/market/events?from=2027-02-01&to=2027-01-01", 422)
+    get(client, "/api/market/events?from=soon", 422)

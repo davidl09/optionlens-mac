@@ -93,16 +93,42 @@ async def open_interest(sym: str = Sym, expiry: str | None = None):
     return await respond(symbol_options.open_interest, sym, expiry)
 
 
+SignModel = Literal["naive", "otm_customer", "covered_call"]
+
+
 @router.get("/gex")
 async def gex(sym: str = Sym, expiries: str = "all", range: Literal["15", "25", "all"] = "15", spot: float | None = None,
-              walls: Literal["sides", "largest"] = "sides"):
-    """Gex: dealer gamma exposure of the stored chain by strike, call / put walls and the gamma flip. `expiries`:
-    all | near (0DTE + 1DTE) | week | 30d | one listed expiry (YYYY-MM-DD); `range`: strike rows within spot ±15% /
-    ±25% / all stored strikes (totals, walls and the flip always use every strike of the chosen expiries); `spot`:
-    a live underlying price to recompute gammas and the flip at (now), else the stored chain's spot and time;
-    `walls`: sides (default: call wall = largest call GEX at/above spot, put wall = largest put GEX at/below spot —
-    resistance / support) | largest (the largest of each anywhere)."""
-    return await respond(symbol_gex.exposure, sym, expiries, range, spot, walls)
+              walls: Literal["sides", "largest"] = "sides", sign_model: SignModel = "naive"):
+    """Gex: dealer positioning of the stored chain (docs/INTEGRATION.md §5 "Dealer positioning"): gamma exposure by
+    strike, call / put walls and the gamma flip, vanna / charm, hedge flows, the flip band, OI age and band, wall status
+    and the next scheduled event. `expiries`: all | near (0DTE + 1DTE) | week | 30d | one listed expiry (YYYY-MM-DD);
+    `range`: strike rows within spot ±15% / ±25% / all stored strikes (totals, walls and the flip always use every
+    strike of the chosen expiries); `spot`: a live underlying price to evaluate at (else the stored chain's spot);
+    everything is evaluated at now; `walls`: sides (default: call wall = largest call GEX at/above spot, put wall =
+    largest put GEX at/below spot — resistance / support) | largest (the largest of each anywhere); `sign_model`:
+    naive | otm_customer | covered_call (who is long / short each contract)."""
+    return await respond(symbol_gex.exposure, sym, expiries, range, spot, walls, sign_model)
+
+
+@router.get("/gex/cashout")
+async def gex_cashout(sym: str = Sym, expiries: str = "all", n: int = 10, spot: float | None = None,
+                      sign_model: SignModel = "naive"):
+    """GexCashout: contracts traded today ranked by a 0-100 closing-flow risk score, with the dealer hedge flow if
+    customers close them."""
+    return await respond(symbol_gex.cashout, sym, expiries, n, spot, sign_model)
+
+
+@router.get("/gex/clock")
+async def gex_clock(sym: str = Sym, expiries: str = "near", spot: float | None = None,
+                    sign_model: SignModel = "naive"):
+    """GexClock: net GEX on a price (spot ±3%) × time (now → the session's close, 15 min) grid."""
+    return await respond(symbol_gex.clock, sym, expiries, spot, sign_model)
+
+
+@router.get("/gex/history")
+async def gex_history(sym: str = Sym):
+    """GexHistory: logged dealer-positioning snapshots (not collected yet: available false)."""
+    return await respond(symbol_gex.history, sym)
 
 
 @router.get("/contract/{osi}")

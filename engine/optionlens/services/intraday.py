@@ -67,6 +67,14 @@ def _live_rows(symbol: str, want: Span, pending: list[IntradayBar]) -> list[dict
     return with_pending(repo.live_bars(symbol, *want), want, pending)
 
 
+def stored_1m(symbol: str, want: Span) -> list[dict]:
+    """The 1m bars of `symbol` in `want` already here (a source's, then the live-built ones after its newest), without
+    fetching anything: for views that read the session so far (wall status, services/symbol_gex.py)."""
+    stored = repo.bars(symbol, "1m", *want)
+    source = [r for r in stored if r["source"] != repo.LIVE]
+    return intraday.with_live(source, _live_rows(symbol, want, live.pending_bars(symbol)), "1m")
+
+
 def _store(symbol: str, interval: str, bars: list[IntradayBar], spans: list[Span], source: str,
            delayed: bool | None, now: datetime, pending: list[IntradayBar]) -> int:
     """Stores bars and the parts of `spans` that are settled: older than intraday.RECENT, and not where only live

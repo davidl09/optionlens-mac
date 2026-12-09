@@ -1,13 +1,27 @@
 """Dealer gamma exposure (GEX) of a stored option chain. Pure and vectorised.
 
-GEX of one contract, in $ per 1% move of the underlying: gamma (per share) × OI × 100 × spot² × 0.01, signed by the
-usual dealer convention (an estimate): customers are net long puts and net short calls, so dealers are long the calls
-(+) and short the puts (−). Net GEX > 0: dealers are long gamma and hedge against moves (dampening); < 0: they hedge
-with moves (amplifying). The gamma flip is the spot level where the chain's total net GEX, recomputed with each
-contract's Black-Scholes gamma at that spot (its IV and time to expiry), crosses zero.
+GEX of one contract, in $ per 1% move of the underlying: gamma (per share) × OI × 100 × spot² × 0.01 × the dealer
+sign of the contract (an estimate of who is on which side, `dealer_sign`). The default ("naive") convention:
+customers are net long puts and net short calls, so dealers are long the calls (+) and short the puts (−). Net GEX > 0:
+dealers are long gamma and hedge against moves (dampening); < 0: they hedge with moves (amplifying). The gamma flip
+is the spot level where the chain's total net GEX, recomputed with each contract's Black-Scholes gamma at that spot
+(its IV and time to expiry), crosses zero.
+
+Dealer sign models (`SIGN_MODELS`; +1 = dealers long the contract, −1 = short, 0 = not attributed):
+- naive: calls +1, puts −1 (customers sell calls, buy puts: the classic GEX convention).
+- otm_customer: customers BUY out-of-the-money options on both sides (lottery calls, protective puts), so dealers
+  are short every OTM contract (calls with strike ≥ spot, puts with strike ≤ spot: −1) and long the in-the-money
+  ones (+1: by put-call parity an ITM call is the OTM put of its strike plus stock, the leg customers actually
+  bought or sold against; ITM OI is mostly old OTM positions customers have since sold back or rolled).
+- covered_call: customers WRITE calls above the money (covered-call / buy-write funds, overwriting) and buy puts:
+  calls with strike ≥ spot +1, puts −1, and calls below spot 0. It differs from naive only on in-the-money calls:
+  naive counts every call as customer-sold; call writing happens at strikes at/above spot, so ITM call OI (mostly
+  bought calls that moved ITM, or parity trades) is not attributed to either side.
+The sign is set at the current spot (positions do not change side when the price moves), also for the profile.
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Sequence
 
@@ -21,14 +35,29 @@ MOVE = 0.01               # GEX is $ per 1% move
 FLIP_RANGE = 0.20         # the flip is searched within spot ± 20%
 FLIP_STEPS = 161          # grid points (0.25% apart)
 EXPIRY_SETS = ("all", "near", "week", "30d")
+SIGN_MODELS = ("naive", "otm_customer", "covered_call")
 
 
-def contract_gex(gamma, oi, spot, is_call):
-    """Signed dealer GEX per contract row ($ per 1% move): calls +, puts −. ``spot`` may be an array broadcasting
-    against the rows (a grid of hypothetical spots, shape (m, 1))."""
-    sign = np.where(np.asarray(is_call, dtype=bool), 1.0, -1.0)
+def dealer_sign(strike, is_call, spot: float, model: str = "naive") -> np.ndarray:
+    """Per contract: +1 dealers long, −1 dealers short, 0 not attributed (module docstring)."""
+    c, k = np.asarray(is_call, dtype=bool), np.asarray(strike, dtype=float)
+    if model == "naive":
+        return np.where(c, 1.0, -1.0)
+    if model == "otm_customer":
+        return np.where(np.where(c, k >= spot, k <= spot), -1.0, 1.0)
+    if model == "covered_call":
+        return np.where(c, np.where(k >= spot, 1.0, 0.0), -1.0)
+    raise ValueError(f"sign_model must be one of {', '.join(SIGN_MODELS)}")
+
+
+def contract_gex(gamma, oi, spot, is_call=None, sign=None):
+    """Signed dealer GEX per contract row ($ per 1% move): ``sign`` (dealer_sign), else naive from ``is_call`` (calls
+    +, puts −). ``spot`` may be an array broadcasting against the rows (a grid of hypothetical spots, shape (m, 1))."""
+    if sign is None:
+        sign = np.where(np.asarray(is_call, dtype=bool), 1.0, -1.0)
     s = np.asarray(spot, dtype=float)
-    return sign * np.asarray(gamma, dtype=float) * np.asarray(oi, dtype=float) * CONTRACT * s * s * MOVE
+    return np.asarray(sign, dtype=float) * np.asarray(gamma, dtype=float) * np.asarray(oi, dtype=float) \
+        * CONTRACT * s * s * MOVE
 
 
 def select_expiries(expiries: Sequence[date], asof: date, which: str) -> list[date]:
@@ -46,15 +75,21 @@ def select_expiries(expiries: Sequence[date], asof: date, which: str) -> list[da
     raise ValueError(f"unknown expiry set {which!r}")
 
 
+def strike_sums(strike, **columns) -> dict[str, np.ndarray]:
+    """Per listed strike (ascending): ``strike`` and each column summed over the strike's contract rows."""
+    k, inv = np.unique(np.asarray(strike, dtype=float), return_inverse=True)
+    return {"strike": k, **{n: np.bincount(inv, weights=np.asarray(v, dtype=float), minlength=len(k))
+                            for n, v in columns.items()}}
+
+
 def by_strike(strike, is_call, gex, oi) -> dict[str, np.ndarray]:
     """Per listed strike (ascending): call_gex, put_gex, net_gex, call_oi, put_oi."""
-    k, inv = np.unique(np.asarray(strike, dtype=float), return_inverse=True)
     c = np.asarray(is_call, dtype=bool)
     g, o = np.asarray(gex, dtype=float), np.asarray(oi, dtype=float)
-    sums = lambda w: np.bincount(inv, weights=w, minlength=len(k))  # noqa: E731
-    call_gex, put_gex = sums(np.where(c, g, 0.0)), sums(np.where(c, 0.0, g))
-    return {"strike": k, "call_gex": call_gex, "put_gex": put_gex, "net_gex": call_gex + put_gex,
-            "call_oi": sums(np.where(c, o, 0.0)), "put_oi": sums(np.where(c, 0.0, o))}
+    out = strike_sums(strike, call_gex=np.where(c, g, 0.0), put_gex=np.where(c, 0.0, g),
+                      call_oi=np.where(c, o, 0.0), put_oi=np.where(c, 0.0, o))
+    return {"strike": out["strike"], "call_gex": out["call_gex"], "put_gex": out["put_gex"],
+            "net_gex": out["call_gex"] + out["put_gex"], "call_oi": out["call_oi"], "put_oi": out["put_oi"]}
 
 
 WALL_RULES = ("sides", "largest")
@@ -62,25 +97,78 @@ WALL_RULES = ("sides", "largest")
 
 def walls(call_gex, put_gex, strike=None, spot: float | None = None, rule: str = "sides") -> tuple[int | None, int | None]:
     """(index of the call wall, index of the put wall); None when there is no such strike. ``rule``:
-    "sides" (support / resistance): the call wall is the largest positive call GEX at or above ``spot``, the put wall
-    the largest negative put GEX at or below it; "largest": the largest of each anywhere in the chain."""
+    "sides" (support / resistance): the call wall is the largest call GEX (by size: with the naive signs the largest
+    positive) at or above ``spot``, the put wall the largest put GEX (naive: the most negative) at or below it;
+    "largest": the largest of each anywhere in the chain."""
     if rule not in WALL_RULES:
         raise ValueError(f"walls must be one of {', '.join(WALL_RULES)}")
     c, p = np.asarray(call_gex, dtype=float), np.asarray(put_gex, dtype=float)
     if rule == "sides":
         k = np.asarray(strike, dtype=float)
         c, p = np.where(k >= spot, c, 0.0), np.where(k <= spot, p, 0.0)
+    c, p = np.abs(c), np.abs(p)
     cw = int(np.argmax(c)) if len(c) and c.max() > 0 else None
-    pw = int(np.argmin(p)) if len(p) and p.min() < 0 else None
+    pw = int(np.argmax(p)) if len(p) and p.max() > 0 else None
     return cw, pw
 
 
-def net_gex_profile(spots, strike, t, iv, is_call, oi, r: float, q: float) -> np.ndarray:
+def flip_grid(spot: float) -> np.ndarray:
+    """The hypothetical spots the flip is searched on: spot ± FLIP_RANGE in FLIP_STEPS points."""
+    return spot * np.linspace(1 - FLIP_RANGE, 1 + FLIP_RANGE, FLIP_STEPS)
+
+
+def gamma_grid(spots, strike, t, iv, r: float, q: float) -> np.ndarray:
+    """(m spots × n contracts) Black-Scholes gamma of each contract (its IV and years to expiry) at each spot; 0 for a
+    contract without time or IV. bs.gamma's formula with the per-contract terms computed once (the grid is large)."""
+    s = np.asarray(spots, dtype=float)
+    k, t, v = (np.asarray(x, dtype=float).reshape(-1) for x in (strike, t, iv))
+    live = (t > 0) & (v > 0) & (k > 0)
+    tl, vl = np.where(live, t, 1.0), np.where(live, v, 1.0)
+    b = vl * np.sqrt(tl)
+    a = (r - q + 0.5 * vl * vl) * tl - np.log(np.where(live, k, 1.0))
+    d1 = (np.log(s)[:, None] + a[None, :]) / b[None, :]
+    g = np.exp(-0.5 * d1 * d1) * (np.where(live, np.exp(-q * tl), 0.0) / (b * np.sqrt(2 * np.pi)))[None, :]
+    return g / s[:, None]
+
+
+def profile(spots, grid, weight) -> np.ndarray:
+    """Total net GEX at each spot of a gamma_grid: Σ gamma × weight (dealer sign × OI) × 100 × spot² × 0.01."""
+    s = np.asarray(spots, dtype=float)
+    return (grid @ np.asarray(weight, dtype=float)) * CONTRACT * s * s * MOVE
+
+
+def net_gex_profile(spots, strike, t, iv, is_call, oi, r: float, q: float, sign=None) -> np.ndarray:
     """Total net GEX at each hypothetical spot: every contract's Black-Scholes gamma at that spot (its IV and time to
-    expiry), signed and scaled as contract_gex."""
-    s = np.asarray(spots, dtype=float)[:, None]
-    g = bs.gamma(s, np.asarray(strike)[None, :], np.asarray(t)[None, :], r, q, np.asarray(iv)[None, :])
-    return contract_gex(g, np.asarray(oi)[None, :], s, np.asarray(is_call)[None, :]).sum(axis=1)
+    expiry), signed (``sign``, else naive) and scaled as contract_gex."""
+    sg = np.where(np.asarray(is_call, dtype=bool), 1.0, -1.0) if sign is None else np.asarray(sign, dtype=float)
+    return profile(spots, gamma_grid(spots, strike, t, iv, r, q), sg * np.asarray(oi, dtype=float))
+
+
+@dataclass(frozen=True)
+class Profiles:
+    """The flip grid's gamma of every chain row that has an IV and time left (computed once per request; each expiry
+    set, OI case and sign model is then one matrix-vector product)."""
+    grid: np.ndarray        # hypothetical spots
+    rows: np.ndarray        # bool per chain row: a column of `gamma`
+    gamma: np.ndarray       # (len(grid), rows.sum())
+
+    @classmethod
+    def of(cls, ca: ChainArrays) -> "Profiles":
+        rows = np.isfinite(ca.iv) & (ca.iv > 0) & (ca.t > 0)
+        grid = flip_grid(ca.spot)
+        return cls(grid, rows, gamma_grid(grid, ca.strike[rows], ca.t[rows], ca.iv[rows], ca.r, ca.q))
+
+    def net(self, weight) -> np.ndarray:
+        """The net GEX profile for per-chain-row weights (dealer sign × OI; 0 = left out)."""
+        return profile(self.grid, self.gamma, np.asarray(weight, dtype=float)[self.rows])
+
+    def flip(self, spot: float, weight) -> tuple[float | None, str | None]:
+        """(flip, why none) of the weighted rows."""
+        w = np.asarray(weight, dtype=float)
+        if not (self.rows & (w != 0)).any():
+            return None, "no contract with open interest and an IV on these expiries"
+        f = gamma_flip(spot, self.grid, self.net(w))
+        return f, None if f is not None else f"net GEX does not change sign within ±{FLIP_RANGE:.0%} of spot"
 
 
 def gamma_flip(spot: float, spots, net) -> float | None:
@@ -92,37 +180,48 @@ def gamma_flip(spot: float, spots, net) -> float | None:
     return min(out, key=lambda v: abs(v - spot)) if out else None
 
 
-def _gamma_now(ca: ChainArrays) -> np.ndarray:
+def transition_zone(flips) -> list[float] | None:
+    """[lowest, highest] of the flips that exist (the band the gamma regime changes in), None without any."""
+    xs = [f for f in flips if f is not None]
+    return [min(xs), max(xs)] if xs else None
+
+
+def gamma_clock(prices, elapsed, strike, t, iv, weight, r: float, q: float) -> np.ndarray:
+    """(times × prices) total net GEX with each contract's years to expiry shrunk by ``elapsed`` (years from now;
+    a contract expired by then has no gamma): how the gamma map changes toward the close."""
+    p = np.asarray(prices, dtype=float)
+    t = np.asarray(t, dtype=float)
+    return np.array([profile(p, gamma_grid(p, strike, np.maximum(t - e, 0.0), iv, r, q), weight)
+                     for e in np.asarray(elapsed, dtype=float)]).reshape(len(elapsed), len(p))
+
+
+def gamma_now(ca: ChainArrays) -> np.ndarray:
     """Per-share gamma at the chain's spot: the stored gamma (source or engine-computed), else Black-Scholes from the
     row's IV (NaN without either)."""
     model = np.where(np.isfinite(ca.iv) & (ca.iv > 0), bs.gamma(ca.spot, ca.strike, ca.t, ca.r, ca.q, ca.iv), np.nan)
     return np.where(np.isfinite(ca.gamma), ca.gamma, model)
 
 
-def exposure(ca: ChainArrays, expiries: Sequence[date], strike_range: float | None, wall_rule: str = "sides") -> dict:
+def exposure(ca: ChainArrays, expiries: Sequence[date], strike_range: float | None, wall_rule: str = "sides",
+             sign_model: str = "naive", oi=None, profiles: Profiles | None = None) -> dict:
     """GEX of the chain's contracts on ``expiries``: by strike (rows within spot ± ``strike_range``, a fraction;
-    None = every stored strike), totals, walls and the gamma flip (all over every strike of those expiries)."""
+    None = every stored strike), totals, walls and the gamma flip (all over every strike of those expiries), with the
+    dealer signs of ``sign_model`` and per-row open interest ``oi`` (default: the chain's). ``profiles``: a
+    Profiles.of(ca) to share between calls."""
     spot = ca.spot
-    on = np.isin(ca.exp_idx, [ca.expiries.index(e) for e in expiries]) & (ca.oi > 0)
-    g = _gamma_now(ca)
+    oi_ = ca.oi if oi is None else np.asarray(oi, dtype=float)
+    on = np.isin(ca.exp_idx, [ca.expiries.index(e) for e in expiries]) & (oi_ > 0)
+    sign = dealer_sign(ca.strike, ca.is_call, spot, sign_model)
+    g = gamma_now(ca)
     rows = on & np.isfinite(g)
-    gex = contract_gex(g[rows], ca.oi[rows], spot, ca.is_call[rows])
-    k = by_strike(ca.strike[rows], ca.is_call[rows], gex, ca.oi[rows])
+    gex = contract_gex(g[rows], oi_[rows], spot, sign=sign[rows])
+    k = by_strike(ca.strike[rows], ca.is_call[rows], gex, oi_[rows])
     cw, pw = walls(k["call_gex"], k["put_gex"], k["strike"], spot, wall_rule)
-    prof_rows = on & np.isfinite(ca.iv) & (ca.iv > 0)
-    grid = spot * np.linspace(1 - FLIP_RANGE, 1 + FLIP_RANGE, FLIP_STEPS)
-    prof = net_gex_profile(grid, ca.strike[prof_rows], ca.t[prof_rows], ca.iv[prof_rows], ca.is_call[prof_rows],
-                           ca.oi[prof_rows], ca.r, ca.q) if prof_rows.any() else np.zeros(len(grid))
-    flip = gamma_flip(spot, grid, prof) if prof_rows.any() else None
+    prof = profiles or Profiles.of(ca)
+    flip, reason = prof.flip(spot, np.where(on, sign * oi_, 0.0))
     total = float(gex.sum())
     shown = np.ones(len(k["strike"]), bool) if strike_range is None else np.abs(k["strike"] / spot - 1) <= strike_range
     wall = lambda i, key: None if i is None else {"strike": float(k["strike"][i]), "gex": float(k[key][i])}  # noqa: E731
-    if flip is not None:
-        reason = None
-    elif not prof_rows.any():
-        reason = "no contract with open interest and an IV on these expiries"
-    else:
-        reason = f"net GEX does not change sign within ±{FLIP_RANGE:.0%} of spot"
     return {
         "spot": spot,
         "strikes": [{key: float(k[key][i]) for key in k} for i in np.nonzero(shown)[0]],
