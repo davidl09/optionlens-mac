@@ -1,6 +1,6 @@
 // Candlestick + volume (two stacked grids sharing one category axis), SMA overlays, event markers. One category per
 // bar, so nights and weekends take no room on intraday charts; marked gaps (empty categories, shaded and labelled)
-// show holes that should not be collapsed. Optionally, in panels right of the price plot on its price axis (shared
+// show holes that should not be collapsed; sessions outside regular hours are lightly shaded. Optionally, in panels right of the price plot on its price axis (shared
 // scale and zoom): the volume profile (volume at price) with its POC and value area lines, and the gamma exposure by
 // strike; and the gamma levels (call / put walls, flip) across the plot.
 import { useCallback, useEffect, useMemo, useRef } from "react";
@@ -11,7 +11,7 @@ import type { GammaLevel, GexPanel } from "../../lib/gex";
 import { sideLayout, type SidePanel } from "../../lib/priceSide";
 import { levelLabels, type ProfileOverlay } from "../../lib/volumeProfile";
 import { useMoney } from "../Money";
-import { EChart, usePalette } from "./EChart";
+import { EChart, type Palette, usePalette } from "./EChart";
 import { axisStyle, legendStyle, tooltipStyle } from "./common";
 import { gammaLevelsSeries, gexPanelSeries, profilePanelSeries } from "./priceSide";
 
@@ -37,6 +37,38 @@ export interface CandleSeries {
   lines?: { label: string; values: (number | null)[] }[];
   /** Categories `from`..`to` (inclusive) are a hole without bars: shaded, with `label` on the chart. */
   gaps?: { from: number; to: number; label: string }[];
+  /** Categories `from`..`to` (inclusive) are bars of a session outside regular hours: lightly shaded, with `label`
+   * on the chart when the band is wide enough to hold it. */
+  sessions?: { from: number; to: number; label: string }[];
+}
+
+/** A session band shows its label when at least this wide on screen (px; narrower ones: the bars' tooltips name it). */
+const SESSION_LABEL_PX = 90;
+
+interface Plot { x: number; y: number; width: number; height: number }
+interface ShadeApi { value: (dim: number) => number; coord: (v: [number, number]) => [number, number]; size: (v: [number, number]) => number[] }
+interface Shade { from: number; to: number; label: string; opacity: number; vertical: boolean }
+
+/** The shaded categories (marked gaps, sessions outside regular hours): one custom series drawing each band as one
+ * rect over whole categories, full plot height behind the candles, with its label (a gap's vertical, a session's
+ * along the top when wide enough). Its y dimension is empty, so it never widens the price axis. */
+function shadeSeries(shades: Shade[], p: Palette) {
+  return {
+    name: "Shade", type: "custom", silent: true, z: 0, clip: true, tooltip: { show: false },
+    encode: { x: [0, 2], y: 1 }, data: shades.map((b, i) => [b.from, null, b.to, i]),
+    renderItem: (params: { coordSys: Plot }, api: ShadeApi) => {
+      const b = shades[api.value(3)];
+      const w = api.size([1, 0])[0];
+      const x0 = api.coord([b.from, 0])[0] - w / 2;
+      const width = (b.to - b.from + 1) * w;
+      const { y, height } = params.coordSys;
+      const text = { fill: p.fg2, fontSize: 10, text: b.label };
+      const label = b.vertical
+        ? { type: "text", x: x0 + width / 2, y: y + height / 2, rotation: Math.PI / 2, style: { ...text, align: "center", verticalAlign: "middle" } }
+        : width >= SESSION_LABEL_PX ? { type: "text", x: x0 + width / 2, y: y + 5, style: { ...text, align: "center", verticalAlign: "top" } } : null;
+      return { type: "group", children: [{ type: "rect", shape: { x: x0, y, width, height }, style: { fill: p.muted, opacity: b.opacity } }, ...(label ? [label] : [])] };
+    },
+  };
 }
 
 /** The engine's full-history SMA of each bar (null before enough history). */
@@ -102,6 +134,10 @@ export function CandlesVolume({ series, height = 460, live = false, profile = nu
     const legend = [...smas.map((s) => s.label), ...lines.map((l) => l.label)];
     const smaColor = (n: SmaLength) => [p.series[3], p.series[4], p.series[6]][SMA_LENGTHS.indexOf(n)];
     const gaps = series.gaps ?? [];
+    const shades: Shade[] = [
+      ...gaps.map((g) => ({ ...g, opacity: 0.16, vertical: true })),
+      ...(series.sessions ?? []).map((b) => ({ ...b, opacity: 0.08, vertical: false })),
+    ];
     const markPoints = series.markers.flatMap((m) => {
       const b = bars[m.index];
       if (!b) return [];
@@ -142,11 +178,11 @@ export function CandlesVolume({ series, height = 460, live = false, profile = nu
       yAxis: [
         { type: "value", scale: true, ...axisStyle(p, "money") },
         { type: "value", gridIndex: 1, ...axisStyle(p, "int"), splitNumber: 2 },
-        ...(gaps.length ? [{ type: "value", min: 0, max: 1, show: false }] : []),   // the gaps' shading: full height
       ],
       dataZoom: [
-        { type: "inside", xAxisIndex: [0, 1] },
-        { type: "slider", xAxisIndex: [0, 1], height: 16, bottom: 6, borderColor: p.axis, textStyle: { color: p.muted } },
+        // weakFilter: a shaded band partly in view stays (its first and last category are its x dimensions)
+        { type: "inside", xAxisIndex: [0, 1], filterMode: "weakFilter" },
+        { type: "slider", xAxisIndex: [0, 1], filterMode: "weakFilter", height: 16, bottom: 6, borderColor: p.axis, textStyle: { color: p.muted } },
       ],
       series: [
         {
@@ -169,16 +205,7 @@ export function CandlesVolume({ series, height = 460, live = false, profile = nu
             return b ? { value: b.volume, itemStyle: { color: prev && b.close < prev.close ? p.down : p.up, opacity: 0.6 } } : "-";
           }),
         },
-        ...(gaps.length ? [{
-          name: "Gap", type: "bar", yAxisIndex: 2, silent: true, barCategoryGap: 0, z: 0, tooltip: { show: false },
-          itemStyle: { color: p.muted, opacity: 0.16 },
-          data: bars.map((_, i) => {
-            const g = gaps.find((x) => x.from <= i && i <= x.to);
-            if (!g) return "-";
-            const mid = Math.floor((g.from + g.to) / 2);
-            return i === mid ? { value: 1, label: { show: true, formatter: g.label, rotate: 90, position: "inside", color: p.fg2, fontSize: 10, opacity: 1 } } : 1;
-          }),
-        }] : []),
+        ...(shades.length ? [shadeSeries(shades, p)] : []),
         ...(levels.length ? [gammaLevelsSeries(levels, p)] : []),
         ...(profile && side.at.profile ? [profilePanelSeries(profile, side.at.profile, p)] : []),
         ...(gex && side.at.gex ? [gexPanelSeries(gex, side.at.gex, p, money)] : []),
@@ -193,7 +220,7 @@ export function CandlesVolume({ series, height = 460, live = false, profile = nu
     <>
       <EChart option={option} height={height} keepZoom={live} ariaLabel="Price candlestick chart with volume" onZoom={onWindow ? onZoom : undefined} />
       {last && (
-        <p className="sr-only chart-summary" data-bars={n} data-gaps={series.gaps?.length ?? 0}>
+        <p className="sr-only chart-summary" data-bars={n} data-gaps={series.gaps?.length ?? 0} data-sessions={(series.sessions ?? []).map((b) => b.label).join(",")}>
           {n} bars; last bar {series.titles[li]}: open {fmt(last.open, "num2")}, high {fmt(last.high, "num2")}, low {fmt(last.low, "num2")},
           close {fmt(last.close, "num2")}, volume {fmt(last.volume, "int")}
         </p>
