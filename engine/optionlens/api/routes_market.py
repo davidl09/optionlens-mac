@@ -1,9 +1,11 @@
 """/api/market/overview."""
 from __future__ import annotations
 
+from typing import Literal
+
 from fastapi import APIRouter, Query
 
-from ..services import market, symbol_gex
+from ..services import market, signal_score
 from .deps import respond
 
 router = APIRouter(prefix="/api", tags=["market"])
@@ -21,6 +23,7 @@ async def events(from_: str | None = Query(None, alias="from"), to: str | None =
 
 
 @router.get("/signals/scorecard")
-async def scorecard():
-    """SignalScorecard: validation statistics of the logged dealer-positioning signals (not collected yet)."""
-    return await respond(symbol_gex.scorecard)
+async def scorecard(expiries: Literal["near", "week", "all"] = "all",
+                    sign_model: Literal["naive", "otm_customer", "covered_call"] = "naive"):
+    """SignalScorecard: each logged dealer-positioning signal judged against chance, per symbol and pooled."""
+    return await respond(signal_score.scorecard, expiries, sign_model)

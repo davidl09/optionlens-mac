@@ -1,7 +1,7 @@
 """Per-symbol endpoints: values against the seeded fixtures, error mapping and on-demand paths."""
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 import numpy as np
 import pytest
@@ -252,6 +252,8 @@ def test_gex_on_the_fixture_chain(client, gex_now):
     assert one["selected_expiries"] == ["2026-12-18"]
     assert "not a listed expiry" in get(client, f"{S}/gex?expiries=2020-01-17", 422)["detail"]
     get(client, f"{S}/gex?range=10", 422)
+    from optionlens.repo import gex_log                 # a GEX request marks the symbol for the signal logger
+    assert "AAPL" in gex_log.viewed_since(datetime(2026, 1, 1, tzinfo=timezone.utc))
 
 
 def test_gex_at_a_live_spot_recomputes_gammas_and_the_flip(client, gex_now):
@@ -290,7 +292,9 @@ def test_gex_dealer_positioning_fields(client, gex_now):
     assert g["model_shift"] == {"flip": 0, "call_wall": 0, "put_wall": 0}
     wd = g["walls_detail"]
     assert wd["call"]["strike"] == g["call_wall"]["strike"] and 0 < wd["call"]["strength"] < 1
-    assert wd["call"]["hold_rate"] is None and wd["call"]["zone"].startswith(f"{g['call_wall']['strike']:g}: resistance")
+    hr = wd["call"]["hold_rate"]     # too few judged tests yet: n shown, no rate, pooled over symbols
+    assert hr["rate"] is None and hr["n"] < hr["min_n"] == 20 and hr["scope"] == "pooled"
+    assert hr["strength_bucket"] == wd["call"]["strength_bucket"] and wd["call"]["zone"].startswith(f"{g['call_wall']['strike']:g}: resistance")
     assert wd["put"]["zone"].startswith(f"{g['put_wall']['strike']:g}: support") and wd["bars"] == 0
     ev = g["event"]                                       # a stock: its next earnings
     assert ev["kind"] == "earnings" and ev["implied_move"] > 0 and ev["iv_drop"] and ev["vanna_flow"] is not None
@@ -321,9 +325,12 @@ def test_gex_event_mode_for_an_etf_and_wall_status_from_bars(client, gex_now, mo
     assert wd["put"]["status"] in ("away", "held")
 
 
-def test_gex_cashout_clock_and_phase2_stubs(client, gex_now):
+def test_gex_cashout_clock_history_and_scorecard(client, gex_now):
     c = get(client, f"{S}/gex/cashout?n=5")
-    assert len(c["items"]) == 5 and c["basis"]["kind"] == "prev_close"
+    # the seeded signal log holds the session's first chain fetched after the open: the profit basis
+    assert len(c["items"]) == 5 and c["basis"] == {"kind": "session_snapshot", "date": "2026-11-19",
+                                                   "at": "2026-11-19T19:03:00+00:00"}
+    assert all(i["profit_pct"] == pytest.approx(0.0, abs=1e-12) or i["profit_pct"] is None for i in c["items"])
     scores = [i["score"] for i in c["items"]]
     assert scores == sorted(scores, reverse=True) and all(0 <= s <= 100 for s in scores)
     top = c["items"][0]
@@ -334,9 +341,27 @@ def test_gex_cashout_clock_and_phase2_stubs(client, gex_now):
     assert [t[11:16] for t in k["times"]] == ["15:00", "15:15", "15:30", "15:45"]
     assert len(k["net_gex"]) == 4 and all(len(row) == 25 for row in k["net_gex"]) and len(k["flips"]) == 4
     assert k["prices"][12] == pytest.approx(k["spot"])
-    assert get(client, f"{S}/gex/history") == {"available": False, "reason": "collecting", "symbol": "AAPL",
-                                                 "snapshots": []}
-    assert get(client, "/api/signals/scorecard") == {"available": False, "reason": "collecting", "signals": []}
+    h = get(client, f"{S}/gex/history?from=2026-11-18&to=2026-11-19")
+    assert h["available"] and h["reason"] is None and h["expiries_filter"] == "all" and h["sign_model"] == "naive"
+    assert [(x["at"], x["origin"]) for x in h["snapshots"]] == [("2026-11-18T21:00:00+00:00", "backfill"),
+                                                                ("2026-11-19T18:10:00+00:00", "live")]
+    live = h["snapshots"][1]
+    assert live["spot"] == pytest.approx(348.515) and live["call_wall"] == 350 and live["call_wall_status"] == "away"
+    assert live["bar"] is None and live["chain_asof"] == "2026-11-19T19:03:00+00:00" and live["atm_iv"] > 0
+    assert live["vanna_down5"] > 0 > live["vanna_up5"]          # naive dealers: IV down -> they buy
+    assert h["snapshots"][0]["call_wall_status"] is None          # backfilled closes have no intraday status
+    assert get(client, f"{S}/gex/history?from=2026-11-18&to=2026-11-19&expiries=near")["snapshots"]
+    assert get(client, f"{S}/gex/history?from=2026-11-18&to=2026-11-19&sign_model=otm_customer")["snapshots"] == []
+    assert get(client, "/api/symbol/DELL/gex/history")["available"] is False
+    get(client, f"{S}/gex/history?expiries=30d", 422)
+    get(client, f"{S}/gex/history?from=2025-01-01&to=2026-11-19", 422)       # more than 366 days
+    get(client, f"{S}/gex/history?from=2026-11-21&to=2026-11-19", 422)
+    sc = get(client, "/api/signals/scorecard")
+    assert sc["available"] and sc["snapshots"] == {"live": 1, "backfill": 1} and sc["min_n"] == 20
+    assert sc["period"] == {"from": "2026-11-18", "to": "2026-11-19"}
+    assert {x["signal"] for x in sc["signals"]} == {"wall_hold", "flip_regime", "charm_drift", "vanna_iv"}
+    assert all(x["verdict"] == "insufficient data" for x in sc["signals"])
+    get(client, "/api/signals/scorecard?sign_model=smart", 422)
 
 
 def test_market_events(client):

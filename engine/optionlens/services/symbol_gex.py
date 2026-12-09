@@ -1,7 +1,8 @@
 """Per-symbol dealer positioning (types.ts Gex, GexCashout, GexClock; docs/INTEGRATION.md §5 "Dealer positioning"):
 analytics/gex.py (GEX, walls, flip, sign models), analytics/dealer_flows.py (vanna, charm, hedge flows),
-analytics/walls.py (wall status), analytics/oi_estimate.py (OI age and band), analytics/cashout.py and the event
-mode (analytics/event_vol.py over analytics/macro_events.py or the symbol's earnings) over the stored current chain.
+analytics/walls.py (wall status; hold rates from services/signal_score.py), analytics/oi_estimate.py (OI age and
+band), analytics/cashout.py and the event mode (analytics/event_vol.py over analytics/macro_events.py or the symbol's
+earnings) over the stored current chain.
 
 One clock: every figure is evaluated at `now` (the request time; tests pin `now_ny`) with each contract's years to
 the 16:00 ET close of its expiry from then (`at_spot`), at the live `spot` the page passes, else the chain's spot.
@@ -9,7 +10,7 @@ Expiries that closed before now are left out.
 """
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 
 import numpy as np
@@ -22,9 +23,11 @@ from ..analytics.chain import ChainArrays
 from ..analytics.markets import calendar_for, market_of
 from ..analytics.vol import atm_iv_by_expiry
 from ..models import normalize_symbol
+from ..repo import gex_log
 from ..repo import options as options_repo
 from ..repo import symbols as symbols_repo
 from . import intraday as intraday_svc
+from . import signal_score
 from .errors import BadRequest
 from .symbol_options import expiry_list, parse_expiry, require_chain
 
@@ -38,6 +41,7 @@ PATH_EVERY = 3                                    # charm path: every 3rd step (
 CLOCK_STEP_TIME = timedelta(minutes=15)           # gamma clock time step
 CLOCK_RANGE, CLOCK_STEP = 0.03, 0.0025            # gamma clock prices: spot ± 3% in 0.25% steps
 CASHOUT_MAX = 50
+VANNA_LOGGED = (-5, 5)                            # the logged vanna flows: IV change in vol points
 
 
 def at_spot(ca: ChainArrays, spot: float, now: datetime) -> ChainArrays:
@@ -121,7 +125,7 @@ def _by_strike(strike, **cols) -> dict[tuple[str, float], float]:
     return {(name, float(x)): float(v) for name in cols for x, v in zip(k["strike"], k[name])}
 
 
-def _session_bars(symbol: str, now: datetime) -> list[dict]:
+def session_bars(symbol: str, now: datetime) -> list[dict]:
     """Today's regular-session 1m bars so far (stored and live; nothing is fetched)."""
     w = sessions.window(now.astimezone(NY).date(), "regular", market_of(symbol).code)
     if w is None or now <= w.start:
@@ -129,13 +133,13 @@ def _session_bars(symbol: str, now: datetime) -> list[dict]:
     return intraday_svc.stored_1m(symbol, (w.start, min(now, w.end)))
 
 
-def _walls_detail(out: dict, ca: ChainArrays, on: np.ndarray, sign: np.ndarray, prof: gex.Profiles,
-                  bars: list[dict], now: datetime) -> dict:
+def _walls_detail(out: dict, ca: ChainArrays, sel: _Selection, prof: gex.Profiles, bars: list[dict],
+                  now: datetime) -> dict:
     spot = ca.spot
     g = gex.gamma_now(ca)
-    rows = on & np.isfinite(g)
-    total_abs = float(np.abs(gex.contract_gex(g[rows], ca.oi[rows], spot, sign=sign[rows])).sum())
-    net = prof.net(np.where(on, sign * ca.oi, 0.0))
+    rows = sel.on & np.isfinite(g)
+    total_abs = float(np.abs(gex.contract_gex(g[rows], ca.oi[rows], spot, sign=sel.sign[rows])).sum())
+    net = prof.net(sel.weight)
     step = wl.strike_step(ca.strike, spot)
     closes = [float(b["close"]) for b in bars]
     cutoff = now - timedelta(minutes=wl.APPROACH_MINUTES + 1)     # bars are stamped with their start
@@ -190,6 +194,66 @@ def _event(ca: ChainArrays, now: datetime, alive: list[date], m: np.ndarray, wei
             "expiries_used": list(est.expiries), "reason": None, "iv_drop": drops, "vanna_flow": flow}
 
 
+@dataclass(frozen=True)
+class _Selection:
+    """The contracts of an expiry set with open interest under a sign model: `on` per chain row, `sign` (dealer sign),
+    `weight` (sign × OI where on, else 0) and `m` (on and Black-Scholes can value it now)."""
+    on: np.ndarray
+    sign: np.ndarray
+    weight: np.ndarray
+    m: np.ndarray
+
+
+def _select(ca: ChainArrays, chosen: list[date], sign_model: str) -> _Selection:
+    sign = gex.dealer_sign(ca.strike, ca.is_call, ca.spot, sign_model)
+    on = _in(ca, chosen) & (ca.oi > 0)
+    return _Selection(on, sign, np.where(on, sign * ca.oi, 0.0), on & _modelled(ca))
+
+
+def _greeks_args(ca: ChainArrays, sel: _Selection) -> tuple:
+    """(spot, strike, t, iv, r, q, is_call, weight) of the modelled contracts: dealer_flows' arguments."""
+    m = sel.m
+    return ca.spot, ca.strike[m], ca.t[m], ca.iv[m], ca.r, ca.q, ca.is_call[m], sel.weight[m]
+
+
+def _charm_to_close(ca: ChainArrays, sel: _Selection, now: datetime) -> tuple[datetime, float, np.ndarray, np.ndarray]:
+    """(until, horizon in years, elapsed years, cumulative flow $) of the charm hedge flow from now to the session's
+    close (dealer_flows.charm_path, CHARM_STEP steps, at most CHARM_MAX_STEPS)."""
+    close = session_close(now, calendar_for(ca.symbol))
+    horizon = _years(now, close)
+    step = max(CHARM_STEP.total_seconds() / YEAR, horizon / CHARM_MAX_STEPS)
+    elapsed, cum = df.charm_path(*_greeks_args(ca, sel), horizon, step)
+    return close, horizon, elapsed, cum
+
+
+def snapshot(ca: ChainArrays, now: datetime, which: str, sign_model: str, prof: gex.Profiles,
+             bars: list[dict]) -> dict:
+    """One expiry set's logged levels (services/signal_log.py), the same figures as exposure() with walls = sides:
+    total net GEX, flip, walls with GEX / strength / status (over `bars`, the session's 1m bars so far), vanna and
+    charm totals, the charm flow to the close and the vanna flows of a −5 / +5 vol-point IV change. ``ca``: at_spot."""
+    chosen = _expiry_set(ca, which, now)
+    out = gex.exposure(ca, chosen, 0.0, "sides", sign_model, profiles=prof)
+    sel = _select(ca, chosen, sign_model)
+    args = _greeks_args(ca, sel)
+    s, K, t, iv, r, q, c, w = args
+    _, _, _, cum = _charm_to_close(ca, sel, now)
+    vf = {x["iv_change_pts"]: x["flow"] for x in df.vanna_flows(*args, shocks=VANNA_LOGGED)}
+    wd = _walls_detail(out, ca, sel, prof, bars, now)
+    wall = lambda side, key: wd[side][key] if wd[side] else None  # noqa: E731
+    return {"total_net_gex": out["total_net_gex"], "flip": out["flip"],
+            **{f"{side}_wall{suffix}": wall(side, key) for side in ("call", "put")
+               for suffix, key in (("", "strike"), ("_gex", "gex"), ("_strength", "strength"), ("_status", "status"))},
+            "strike_step": wd["strike_step"],
+            "vanna_total": float(df.vanna_exposure(s, K, t, iv, r, q, w).sum()),
+            "charm_per_hour": float(df.charm_exposure(s, K, t, iv, r, q, c, w).sum()),
+            "charm_to_close": float(cum[-1]), "vanna_down5": vf[VANNA_LOGGED[0]], "vanna_up5": vf[VANNA_LOGGED[1]]}
+
+
+def hold_filter(expiries: str) -> str:
+    """The logged expiry set whose wall hold rates a request's expiries use: itself when logged, else all."""
+    return expiries if expiries in FLIP_SETS else "all"
+
+
 def exposure(symbol: str, expiries: str = "all", range_: str = "15", spot: float | None = None,
              walls: str = "sides", sign_model: str = "naive") -> dict:
     """Gex (types.ts): GEX by strike, totals, walls and flip plus vanna / charm, hedge flows, the flip band, OI age
@@ -203,11 +267,9 @@ def exposure(symbol: str, expiries: str = "all", range_: str = "15", spot: float
     chosen = _expiry_set(ca, expiries, now)
     prof = gex.Profiles.of(ca)
     out = gex.exposure(ca, chosen, RANGES[range_], walls, sign_model, profiles=prof)
-    sign = gex.dealer_sign(ca.strike, ca.is_call, s, sign_model)
-    on = _in(ca, chosen) & (ca.oi > 0)
-    weight = np.where(on, sign * ca.oi, 0.0)
-    m = on & _modelled(ca)
-    K, t, iv, c, w = ca.strike[m], ca.t[m], ca.iv[m], ca.is_call[m], weight[m]
+    sel = _select(ca, chosen, sign_model)
+    args = _greeks_args(ca, sel)
+    _, K, t, iv, _, _, c, w = args
     vanna_c = df.vanna_exposure(s, K, t, iv, ca.r, ca.q, w)
     charm_c = df.charm_exposure(s, K, t, iv, ca.r, ca.q, c, w)
 
@@ -223,19 +285,20 @@ def exposure(symbol: str, expiries: str = "all", range_: str = "15", spot: float
     cols = ("net_vanna", "net_charm", "call_oi_low", "call_oi_high", "put_oi_low", "put_oi_high")
     out["strikes"] = [{**r, **{k: extra.get((k, r["strike"]), 0.0) for k in cols}} for r in out["strikes"]]
 
-    flips = {name: prof.flip(s, np.where(_in(ca, _expiry_set(ca, name, now)) & (ca.oi > 0), sign * ca.oi, 0.0))[0]
-             for name in FLIP_SETS}
+    flips = {name: prof.flip(s, _select(ca, _expiry_set(ca, name, now), sign_model).weight)[0] for name in FLIP_SETS}
     flips["selected"] = out["flip"]
     lv = _levels(gex.exposure(ca, chosen, None, walls, sign_model, oi=lo, profiles=prof))
     hv = _levels(gex.exposure(ca, chosen, None, walls, sign_model, oi=hi, profiles=prof))
     av = _levels(out)
     nv = av if sign_model == "naive" else _levels(gex.exposure(ca, chosen, None, walls, "naive", profiles=prof))
 
-    close = session_close(now, cal)
-    horizon = _years(now, close)
-    step = max(CHARM_STEP.total_seconds() / YEAR, horizon / CHARM_MAX_STEPS)
-    elapsed, cum = df.charm_path(s, K, t, iv, ca.r, ca.q, c, w, horizon, step)
+    close, horizon, elapsed, cum = _charm_to_close(ca, sel, now)
     keep = sorted({*range(0, len(elapsed), PATH_EVERY), len(elapsed) - 1})
+    detail = _walls_detail(out, ca, sel, prof, session_bars(ca.symbol, now), now)
+    hf = hold_filter(expiries)
+    for side in ("call", "put"):
+        if detail[side]:
+            detail[side]["hold_rate"] = signal_score.hold_rate(ca.symbol, detail[side]["strength_bucket"], sign_model, hf)
     return {
         "symbol": ca.symbol, "asof": ca.asof, "evaluated_at": now, "expiries_filter": expiries, "range": range_,
         "expiries": expiry_list(ca), "selected_expiries": chosen, "walls": walls, "sign_model": sign_model, **out,
@@ -245,7 +308,7 @@ def exposure(symbol: str, expiries: str = "all", range_: str = "15", spot: float
             "charm_to_close": {"flow": float(cum[-1]), "until": close, "hours": horizon * YEAR / 3600,
                                "path": [{"at": now + timedelta(seconds=float(elapsed[i]) * YEAR),
                                          "flow": float(cum[i])} for i in keep]},
-            "vanna": df.vanna_flows(s, K, t, iv, ca.r, ca.q, c, w),
+            "vanna": df.vanna_flows(*args),
         },
         "flips": flips, "transition_zone": gex.transition_zone(flips.values()),
         "oi_asof": oi_at, "oi_age_hours": (now - oi_at).total_seconds() / 3600,
@@ -254,15 +317,16 @@ def exposure(symbol: str, expiries: str = "all", range_: str = "15", spot: float
                     "call_wall_range": _span(lv["call_wall"], av["call_wall"], hv["call_wall"]),
                     "put_wall_range": _span(lv["put_wall"], av["put_wall"], hv["put_wall"])},
         "model_shift": {k: _diff(av[k], nv[k]) for k in ("flip", "call_wall", "put_wall")},
-        "walls_detail": _walls_detail(out, ca, on, sign, prof, _session_bars(ca.symbol, now), now),
-        "event": _event(ca, now, _alive(ca, now), m, weight),
+        "walls_detail": detail,
+        "event": _event(ca, now, _alive(ca, now), sel.m, sel.weight),
     }
 
 
 def cashout(symbol: str, expiries: str = "all", n: int = 10, spot: float | None = None,
             sign_model: str = "naive") -> dict:
     """GexCashout (types.ts): the contracts traded today ranked by the closing-flow risk score (analytics/cashout.py),
-    top ``n``. Profit basis: the previous session's archived close (option_eod), by the IV rule's prices."""
+    top ``n``. Profit basis: each contract's price in the session's first logged chain fetched after the open
+    (services/signal_log.py), else the previous session's archived close (option_eod), by the IV rule's prices."""
     _validate(sign_model=sign_model, spot=spot)
     if not 1 <= n <= CASHOUT_MAX:
         raise BadRequest(f"n must be 1-{CASHOUT_MAX}")
@@ -273,13 +337,16 @@ def cashout(symbol: str, expiries: str = "all", n: int = 10, spot: float | None 
     rows = _in(ca, chosen) & (ca.volume > 0)
     cal = calendar_for(ca.symbol)
     price, _, _ = iv_rule.quote_price(ca.bid, ca.ask, ca.last)
-    basis_day = options_repo.prior_eod_date(iv_rule.session_start(ca.asof, cal).date(), ca.symbol)
-    basis = np.full(len(ca), np.nan)
-    if basis_day is not None:
-        eod = options_repo.eod_for_date(basis_day, [ca.symbol])
-        p, _, _ = iv_rule.quote_price(eod["bid"], eod["ask"], eod["last"])
-        by = dict(zip(eod["osi"].tolist(), p.tolist()))
-        basis = np.array([by.get(o, np.nan) for o in ca.osi], dtype=float)
+    session = iv_rule.session_start(ca.asof, cal).date()
+    by, basis_at = gex_log.basis(session, ca.symbol)
+    kind, basis_day = ("session_snapshot", session) if by else ("prev_close", None)
+    if not by:
+        basis_day = options_repo.prior_eod_date(session, ca.symbol)
+        if basis_day is not None:
+            eod = options_repo.eod_for_date(basis_day, [ca.symbol])
+            p, _, _ = iv_rule.quote_price(eod["bid"], eod["ask"], eod["last"])
+            by = dict(zip(eod["osi"].tolist(), p.tolist()))
+    basis = np.array([by.get(o, np.nan) for o in ca.osi], dtype=float)
     sign = gex.dealer_sign(ca.strike, ca.is_call, s, sign_model)
     model = _modelled(ca)
     delta = np.where(model, np.asarray(bs.delta(s, ca.strike, np.where(model, ca.t, 1.0), ca.r, ca.q,
@@ -303,7 +370,7 @@ def cashout(symbol: str, expiries: str = "all", n: int = 10, spot: float | None 
              for i in idx]
     return {"symbol": ca.symbol, "asof": ca.asof, "evaluated_at": now, "spot": s, "expiries_filter": expiries,
             "selected_expiries": chosen, "sign_model": sign_model,
-            "basis": {"kind": "prev_close" if basis_day else None, "date": basis_day}, "items": items}
+            "basis": {"kind": kind if basis_day else None, "date": basis_day, "at": basis_at}, "items": items}
 
 
 def clock(symbol: str, expiries: str = "near", spot: float | None = None, sign_model: str = "naive") -> dict:
@@ -330,16 +397,3 @@ def clock(symbol: str, expiries: str = "near", spot: float | None = None, sign_m
     return {"symbol": ca.symbol, "asof": ca.asof, "evaluated_at": now, "spot": s, "expiries_filter": expiries,
             "selected_expiries": chosen, "sign_model": sign_model, "prices": prices.tolist(), "times": times,
             "until": close, "net_gex": grid.tolist(), "flips": [gex.gamma_flip(s, prices, row) for row in grid]}
-
-
-COLLECTING = {"available": False, "reason": "collecting"}
-
-
-def history(symbol: str) -> dict:
-    """GexHistory (types.ts): the logged 5-minute snapshots (filled by phase 2; none collected yet)."""
-    return {**COLLECTING, "symbol": normalize_symbol(symbol), "snapshots": []}
-
-
-def scorecard() -> dict:
-    """SignalScorecard (types.ts): validation statistics of the logged signals (filled by phase 2; none yet)."""
-    return {**COLLECTING, "signals": []}

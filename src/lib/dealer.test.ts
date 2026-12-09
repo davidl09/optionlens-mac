@@ -51,7 +51,7 @@ describe("walls", () => {
     expect(strengthText({ strength: 0.12, strength_bucket: "moderate" })).toBe("12.0% of total GEX · moderate");
     expect(strengthText({ strength: null, strength_bucket: null })).toBe("—");
     expect(holdRateText(null)).toBe("collecting");
-    expect(holdRateText({ rate: 0.71, n: 48, strength_bucket: "moderate" })).toBe("71.0% held (n = 48, moderate walls)");
+    expect(holdRateText({ rate: 0.71, n: 48, min_n: 20, strength_bucket: "moderate", scope: "symbol" })).toBe("71.0% held (n = 48, moderate walls)");
   });
 
   it("words a level's range over the OI band", () => {

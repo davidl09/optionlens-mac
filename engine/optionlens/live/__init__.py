@@ -68,13 +68,15 @@ def _questrade_driver():
 
 
 def _followed() -> tuple[str, ...]:
-    """Blocking. The background set (live/background.py) from the portfolio holdings in memory, the watchlists and the
-    symbols opened recently."""
+    """Blocking. The background set (live/background.py) from the portfolio holdings in memory, the watchlists, the
+    signal logger's symbols and the symbols opened recently."""
     from ..repo import user as user_repo
     from ..repo import views as views_repo
-    from ..services import portfolio
-    recent = views_repo.viewed_since(datetime.now(timezone.utc) - background.RECENT_WINDOW)
-    return background.compose(portfolio.held_underlyings(), user_repo.watchlist_symbols(), recent)
+    from ..services import portfolio, signal_log
+    now = datetime.now(timezone.utc)
+    recent = views_repo.viewed_since(now - background.RECENT_WINDOW)
+    return background.compose(portfolio.held_underlyings(), user_repo.watchlist_symbols(), recent,
+                              logged=signal_log.symbol_set(now))
 
 
 class _BridgeCheck:

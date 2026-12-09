@@ -361,7 +361,11 @@ Unchanged from the API contract in optionlens-mac `src/api/types.ts` (same paths
     0.5% on the defended side and closer than 15 minutes ago; else `away`. With walls=sides the walls are re-chosen
     at the live spot, so `broken` mostly shows after a failed break-out or with walls=largest. `beyond_regime`: the
     sign of the net GEX profile 0.5% past the wall; `zone`: e.g. "715: support until broken; below it, dealers are
-    short gamma — moves speed up". `hold_rate` ({rate, n, strength_bucket}) is null until phase 2 logs walls.
+    short gamma — moves speed up". `hold_rate` ({rate, n, min_n, strength_bucket, scope}): held / (held + broken) of
+    the logged walls of the same strength bucket, sign model and expiry set (near / week / all; `all` for 30d or one
+    expiry) at their first test in finished sessions (*Signal log* below); scope `symbol` once the symbol has
+    `min_n` (20) such tests, else `pooled` over every logged symbol; `rate` null while `n` < `min_n` (n always
+    shown); null without a strength bucket.
   - *Event mode* (`event`): the next scheduled vol event inside the chain's unexpired expiries: FOMC statements
     (14:00 ET) and CPI releases (08:30 ET) for index and ETF symbols (analytics/macro_events.py: the Federal Reserve's
     and BLS's schedules; `confirmed` false for dates not re-read from the official page; `MacroEvents.coverage` says
@@ -372,8 +376,10 @@ Unchanged from the API contract in optionlens-mac `src/api/types.ts` (same paths
     selected contract's IV at the event instant; `reason` when there is no estimate (null estimate fields).
   - *Cash-out* (`/gex/cashout?n=1-50`, default 10): contracts traded today, by a 0-100 closing-flow risk score =
     100 × (0.4 × min(volume/OI, 5)/5 + 0.3 × exp(−|strike/spot − 1| / 2%) + 0.3 × clip(profit, 0, 100%)), profit =
-    the customers' (side = −dealer sign; unattributed = long) since the previous session's archived close
-    (`basis`; option_eod, IV-rule prices: bid/ask mid, else last). `unwind_flow` = dealer sign × min(volume, OI) ×
+    the customers' (side = −dealer sign; unattributed = long) since the `basis` (IV-rule prices: bid/ask mid, else
+    last): `session_snapshot` = each contract's price in the session's first chain the signal logger saw that was
+    fetched after the open (`at` = its fetch time), else `prev_close` = the previous session's archived close
+    (option_eod; `at` null). `unwind_flow` = dealer sign × min(volume, OI) ×
     delta × 100 × spot: the hedge flow if customers close (+ = dealers buy); `text` e.g. "715P: 331k traded, ~6× OI,
     now in the money, +40% today — customers likely to take profits; dealers then buy (they unwind short puts)".
   - *Gamma clock* (`/gex/clock`): `net_gex[i][j]` = total net GEX at `times[i]` (from now, or the session's open when
@@ -384,9 +390,49 @@ Unchanged from the API contract in optionlens-mac `src/api/types.ts` (same paths
     the live spot, again every 60 s while quotes flow; `sign_model` is the tab's URL query (per ticker). `hold_rate`
     null reads "collecting"; the scorecard page (My → Signal scorecard, `/signals`) shows "Collecting data" ("Collecting
     since Dec 9" when the answer carries a `since` date) while `available` is false, and the rows' fields otherwise.
-  - *Phase-2 contracts.* `/gex/history` (`GexHistory`: `snapshots[]` of `GexSnapshot`, every 5 minutes) and
-    `/api/signals/scorecard` (`SignalScorecard`: `signals[]` of `SignalStat`) answer
-    `{"available": false, "reason": "collecting", ...empty lists}` until the signal logger has data.
+  - *Signal log* (services/signal_log.py, jobs/signals.py, repo/gex_log.py; `/gex/history` → `GexHistory`). Job
+    `signal_log` runs 20 s after every 5-minute boundary whose preceding 5 minutes lie in a US session (23/5:
+    overnight, pre, regular, post); job `signal_nightly` runs after the end-of-day job (`eod` + 15 min). Symbols:
+    SPY, QQQ, IWM, then those whose `/gex` was requested in the last 7 days (the Gamma exposure tab and the chart's
+    gamma chips; most recent first), then watchlist symbols — beyond the core only symbols with a stored chain — at
+    most 40; the live hub keeps them in its background set (§9) so their 1-minute bars are built. Per symbol and
+    slot `ts` (its end) in a live session of the symbol's market, written once (`gex_slots`): the underlying's spot
+    and OHLC of its 1-minute bars in [ts − 5 min, ts) (spot: the last close, else a stored quote stamped in the
+    slot). Option-derived levels only in the regular session (options trade only then) and from a stored chain
+    fetched within 2 hours (`gex_levels`): per sign model (naive and the sign model of the most recent `/gex`
+    request) and expiry set (near / week / all), the `/gex` figures at the slot's spot and time (`at_spot`,
+    services/symbol_gex.snapshot; walls = sides): total net GEX, flip, call / put wall strike, GEX, strength and
+    status, vanna / charm totals, `charm_to_close`, the vanna flows of a −5 / +5 vol-point IV change, plus the
+    chain's fetch time, OI age, strike step and ATM IV (first expiry ≥ 7 days out). Nothing is fetched for it.
+    *Backfill* (origin `backfill`; live rows are `live`): one snapshot per session close rebuilt from each stored
+    end-of-day archive (option_eod) at its underlying price and 16:00 — daily resolution, no wall status; the
+    nightly job adds each new archive. Retention 365 days (cash-out bases 7, GEX requests 30; `prune`). Size: at
+    most ~2.8 M slot rows (≈ 2 M of them extended-hours spots) and ~2.4 M level rows per sign model a year at 40
+    symbols: at most ~0.5 GB a year (measured with two sign models and incompressible test values).
+    `/gex/history?from&to&expiries&sign_model`: one expiry set and sign model, [from, to] as ISO date (a whole New York day) or date-time, default the last 5 days, at most 366 days; `available`
+    once any snapshot of the symbol is logged (else reason "collecting").
+  - *Wall tests* (analytics/wall_events.py, `gex_wall_events`), judged once a session is over: each wall as it was
+    logged (not re-chosen at a later spot), from the snapshot that first logged it, once per session (its first
+    test), with the status machine's thresholds: tested when a bar reaches the testing band (call: high ≥ wall −
+    band; put: low ≤ wall + band; a gap through counts); then the first bar closing ≥ 0.10% beyond makes it broken,
+    the first closing ≥ 0.25% back on the defended side held; else unresolved (or untested). Strength: the last
+    logged at or before the test. Live walls are judged on the logged 5-minute slot bars of their session;
+    backfilled walls on the next session's finest stored bars (1m, 5m, 15m, 1h; else its daily bar). Controls: the
+    strikes 1 and 2 strike steps either side of each wall on its side of the market (not already beyond it, not a
+    logged wall) are judged the same way from the same time with the wall's strength bucket — the baseline.
+  - *Signal scorecard* (`/api/signals/scorecard?expiries&sign_model` → `SignalScorecard`; services/signal_score.py
+    over analytics/signal_stats.py): per signal, pooled and per symbol: `value`, `baseline` (chance), `n`, `ci`
+    (95%), `verdict` — `insufficient data` below `min_n` (20) observations (or baseline / 5 sessions where those
+    apply), `useful` when the interval excludes chance on the predicted side and the effect is material, `weak`
+    when only one of the two, else `no edge` — and a `note`. `wall_hold` (per strength bucket): hold rate vs the
+    controls' (material: +10 points; Wald interval of the difference). `flip_regime` (per resolution: `5m` live,
+    `1d` backfilled): mean |return over the next snapshot step| below the logged flip / above it (material ≥ 1.25;
+    percentile interval of a bootstrap over sessions; pooled moves scaled by their symbol's mean). `charm_drift`
+    (live): sign of the 14:30 `charm_to_close` vs the 14:30 → close drift, hit rate vs 50% (material ≥ 55%,
+    Wilson interval; Spearman ρ in the note). `vanna_iv` (per resolution): after the ATM IV moved ≥ 1 vol point
+    between snapshots, the earlier snapshot's ±5-point vanna flow scaled to that move vs the sign of the next
+    step's return, hit rate vs 50%. Every stat also carries `hit_rate` (= value for rates), `avg_move` (mean
+    |move| over the horizon) and `horizon_minutes`.
 - **Markets** (SPEC §3 "Symbols and markets"): `SymbolRef`, `SymbolSummary` and profile peers carry `market` ("US" |
   "CA"), `exchange` ("TSX" | "TSXV" | null) and `currency` ("USD" | "CAD"); report and watchlist rows of a symbol carry
   `currency`. Universe reports take `market` (US default / CA / all; aggregates US / CA; US-only sources none, SPEC §7).
@@ -1176,8 +1222,10 @@ when it is connected (§7).
 - **Background symbols** (`live/background.py`): the 1-minute bars a chart shows after the lagging candles (§5
   "Intraday bars") exist only for symbols kept live, so while Questrade is usable the driver also keeps the symbols the
   user follows live although no window shows them: the underlyings of the portfolio's holdings (when positions are in
-  the engine, §11; largest position by cost first), then the watchlist symbols, then the 15 symbols opened most
-  recently in the last 3 days (`symbol_views`), each once, **at most 40** (`BACKGROUND_MAX`), re-read every 60 s.
+  the engine, §11; largest position by cost first), then the watchlist symbols, then the signal logger's symbols
+  (§5 "Dealer positioning", *Signal log*: SPY, QQQ, IWM and symbols whose GEX was opened in the last 7 days), then the
+  15 symbols opened most recently in the last 3 days (`symbol_views`), each once, **at most 40** (`BACKGROUND_MAX`),
+  re-read every 60 s.
   Equity Level 1 quotes only (no option contracts), each symbol in its own market's session (closed: not kept), on
   the same one stream / poll round as the windows' keys (still one streaming connection). They change nothing a window
   receives (patches go only to the windows that subscribed a key), never ask the IBKR bridge, do not keep the driver

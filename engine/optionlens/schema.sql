@@ -304,3 +304,45 @@ ALTER TABLE earnings ALTER COLUMN source DROP DEFAULT;
 CREATE TABLE IF NOT EXISTS earnings_lookups (
     symbol VARCHAR PRIMARY KEY, checked_at TIMESTAMP NOT NULL, source VARCHAR, detail VARCHAR
 );
+
+-- Signal log (docs/INTEGRATION.md §5 "Signal log"; services/signal_log.py, repo/gex_log.py). Kept SIGNAL_RETENTION_DAYS
+-- (jobs/maintenance.py). No PK indexes (millions of rows a year): one writer per slot deletes before it inserts.
+-- gex_slots: one row per symbol and 5-minute slot `ts` (its end, UTC) in every live session of the symbol's market
+-- (session 'overnight' | 'pre' | 'regular' | 'post'), or per session close rebuilt from its end-of-day archive
+-- (origin 'backfill', session 'close'). spot: the underlying at ts; open..close / bars: its 1m bars in [ts − 5m, ts)
+-- (NULL / 0 without bars). chain_asof .. atm_iv: the chain the levels were read from (NULL: no levels logged).
+CREATE TABLE IF NOT EXISTS gex_slots (
+    symbol VARCHAR NOT NULL, ts TIMESTAMP NOT NULL, origin VARCHAR NOT NULL, session VARCHAR NOT NULL,
+    spot DOUBLE NOT NULL, open DOUBLE, high DOUBLE, low DOUBLE, close DOUBLE, bars INTEGER NOT NULL,
+    chain_asof TIMESTAMP, oi_age_hours DOUBLE, strike_step DOUBLE, atm_iv DOUBLE, logged_at TIMESTAMP NOT NULL
+);
+-- gex_levels: per slot with levels (same symbol, ts, origin), per sign model and expiry set ('near' | 'week' | 'all'):
+-- services/symbol_gex.snapshot.
+CREATE TABLE IF NOT EXISTS gex_levels (
+    symbol VARCHAR NOT NULL, ts TIMESTAMP NOT NULL, origin VARCHAR NOT NULL, sign_model VARCHAR NOT NULL, filter VARCHAR NOT NULL,
+    total_net_gex DOUBLE NOT NULL, flip DOUBLE,
+    call_wall DOUBLE, call_wall_gex DOUBLE, call_wall_strength DOUBLE, call_wall_status VARCHAR,
+    put_wall DOUBLE, put_wall_gex DOUBLE, put_wall_strength DOUBLE, put_wall_status VARCHAR,
+    vanna_total DOUBLE NOT NULL, charm_per_hour DOUBLE NOT NULL, charm_to_close DOUBLE NOT NULL,
+    vanna_down5 DOUBLE NOT NULL, vanna_up5 DOUBLE NOT NULL
+);
+-- Wall tests judged once a session is over (analytics/wall_events.py): every logged wall (control = false) and its
+-- placebo strikes (control = true) of the snapshot session `day`; outcome 'held' | 'broken' | 'unresolved' |
+-- 'untested'; resolution: the bars judged on ('5m' logged slots, '1m' .. '1h' stored bars, '1d' the daily bar).
+CREATE TABLE IF NOT EXISTS gex_wall_events (
+    symbol VARCHAR NOT NULL, day DATE NOT NULL, origin VARCHAR NOT NULL, sign_model VARCHAR NOT NULL,
+    filter VARCHAR NOT NULL, side VARCHAR NOT NULL, strike DOUBLE NOT NULL, control BOOLEAN NOT NULL,
+    strength DOUBLE, strength_bucket VARCHAR, registered_at TIMESTAMP NOT NULL, tested_at TIMESTAMP,
+    outcome VARCHAR NOT NULL, resolution VARCHAR NOT NULL
+);
+-- The snapshot sessions already judged (so a session without walls is not read again).
+CREATE TABLE IF NOT EXISTS gex_scored (
+    symbol VARCHAR NOT NULL, day DATE NOT NULL, origin VARCHAR NOT NULL, scored_at TIMESTAMP NOT NULL,
+    PRIMARY KEY (symbol, day, origin)
+);
+-- The last GEX request per symbol (the logger follows symbols whose GEX was opened recently) and its sign model.
+CREATE TABLE IF NOT EXISTS gex_views (symbol VARCHAR PRIMARY KEY, viewed_at TIMESTAMP NOT NULL, sign_model VARCHAR NOT NULL);
+-- Cash-out profit basis: each contract's price in the session's first logged chain fetched after the open (its fetch time).
+CREATE TABLE IF NOT EXISTS gex_basis (
+    day DATE NOT NULL, symbol VARCHAR NOT NULL, osi VARCHAR NOT NULL, price DOUBLE NOT NULL, fetched_at TIMESTAMP NOT NULL
+);

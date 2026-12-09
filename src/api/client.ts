@@ -239,9 +239,11 @@ export const api = {
   gex: (s: string, expiries: string, range: GexRange, walls: GexWalls, spot?: number | null, signModel?: GexSignModel) => get<Gex>(`${sym(s)}/gex${qs({ expiries, range, walls, spot: spot ?? undefined, sign_model: signModel })}`),
   gexCashout: (s: string, expiries: string, n = 10, spot?: number | null, signModel?: GexSignModel) => get<GexCashout>(`${sym(s)}/gex/cashout${qs({ expiries, n, spot: spot ?? undefined, sign_model: signModel })}`),
   gexClock: (s: string, expiries = "near", spot?: number | null, signModel?: GexSignModel) => get<GexClock>(`${sym(s)}/gex/clock${qs({ expiries, spot: spot ?? undefined, sign_model: signModel })}`),
-  gexHistory: (s: string) => get<GexHistory>(`${sym(s)}/gex/history`),
+  gexHistory: (s: string, opts: { from?: string; to?: string; expiries?: "near" | "week" | "all"; signModel?: GexSignModel } = {}) =>
+    get<GexHistory>(`${sym(s)}/gex/history${qs({ from: opts.from, to: opts.to, expiries: opts.expiries, sign_model: opts.signModel })}`),
   macroEvents: (from?: string, to?: string) => get<MacroEvents>(`/api/market/events${qs({ from, to })}`),
-  signalScorecard: () => get<SignalScorecard>("/api/signals/scorecard"),
+  signalScorecard: (expiries?: "near" | "week" | "all", signModel?: GexSignModel) =>
+    get<SignalScorecard>(`/api/signals/scorecard${qs({ expiries, sign_model: signModel })}`),
   skew: (s: string, expiry?: string | null) => get<Skew>(`${sym(s)}/skew${qs({ expiry })}`),
   ivSurface: (s: string, rows: SurfaceRows, mode: SurfaceMode) => get<IvSurface>(`${sym(s)}/iv-surface${qs({ rows, mode })}`),
   impliedMoves: (s: string) => get<ImpliedMoves>(`${sym(s)}/implied-moves`),

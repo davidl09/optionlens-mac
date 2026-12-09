@@ -53,6 +53,12 @@ def seed() -> None:
     cache.cache_put("news:AAPL", nasdaq.parse_news(_json("nasdaq_news_AAPL.json")))
     for q in (False, True):
         cache.cache_put(f"financials:AAPL:quarterly={q}", nasdaq.parse_financials(_json("nasdaq_financials_AAPL.json")))
+    # The signal log (services/signal_log.py): the slot of the stored quote (13:08 ET) and the archive's close, judged.
+    from optionlens.analytics.calendar import NY
+    from optionlens.services import signal_log
+    assert signal_log.log_slot("AAPL", datetime(2026, 11, 19, 13, 10, tzinfo=NY)) == "levels"
+    assert signal_log.backfill_symbol("AAPL", date(2026, 11, 19)) == 1
+    signal_log.score(datetime(2026, 11, 25, 12, 0, tzinfo=NY))
 
 
 @pytest.fixture(scope="session")

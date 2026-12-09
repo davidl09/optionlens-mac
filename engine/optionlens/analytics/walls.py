@@ -50,36 +50,41 @@ def strength_bucket(strength: float | None) -> str | None:
     return next(name for lo, name in STRENGTH_BUCKETS if strength >= lo)
 
 
-def _beyond(side: str, wall: float, p: float) -> float:
+def beyond(side: str, wall: float, p: float) -> float:
     """Signed fraction past the wall: > 0 beyond it, < 0 on the side it defends."""
     return (p - wall) / wall if side == "call" else (wall - p) / wall
+
+
+def band(wall: float, step: float) -> float:
+    """The testing band around a wall: max(TESTING_PCT of it, TESTING_STEP_FRACTION × the strike step)."""
+    return max(TESTING_PCT * wall, TESTING_STEP_FRACTION * step)
 
 
 def status(side: str, wall: float, closes: Sequence[float], spot: float, step: float,
            close_ago: float | None) -> str:
     """The wall's status (module docstring). ``closes``: today's 1-minute closes in time order; ``close_ago``: the
     close APPROACH_MINUTES ago (None when unknown)."""
-    band = max(TESTING_PCT * wall, TESTING_STEP_FRACTION * step)
+    b = band(wall, step)
 
     def at_wall(p: float, state: str) -> bool:     # after a break, only a return to the defended side re-tests it
-        return abs(p - wall) <= band and not (state == "broken" and _beyond(side, wall, p) > 0)
+        return abs(p - wall) <= b and not (state == "broken" and beyond(side, wall, p) > 0)
 
     state = "away"
     for p in closes:
-        if _beyond(side, wall, p) >= BROKEN_PCT:
+        if beyond(side, wall, p) >= BROKEN_PCT:
             state = "broken"
         elif at_wall(p, state):
             state = "testing"
-        elif state == "testing" and _beyond(side, wall, p) <= -HELD_AWAY_PCT:
+        elif state == "testing" and beyond(side, wall, p) <= -HELD_AWAY_PCT:
             state = "held"
     if at_wall(spot, state):
         state = "testing"
-    elif state == "testing" and _beyond(side, wall, spot) <= -HELD_AWAY_PCT:
+    elif state == "testing" and beyond(side, wall, spot) <= -HELD_AWAY_PCT:
         state = "held"
     if state in ("testing", "broken"):
         return state
-    x = _beyond(side, wall, spot)
-    if -APPROACH_PCT <= x < 0 and close_ago is not None and _beyond(side, wall, close_ago) < x:
+    x = beyond(side, wall, spot)
+    if -APPROACH_PCT <= x < 0 and close_ago is not None and beyond(side, wall, close_ago) < x:
         return "approaching"
     return state
 

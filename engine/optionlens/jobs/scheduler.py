@@ -21,7 +21,7 @@ from ..config import get_settings
 from ..repo import jobs as jobs_repo
 from ..sources import chain_source
 from ..analytics import sessions
-from . import calendars, chains, extended, maintenance, marketdata, prices, universe, universe_ca
+from . import calendars, chains, extended, maintenance, marketdata, prices, signals, universe, universe_ca
 from ._util import EOD_DEADLINE, FINAL_DELAY_MIN, current_run_id
 
 log = logging.getLogger("optionlens.scheduler")
@@ -111,6 +111,21 @@ def extended_hours(interval_min: int) -> Schedule:
     return Schedule(times, f"every {interval_min}m in the overnight, pre-market and after-hours sessions")
 
 
+def us_slots(interval_min: int, lag: timedelta) -> Schedule:
+    """`lag` after each interval_min boundary whose preceding interval lies in a US session (analytics/sessions.py:
+    overnight, pre, regular, post; the slot [t − interval, t)), on the New York day each time falls on."""
+    step = timedelta(minutes=interval_min)
+
+    def times(d: date) -> list[time]:
+        out = []
+        for i in range(24 * 60 // interval_min):
+            t = datetime.combine(d, time(0), NY) + i * step
+            if sessions.window_at(t - timedelta(seconds=1), "US") is not None:
+                out.append((datetime.combine(d, time(0)) + i * step + lag).time())
+        return out
+    return Schedule(times, f"every {interval_min}m in the US sessions (+{lag.total_seconds():.0f}s)")
+
+
 def manual() -> Schedule:
     """Never fires on its own: the job only runs when asked (CLI `run-job`)."""
     return Schedule(lambda d: [], "manual only")
@@ -140,6 +155,7 @@ MON, SAT, SUN = 0, 5, 6
 # Closing chains are pushed by the IBKR bridge until EOD_DEADLINE: the EOD job (archive leftovers, daily bars, report
 # snapshots, digest) runs just after it.
 EOD_AFTER_PUSHES = (datetime.combine(date.min, EOD_DEADLINE) + timedelta(minutes=5)).time()
+SIGNALS_NIGHTLY = (datetime.combine(date.min, EOD_AFTER_PUSHES) + timedelta(minutes=15)).time()
 FILL_MINUTE = 35   # after-hours fills: every hour at :35 (the job itself skips while the session runs)
 
 
@@ -177,6 +193,8 @@ def build_jobs() -> dict[str, Job]:
         Job("extended_quotes", extended.collect,
             extended_hours(extended.COLLECT_EVERY_MIN) if server else manual(), catch_up=False),
         Job("eod", chains.eod, daily(EOD_AFTER_PUSHES, trading_only=True)),
+        Job("signal_log", signals.log, us_slots(5, signals.LAG), catch_up=False),
+        Job("signal_nightly", signals.nightly, daily(SIGNALS_NIGHTLY, trading_only=True)),
         Job("prune", maintenance.prune, daily(time(3, 0))),
     ]
     return {j.name: j for j in jobs}

@@ -197,11 +197,19 @@ CURATED: dict[str, Curated] = {
         "times from now to the session's close (15 min), contracts' time to expiry shrinking with the clock; flips[] "
         "per time. expiries (default near), sign_model, spot as symbol_gamma_exposure."),
     "GET /api/symbol/{sym}/gex/history": Curated(
-        "symbol_gamma_history", "Logged dealer-positioning snapshots of the symbol (every 5 minutes once collected; "
-        "available false with reason 'collecting' until then)."),
+        "symbol_gamma_history", "Logged dealer-positioning snapshots of the symbol in [from, to] (ISO date or date-time; "
+        "default the last 5 days; at most 366): every 5 minutes in the regular session (origin live) and one per "
+        "session close rebuilt from the end-of-day archive (origin backfill, daily resolution): spot, total net GEX, "
+        "flip, call / put wall (strike, GEX, strength, status), vanna / charm totals, charm flow to the close, vanna "
+        "flows for a −5 / +5 vol-point IV change, ATM IV, OI age, the 5-minute bar. expiries near | week | all, "
+        "sign_model as symbol_gamma_exposure. available false with reason 'collecting' until anything is logged."),
     "GET /api/signals/scorecard": Curated(
-        "market_signals_scorecard", "Validation statistics of the logged dealer-positioning signals (hit rates per signal; "
-        "available false with reason 'collecting' until enough are logged)."),
+        "market_signals_scorecard", "Each logged dealer-positioning signal judged against chance, per symbol and pooled: "
+        "wall_hold (hold rate of first wall tests by strength bucket vs control strikes 1-2 steps away), flip_regime "
+        "(mean |return| below / above the logged flip, session bootstrap CI), charm_drift (sign of the 14:30 charm "
+        "flow vs the 14:30→close drift), vanna_iv (vanna flow implied by an ATM IV move vs the next return). Each: "
+        "value, baseline, n, 95% ci, verdict useful | weak | no edge | insufficient data (n < min_n), note. "
+        "expiries near | week | all, sign_model."),
     "GET /api/market/events": Curated(
         "market_macro_events", "US macro calendar: FOMC statements (14:00 ET) and CPI releases (08:30 ET) on days in "
         "[from, to] (YYYY-MM-DD; default today → +90 days); confirmed = re-read from the official schedule at build "

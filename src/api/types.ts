@@ -382,8 +382,11 @@ export interface GexWallDetail {
   status: GexWallStatus;
   beyond_regime: "long_gamma" | "short_gamma" | null;       // the net GEX profile 0.5% past the wall
   zone: string;              // e.g. "715: support until broken; below it, dealers are short gamma — moves speed up"
-  /** Historical hold rate of walls of this strength bucket (filled by phase 2; null until then). */
-  hold_rate: { rate: number; n: number; strength_bucket: string } | null;
+  /** Historical hold rate of walls of this strength bucket (docs/INTEGRATION.md §5 "Signal log"): logged walls (same
+   * sign model and expiry set; `all` for a single expiry or 30d) first tested in finished sessions, held / (held +
+   * broken). scope: this symbol's walls when it has at least min_n such tests, else every logged symbol's (pooled).
+   * rate null while n < min_n (n always shown). null: no strength bucket. */
+  hold_rate: { rate: number | null; n: number; min_n: number; strength_bucket: string; scope: "symbol" | "pooled" } | null;
 }
 /** The next scheduled vol event inside the chain's unexpired expiries: FOMC / CPI for index and ETF symbols, the
  * earnings reaction session for stocks. */
@@ -441,7 +444,9 @@ export interface GexCashoutItem {
 export interface GexCashout {
   symbol: string; asof: ISODateTime; evaluated_at: ISODateTime; spot: number;
   expiries_filter: string; selected_expiries: ISODate[]; sign_model: GexSignModel;
-  basis: { kind: "prev_close" | null; date: ISODate | null };
+  /** session_snapshot: the session's first logged chain (fetched after the open; `at` = its fetch time), else
+   * prev_close: the previous session's archived close (`at` null); null: neither. */
+  basis: { kind: "session_snapshot" | "prev_close" | null; date: ISODate | null; at: ISODateTime | null };
   items: GexCashoutItem[];
 }
 /** GET /api/symbol/{sym}/gex/clock: net_gex[i][j] = total net GEX at times[i] if the price were prices[j]. */
@@ -452,20 +457,51 @@ export interface GexClock {
   net_gex: number[][];
   flips: (number | null)[];    // per time: the flip on the price axis (null: no crossing within ±3%)
 }
-/** GET /api/symbol/{sym}/gex/history (phase 2): logged snapshots. available false while none are collected. */
+/** GET /api/symbol/{sym}/gex/history: logged dealer-positioning snapshots (docs/INTEGRATION.md §5 "Signal log").
+ * origin live: the 5-minute signal logger (regular session); backfill: rebuilt from a session's end-of-day archive
+ * (one per session, at the close: daily resolution). $ figures as in Gex; flows: + = dealers buy. */
 export interface GexSnapshot {
-  at: ISODateTime; spot: number; expiries_filter: string; sign_model: GexSignModel;
-  total_net_gex: number; flip: number | null; call_wall: number | null; put_wall: number | null;
-  call_wall_status: GexWallStatus | null; put_wall_status: GexWallStatus | null;
+  at: ISODateTime; origin: "live" | "backfill"; spot: number; expiries_filter: string; sign_model: GexSignModel;
+  total_net_gex: number; flip: number | null;
+  call_wall: number | null; call_wall_gex: number | null; call_wall_strength: number | null;
+  put_wall: number | null; put_wall_gex: number | null; put_wall_strength: number | null;
+  call_wall_status: GexWallStatus | null; put_wall_status: GexWallStatus | null;   // null for backfill
   vanna_total: number; charm_per_hour: number; charm_to_close: number;
+  vanna_down5: number; vanna_up5: number;   // hedge flow of a −5 / +5 vol-point IV change
+  atm_iv: number | null;                    // ATM IV of the first expiry ≥ 7 days out
+  chain_asof: ISODateTime; oi_age_hours: number;
+  /** The underlying over the 5 minutes to `at` (1-minute bars; live only, null without bars). */
+  bar: { open: number; high: number; low: number; close: number } | null;
 }
-export interface GexHistory { available: boolean; reason: string | null; symbol: string; snapshots: GexSnapshot[] }
-/** GET /api/signals/scorecard (phase 2): validation statistics per signal. */
+export interface GexHistory {
+  available: boolean; reason: string | null;   // available: any snapshot of the symbol is logged
+  symbol: string; expiries_filter: "near" | "week" | "all"; sign_model: GexSignModel;
+  from: ISODateTime; to: ISODateTime;
+  snapshots: GexSnapshot[];
+}
+/** GET /api/signals/scorecard: each signal judged against chance (docs/INTEGRATION.md §5 "Signal scorecard"). */
+export type SignalVerdict = "useful" | "weak" | "no edge" | "insufficient data";
 export interface SignalStat {
-  signal: string; n: number; hit_rate: number | null; avg_move: number | null; horizon_minutes: number;
-  strength_bucket: string | null;
+  signal: "wall_hold" | "flip_regime" | "charm_drift" | "vanna_iv";
+  metric: "hold_rate" | "vol_ratio" | "hit_rate";
+  symbol: string | null;                                   // null = pooled over every logged symbol
+  strength_bucket: "strong" | "moderate" | "weak" | null;  // wall_hold only
+  resolution: "5m" | "1d" | "mixed";                       // snapshot cadence the stat is built from
+  value: number | null; baseline: number | null;           // baseline: what chance gives (see `note`)
+  n: number; ci: [number, number] | null;                  // 95% interval of value
+  verdict: SignalVerdict; note: string;
+  hit_rate: number | null;    // value when metric is a rate, else null
+  avg_move: number | null;    // mean |underlying move| over the horizon in the sample (fraction); null for walls
+  horizon_minutes: number;    // 0 for walls (rest of the session)
 }
-export interface SignalScorecard { available: boolean; reason: string | null; signals: SignalStat[] }
+export interface SignalScorecard {
+  available: boolean; reason: string | null;   // available: any snapshot is logged
+  expiries_filter: "near" | "week" | "all"; sign_model: GexSignModel;
+  min_n: number;                               // below it: "insufficient data"
+  period: { from: ISODate; to: ISODate } | null;
+  snapshots: { live: number; backfill: number };
+  signals: SignalStat[];
+}
 /** GET /api/market/events: US macro calendar. coverage: the last day each series is known through. */
 export interface MacroEvent { kind: "fomc" | "cpi"; name: string; date: ISODate; at: ISODateTime; source: string; confirmed: boolean }
 export interface MacroEvents { from: ISODate; to: ISODate; coverage: { fomc: ISODate; cpi: ISODate }; events: MacroEvent[] }

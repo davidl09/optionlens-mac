@@ -66,7 +66,8 @@ def test_followed_reads_holdings_watchlists_and_recent_views(tmpdb, monkeypatch)
     views_repo.record_view("OLD", now - bg.RECENT_WINDOW - timedelta(hours=1))   # opened too long ago
     views_repo.record_view("NVDA", now - timedelta(hours=2))
     views_repo.record_view("TSLA", now - timedelta(minutes=5))
-    assert live._followed() == ("SPY", "MSFT", "TSLA", "NVDA")
+    assert live._followed() == ("SPY", "MSFT", "QQQ", "IWM", "TSLA", "NVDA")   # the signal logger's core after
+                                                                               # the watchlists
 
 
 # ----------------------------------------------------------------------------- the hub

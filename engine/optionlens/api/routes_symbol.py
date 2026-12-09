@@ -7,8 +7,8 @@ from typing import Literal, get_args
 from fastapi import APIRouter, Depends, Query
 
 from ..analytics.surface import Mode, RowKind
-from ..services import (intraday, refresh, symbol, symbol_company, symbol_earnings, symbol_gex, symbol_options,
-                        symbol_vol, volume_profile)
+from ..services import (intraday, refresh, signal_log, signal_score, symbol, symbol_company, symbol_earnings,
+                        symbol_gex, symbol_options, symbol_vol, volume_profile)
 from ..services.errors import BadRequest
 from .deps import respond, symbol_param
 from .json import ApiJSON
@@ -106,7 +106,9 @@ async def gex(sym: str = Sym, expiries: str = "all", range: Literal["15", "25", 
     strike of the chosen expiries); `spot`: a live underlying price to evaluate at (else the stored chain's spot);
     everything is evaluated at now; `walls`: sides (default: call wall = largest call GEX at/above spot, put wall =
     largest put GEX at/below spot — resistance / support) | largest (the largest of each anywhere); `sign_model`:
-    naive | otm_customer | covered_call (who is long / short each contract)."""
+    naive | otm_customer | covered_call (who is long / short each contract). A request also marks the symbol for the
+    signal logger (services/signal_log.py)."""
+    await respond(signal_log.note_use, sym, sign_model)
     return await respond(symbol_gex.exposure, sym, expiries, range, spot, walls, sign_model)
 
 
@@ -126,9 +128,11 @@ async def gex_clock(sym: str = Sym, expiries: str = "near", spot: float | None =
 
 
 @router.get("/gex/history")
-async def gex_history(sym: str = Sym):
-    """GexHistory: logged dealer-positioning snapshots (not collected yet: available false)."""
-    return await respond(symbol_gex.history, sym)
+async def gex_history(sym: str = Sym, from_: str | None = Query(None, alias="from"), to: str | None = None,
+                      expiries: Literal["near", "week", "all"] = "all", sign_model: SignModel = "naive"):
+    """GexHistory: the symbol's logged dealer-positioning snapshots in [from, to] (ISO date or date-time; default the
+    last 5 days; at most 366 days) of one expiry set and sign model."""
+    return await respond(signal_score.history, sym, from_, to, expiries, sign_model)
 
 
 @router.get("/contract/{osi}")

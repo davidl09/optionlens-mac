@@ -224,4 +224,5 @@ export function macroEvents(): MacroEvents {
 }
 
 /** The signal scorecard before the signal logger has data (phase 2). */
-export const SCORECARD_COLLECTING: SignalScorecard = { available: false, reason: "collecting", signals: [] };
+export const SCORECARD_COLLECTING: SignalScorecard = { available: false, reason: "collecting", expiries_filter: "all", sign_model: "naive",
+  min_n: 20, period: null, snapshots: { live: 0, backfill: 0 }, signals: [] };

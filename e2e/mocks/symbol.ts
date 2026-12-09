@@ -261,7 +261,7 @@ export function gex(sym: string, which: string, range: GexRange, walls: GexWalls
     walls_detail: {
       call: { strike: callWall, gex: scale * 9.1e7, distance: round(callWall - SPOT), distance_pct: round(callWall / SPOT - 1, 5), strength: 0.12, strength_bucket: "moderate",
               status: spy ? "approaching" : "away", beyond_regime: "long_gamma", zone: `${callWall}: resistance until broken; above it, dealers are long gamma — moves are damped`,
-              hold_rate: spy ? { rate: 0.71, n: 48, strength_bucket: "moderate" } : null },
+              hold_rate: spy ? { rate: 0.71, n: 48, min_n: 20, strength_bucket: "moderate", scope: "symbol" } : null },
       put: { strike: 215, gex: -scale * 7.08e7, distance: round(215 - SPOT), distance_pct: round(215 / SPOT - 1, 5), strength: 0.09, strength_bucket: "moderate",
              status: spy ? "testing" : "away", beyond_regime: "short_gamma", zone: "215: support until broken; below it, dealers are short gamma — moves speed up", hold_rate: null },
       strike_step: 2.5, bars: spy ? 352 : 0 } satisfies Record<"call" | "put", GexWallDetail> & { strike_step: number; bars: number },
@@ -279,7 +279,7 @@ export function gexCashout(sym: string, which: string): GexCashout {
   });
   return {
     symbol: sym, asof: NOW, evaluated_at: NOW, spot: SPOT, expiries_filter: which, selected_expiries: EXPIRY_DATES.slice(0, 3), sign_model: "naive",
-    basis: { kind: "prev_close", date: "2026-11-18" },
+    basis: { kind: "prev_close", date: "2026-11-18", at: null },
     items: [
       item(235, "P", 33100, 5400, 0.4, 82, 1.4e8, "235P: 33.1k traded, ~6× OI, now in the money, +40% today — customers likely to take profits; dealers then buy (they unwind short puts)"),
       item(240, "C", 21000, 9000, -0.2, 41, -6.1e7, "240C: 21k traded, ~2× OI, out of the money, -20% today — dealers then sell (they unwind long calls)"),
@@ -301,7 +301,8 @@ export function gexClock(sym: string, which: string): GexClock {
 }
 
 /** Phase-2 stubs (GET /gex/history): nothing logged yet. */
-export const gexHistory = (sym: string): GexHistory => ({ available: false, reason: "collecting", symbol: sym, snapshots: [] });
+export const gexHistory = (sym: string): GexHistory => ({ available: false, reason: "collecting", symbol: sym, expiries_filter: "all",
+  sign_model: "naive", from: "2026-11-14T15:00:00Z", to: "2026-11-19T15:00:00Z", snapshots: [] });
 
 export function contract(sym: string, code: string): ContractHistory {
   const c = chain(sym, null);

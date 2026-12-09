@@ -29,7 +29,8 @@ _OPEN, _CLOSE = "{([<", "})]>"
 
 
 def _strip_comments(src: str) -> str:
-    return re.sub(r"//[^\n]*", "", src)
+    """Block comments first (they may hold "//" in URLs), then line comments."""
+    return re.sub(r"//[^\n]*", "", re.sub(r"/\*.*?\*/", "", src, flags=re.S))
 
 
 def _split_top(s: str, sep: str) -> list[str]:
