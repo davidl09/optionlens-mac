@@ -275,7 +275,8 @@ def test_scorecard_on_synthetic_series_has_the_known_answers(empty_db):
 # ----------------------------------------------------------------------------- cash-out basis
 def test_cashout_basis_switches_to_the_sessions_first_logged_chain(chain_db, monkeypatch):
     monkeypatch.setattr(symbol_gex, "now_ny", lambda: ny(2026, 11, 19, 15, 0))
-    before = symbol_gex.cashout("AAPL", n=5)
+    monkeypatch.setattr(symbol_gex, "require_chain", lambda s: context.load_chain_arrays(s, ensure_fresh=False))
+    before = symbol_gex.cashout("AAPL", n=5)                     # (the stored chain: no on-demand refresh)
     assert before["basis"] == {"kind": "prev_close", "date": date(2026, 11, 18), "at": None}
     assert signal_log.log_slot("AAPL", ny(2026, 11, 19, 13, 10)) == "levels"
     after = symbol_gex.cashout("AAPL", n=5)
