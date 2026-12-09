@@ -108,12 +108,57 @@ export function gexPanelSeries(g: GexPanel, box: PanelBox, p: Palette, money: Mo
 
 const DASH_DOT = [8, 3, 2, 3];
 
+const LEVEL_COLORS = (p: Palette) => ({ call: p.series[0], put: p.series[1], flip: p.series[6] });
+
+/** The newest close of the loaded bars (null without any). */
+export function lastClose(bars: ({ close: number } | null | undefined)[]): number | null {
+  for (let i = bars.length - 1; i >= 0; i--) { const b = bars[i]; if (b) return b.close; }
+  return null;
+}
+
 /** The call wall, put wall and gamma flip across the plot, labelled at its right edge (below the line: the volume
  * profile's labels sit above theirs). */
 export function gammaLevelsSeries(levels: GammaLevel[], p: Palette) {
-  const color = { call: p.series[0], put: p.series[1], flip: p.series[6] };
+  const color = LEVEL_COLORS(p);
   return {
     name: "Gamma levels", type: "line", data: [], silent: true,
     markLine: { silent: true, symbol: "none", animation: false, data: levels.map((l) => levelLine(l.price, l.label, color[l.kind], DASH_DOT, p, true)) },
   };
+}
+
+
+/** A level outside the visible price range as a tag pinned to the plot's top or bottom edge ("▲ Call wall 730 · +1.0%"),
+ * so the levels stay readable without the price axis widening to reach them (their lines are hidden there). Tags on the
+ * same edge stack; drawn at the plot's right, under the newest candles' side. */
+export function gammaEdgeTagsSeries(levels: GammaLevel[], spot: number | null, p: Palette) {
+  const color = LEVEL_COLORS(p);
+  const ROW = 15;
+  return {
+    name: "Gamma levels (off-screen)", type: "custom", xAxisIndex: PANEL_X_AXIS, yAxisIndex: 0, z: 4, clip: false, silent: true,
+    encode: { x: 0, y: 1 }, data: [[0, null, FRAME]],
+    renderItem: (params: RenderParams, api: RenderApi) => {
+      const plot = params.coordSys;
+      const placed = edgeTags(levels, (price) => api.coord([0, price])[1], plot.y, plot.y + plot.height, spot);
+      const children = placed.map((t) => {
+        const y = t.edge === "top" ? plot.y + 3 + t.slot * ROW : plot.y + plot.height - 3 - t.slot * ROW;
+        return { type: "text", x: plot.x + plot.width - 4, y, style: {
+          text: t.text, fill: color[t.kind], fontSize: 10, fontWeight: 600, align: "right",
+          verticalAlign: t.edge === "top" ? "top" : "bottom", backgroundColor: p.panel, padding: [1, 3], borderRadius: 2,
+        } };
+      });
+      return { type: "group", children };
+    },
+  };
+}
+
+/** Which levels sit above (top edge) or below (bottom edge) the visible range, with their text and stacking slot (the
+ * nearest one closest to the edge). `yOf` maps a price to a pixel; pixels grow downwards. */
+export function edgeTags(levels: GammaLevel[], yOf: (price: number) => number, top: number, bottom: number, spot: number | null) {
+  const pct = (price: number) => (spot ? ` · ${price >= spot ? "+" : ""}${((price / spot - 1) * 100).toFixed(1)}%` : "");
+  const above = levels.filter((l) => yOf(l.price) < top).sort((a, b) => a.price - b.price);
+  const below = levels.filter((l) => yOf(l.price) > bottom).sort((a, b) => b.price - a.price);
+  return [
+    ...above.map((l, slot) => ({ kind: l.kind, edge: "top" as const, slot, text: `▲ ${l.label}${pct(l.price)}` })),
+    ...below.map((l, slot) => ({ kind: l.kind, edge: "bottom" as const, slot, text: `▼ ${l.label}${pct(l.price)}` })),
+  ];
 }

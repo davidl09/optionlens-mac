@@ -13,7 +13,7 @@ import { levelLabels, type ProfileOverlay } from "../../lib/volumeProfile";
 import { useMoney } from "../Money";
 import { EChart, type Palette, usePalette } from "./EChart";
 import { axisStyle, legendStyle, tooltipStyle } from "./common";
-import { gammaLevelsSeries, gexPanelSeries, profilePanelSeries } from "./priceSide";
+import { gammaEdgeTagsSeries, gammaLevelsSeries, gexPanelSeries, lastClose, profilePanelSeries } from "./priceSide";
 
 export interface ChartMarker { date: string; kind: "E" | "D"; label: string }
 
@@ -173,7 +173,8 @@ export function CandlesVolume({ series, height = 460, live = false, profile = nu
         { type: "category", data: labels, ...axisStyle(p), axisLabel: { show: false }, splitLine: { show: false }, boundaryGap: true },
         { type: "category", data: labels, gridIndex: 1, ...axisStyle(p), splitLine: { show: false }, boundaryGap: true },
         // the side panels' (priceSide.PANEL_X_AXIS): placed by pixels, outside the bars' zoom
-        ...(side.reserve ? [{ type: "value", gridIndex: 0, min: 0, max: 1, show: false, axisPointer: { show: false } }] : []),
+        // (also carries the gamma levels' edge tags, which must not follow the bars' zoom either)
+        ...(side.reserve || levels.length ? [{ type: "value", gridIndex: 0, min: 0, max: 1, show: false, axisPointer: { show: false } }] : []),
       ],
       yAxis: [
         { type: "value", scale: true, ...axisStyle(p, "money") },
@@ -206,7 +207,7 @@ export function CandlesVolume({ series, height = 460, live = false, profile = nu
           }),
         },
         ...(shades.length ? [shadeSeries(shades, p)] : []),
-        ...(levels.length ? [gammaLevelsSeries(levels, p)] : []),
+        ...(levels.length ? [gammaLevelsSeries(levels, p), gammaEdgeTagsSeries(levels, lastClose(bars), p)] : []),
         ...(profile && side.at.profile ? [profilePanelSeries(profile, side.at.profile, p)] : []),
         ...(gex && side.at.gex ? [gexPanelSeries(gex, side.at.gex, p, money)] : []),
       ],
