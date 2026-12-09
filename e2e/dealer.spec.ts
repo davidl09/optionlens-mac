@@ -60,7 +60,7 @@ test("the sign-model switch refetches every part with the model, states its shif
   await page.goto("/s/AAPL/gex");
   await expect(page.getByTestId("gex-flip")).toHaveText("$226.10");
   await expect.poll(() => [gex.at(-1), cash.at(-1), clock.at(-1)]).toEqual([
-    "?expiries=all&range=15&walls=sides&sign_model=naive", "?expiries=all&n=10&sign_model=naive", "?expiries=all&sign_model=naive",
+    "?expiries=all&range=15&walls=sides&sign_model=naive", "?expiries=all&n=10&sign_model=naive", "?expiries=near&sign_model=naive",   // the clock: 0–1 DTE when the tab shows all
   ]);
 
   await page.getByRole("radiogroup", { name: "Sign model" }).getByRole("radio", { name: "OTM buyers" }).click();
@@ -72,7 +72,7 @@ test("the sign-model switch refetches every part with the model, states its shif
   await expect.poll(() => [gex.at(-1), cash.at(-1), clock.at(-1)]).toEqual([
     "?expiries=all&range=15&walls=sides&sign_model=otm_customer",
     "?expiries=all&n=10&sign_model=otm_customer",
-    "?expiries=all&sign_model=otm_customer",
+    "?expiries=near&sign_model=otm_customer",
   ]);
 
   await sub(page, "Chain");
@@ -180,14 +180,18 @@ test("the signal scorecard says it is collecting while unavailable, lists signal
   await expect(page.getByTestId("scorecard-collecting")).toHaveText("Collecting data");
 
   await page.route("**/api/signals/scorecard", (route) => route.fulfill({ json: { available: true, reason: null, signals: [
-    { signal: "wall_hold", n: 48, hit_rate: 0.71, avg_move: 0.0021, horizon_minutes: 60, strength_bucket: "moderate" },
-    { signal: "flip_cross", n: 12, hit_rate: 0.58, avg_move: -0.0035, horizon_minutes: 30, strength_bucket: null },
+    { signal: "wall_hold", metric: "hold_rate", symbol: null, strength_bucket: "moderate", resolution: "5m", value: 0.71, baseline: 0.42, n: 48,
+      ci: [0.57, 0.83], verdict: "useful", note: "", hit_rate: 0.71, avg_move: null, horizon_minutes: 0 },
+    { signal: "flip_regime", metric: "vol_ratio", symbol: "SPY", strength_bucket: null, resolution: "5m", value: 1.1, baseline: 1, n: 12,
+      ci: [0.8, 1.4], verdict: "insufficient data", note: "", hit_rate: null, avg_move: 0.0035, horizon_minutes: 5 },
   ] } }));
   await page.reload();
   const rows = page.locator(".dt tbody tr");
   await expect(rows).toHaveCount(2);
-  await expect(rows.first()).toContainText("wall_hold");
+  await expect(rows.first()).toContainText("Walls hold");
   await expect(rows.first()).toContainText("71.0%");
+  await expect(rows.first()).toContainText("useful");
+  await expect(rows.nth(1)).toContainText("1.10×");
   await page.route("**/api/signals/scorecard", (route) => route.fulfill({ json: { available: false, reason: "collecting", since: "2026-12-09", signals: [] } }));
   await page.reload();
   await expect(page.getByTestId("scorecard-collecting")).toHaveText("Collecting since Dec 9");

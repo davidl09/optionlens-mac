@@ -9,7 +9,7 @@ import { DataTable } from "../../components/DataTable";
 import { useMoney } from "../../components/Money";
 import { Async, Card, EmptyNotice } from "../../components/ui";
 import { nyClock } from "../../lib/dates";
-import { flowText } from "../../lib/dealer";
+import { cashoutBasisText, flowText } from "../../lib/dealer";
 import { fmt } from "../../lib/format";
 import { strikeIndexOf } from "../../lib/gex";
 import { calculatorLink } from "../../state/legs";
@@ -55,10 +55,14 @@ function ClockBody({ c }: { c: GexClock }) {
   );
 }
 
+/** The clock follows the tab's expiry choice, except "All": then 0–1 DTE, the options whose gamma moves most into the close. */
+export const clockExpiries = (tab: string) => (tab === "all" ? "near" : tab);
+
 export function GexClockPanel({ sym, expiries, signModel }: PartProps) {
-  const st = useLiveGexPart(sym, (spot) => api.gexClock(sym, expiries, spot, signModel), [expiries, signModel]);
+  const which = clockExpiries(expiries);
+  const st = useLiveGexPart(sym, (spot) => api.gexClock(sym, which, spot, signModel), [which, signModel]);
   return (
-    <Card title="Gamma clock" subtitle={`net GEX if the price were x at time y, to the close · ${refreshNote}`}>
+    <Card title="Gamma clock" subtitle={`net GEX if the price were x at time y, to the close · ${which === "near" ? "0–1 DTE" : "the tab's expiries"} · ${refreshNote}`}>
       <Async state={st}>{(c) => <ClockBody c={c} />}</Async>
       <div className="chart-note muted small">
         Green: dealers long gamma (they damp moves); red: short gamma (they speed them up). Each contract's time to expiry shrinks with the clock, so 0DTE gamma
@@ -109,7 +113,7 @@ export function GexCashoutPanel({ sym, expiries, signModel }: PartProps) {
         <>
           <CashoutBody sym={sym} c={c} />
           <div className="chart-note muted small">
-            Profit since {c.basis.date ? `the ${shortDate(c.basis.date)} close` : "the previous close (not stored: no profit)"}. Click a row to open the contract in the calculator.
+            {cashoutBasisText(c.basis)}. Click a row to open the contract in the calculator.
           </div>
         </>
       )}</Async>

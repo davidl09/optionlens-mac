@@ -1,9 +1,9 @@
 // Dealer positioning beyond GEX (docs/INTEGRATION.md §5 "Dealer positioning"): the texts of the Gamma exposure tab's
 // panels and of the chart's gamma levels (hedge flows, wall status and zones, the open interest's age and band, the
 // sign model's shift, the next vol event) and the transition zone's geometry. Pure.
-import type { Gex, GexEvent, GexFlows, GexSignModel, GexWallDetail, GexWallStatus, MacroEvent } from "../api/types";
+import type { Gex, GexCashout, GexEvent, GexFlows, GexSignModel, GexWallDetail, GexWallStatus, MacroEvent, SignalStat, SignalVerdict } from "../api/types";
 import { daysBetween, nyClock, nyDate, shortDate } from "./dates";
-import { fmt, moneyPrefix, type MoneyStyle, NULL_TEXT } from "./format";
+import { fmt, fmtDateTime, moneyPrefix, type MoneyStyle, NULL_TEXT } from "./format";
 import { strikeIndexOf } from "./gex";
 
 const MINUS = "−";
@@ -72,9 +72,40 @@ export function strengthText(w: Pick<GexWallDetail, "strength" | "strength_bucke
 }
 
 /** "71% held (n = 48, moderate walls)"; "collecting" until the signal log has walls of this strength (phase 2). */
+/** "71.0% held (n = 48, moderate walls)"; pooled over every logged symbol says so; below min_n: "collecting: 7 of 20
+ * tests". */
 export function holdRateText(h: GexWallDetail["hold_rate"]): string {
   if (!h) return "collecting";
-  return `${fmt(h.rate, "pct")} held (n = ${fmt(h.n, "int")}, ${h.strength_bucket} walls)`;
+  const scope = h.scope === "pooled" ? ", all symbols" : "";
+  if (h.rate === null) return `collecting: ${fmt(h.n, "int")} of ${fmt(h.min_n, "int")} tests (${h.strength_bucket} walls${scope})`;
+  return `${fmt(h.rate, "pct")} held (n = ${fmt(h.n, "int")}, ${h.strength_bucket} walls${scope})`;
+}
+
+/** What the cash-out tracker's profit is measured from. */
+export function cashoutBasisText(b: GexCashout["basis"]): string {
+  if (b.kind === "session_snapshot" && b.at) return `Profit since this session's first logged chain (${fmtDateTime(b.at)})`;
+  if (b.date) return `Profit since the ${shortDate(b.date)} close`;
+  return "Profit since the previous close (not stored: no profit)";
+}
+
+const VERDICT_ORDER: Record<SignalVerdict, number> = { useful: 0, weak: 1, "no edge": 2, "insufficient data": 3 };
+const SIGNAL_LABEL: Record<SignalStat["signal"], string> = {
+  wall_hold: "Walls hold", flip_regime: "Bigger moves below the flip", charm_drift: "Charm flow → late-day drift", vanna_iv: "Vanna flow after IV moves",
+};
+
+/** A scorecard row for the table: value / chance / interval formatted per metric (a rate as %, a volatility ratio as ×). */
+export function scorecardRow(s: SignalStat): Record<string, string | number | null> {
+  const v = (x: number | null) => (x === null ? null : s.metric === "vol_ratio" ? `${fmt(x, "num2")}×` : fmt(x, "pct"));
+  return {
+    signal: SIGNAL_LABEL[s.signal] ?? s.signal, symbol: s.symbol ?? "All symbols", strength: s.strength_bucket ?? "—",
+    resolution: s.resolution, value: v(s.value), baseline: v(s.baseline),
+    ci: s.ci ? `${v(s.ci[0])} – ${v(s.ci[1])}` : null, n: s.n, verdict: s.verdict, note: s.note,
+  };
+}
+
+/** Useful signals first, then weak, no edge, insufficient data; pooled before per symbol. */
+export function sortScorecard(rows: SignalStat[]): SignalStat[] {
+  return [...rows].sort((a, b) => VERDICT_ORDER[a.verdict] - VERDICT_ORDER[b.verdict] || (a.symbol === null ? -1 : 0) - (b.symbol === null ? -1 : 0));
 }
 
 /** A level's [min, max] over the open interest's intraday band: "215 – 220"; "unchanged" when it does not move; null

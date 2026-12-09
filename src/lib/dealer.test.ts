@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import type { MacroEvent } from "../api/types";
+import type { MacroEvent, SignalStat } from "../api/types";
 import {
   bandOnStrikes, bandRangeText, charmToCloseText, collectingText, distanceText, eventTimeText, flipBand, flipsText, flipZoneText, flowText,
-  gammaLevels, holdRateText, impliedMoveText, ivScenarioRows, levelText, macroEventText, modelShiftText, nextMacroEvents, oiAgeText,
+  cashoutBasisText, gammaLevels, holdRateText, scorecardRow, sortScorecard, impliedMoveText, ivScenarioRows, levelText, macroEventText, modelShiftText, nextMacroEvents, oiAgeText,
   strengthText, untilText, WALL_STATUS, wallNote, zoneShort,
 } from "./dealer";
 
@@ -52,6 +52,8 @@ describe("walls", () => {
     expect(strengthText({ strength: null, strength_bucket: null })).toBe("—");
     expect(holdRateText(null)).toBe("collecting");
     expect(holdRateText({ rate: 0.71, n: 48, min_n: 20, strength_bucket: "moderate", scope: "symbol" })).toBe("71.0% held (n = 48, moderate walls)");
+    expect(holdRateText({ rate: 0.71, n: 48, min_n: 20, strength_bucket: "moderate", scope: "pooled" })).toBe("71.0% held (n = 48, moderate walls, all symbols)");
+    expect(holdRateText({ rate: null, n: 7, min_n: 20, strength_bucket: "strong", scope: "pooled" })).toBe("collecting: 7 of 20 tests (strong walls, all symbols)");
   });
 
   it("words a level's range over the OI band", () => {
@@ -139,5 +141,23 @@ describe("events", () => {
     expect(collectingText({ reason: "collecting" })).toBe("Collecting data");
     expect(collectingText({ reason: "collecting", since: "2026-12-09" })).toBe("Collecting since Dec 9");
     expect(collectingText({ reason: "collecting", since: "2026-12-09T14:30:00Z" })).toBe("Collecting since Dec 9");
+  });
+});
+
+describe("scorecard and cash-out basis texts", () => {
+  const stat = (o: Partial<SignalStat>): SignalStat => ({ signal: "wall_hold", metric: "hold_rate", symbol: null, strength_bucket: "strong", resolution: "5m",
+    value: 0.8, baseline: 0.4, n: 30, ci: [0.62, 0.91], verdict: "useful", note: "", hit_rate: 0.8, avg_move: null, horizon_minutes: 0, ...o });
+  it("formats rates as % and volatility ratios as ×, pooled as All symbols", () => {
+    expect(scorecardRow(stat({}))).toMatchObject({ signal: "Walls hold", symbol: "All symbols", value: "80.0%", baseline: "40.0%", ci: "62.0% – 91.0%", verdict: "useful" });
+    expect(scorecardRow(stat({ signal: "flip_regime", metric: "vol_ratio", symbol: "SPY", value: 2.03, baseline: 1, ci: [1.4, 2.6] }))).toMatchObject({ value: "2.03×", baseline: "1.00×", ci: "1.40× – 2.60×", symbol: "SPY" });
+  });
+  it("sorts useful first, pooled before a symbol", () => {
+    const rows = sortScorecard([stat({ verdict: "no edge" }), stat({ verdict: "useful", symbol: "SPY" }), stat({ verdict: "useful" })]);
+    expect(rows.map((r) => [r.verdict, r.symbol])).toEqual([["useful", null], ["useful", "SPY"], ["no edge", null]]);
+  });
+  it("says what the cash-out profit is measured from", () => {
+    expect(cashoutBasisText({ kind: "prev_close", date: "2026-12-08", at: null })).toBe("Profit since the Dec 8 close");
+    expect(cashoutBasisText({ kind: null, date: null, at: null })).toBe("Profit since the previous close (not stored: no profit)");
+    expect(cashoutBasisText({ kind: "session_snapshot", date: "2026-12-09", at: "2026-12-09T14:35:00Z" })).toMatch(/^Profit since this session's first logged chain \(/);
   });
 });

@@ -3,18 +3,22 @@
 import { api } from "../api/client";
 import type { ColumnDef, ReportRow, SignalScorecard } from "../api/types";
 import { useApi } from "../api/useApi";
-import { DataTable, inferColumns } from "../components/DataTable";
+import { DataTable } from "../components/DataTable";
 import { Async, Card, EmptyNotice } from "../components/ui";
-import { collectingText } from "../lib/dealer";
+import { collectingText, scorecardRow, sortScorecard } from "../lib/dealer";
 
-/** The scorecard's known columns (labels, formats); fields the engine adds later are shown too (inferColumns). */
+/** One row per signal (lib/dealer scorecardRow): value and chance in the signal's own unit, useful signals first. */
 const COLUMNS: ColumnDef[] = [
   { key: "signal", label: "Signal", fmt: "text" },
-  { key: "strength_bucket", label: "Strength", fmt: "text" },
-  { key: "horizon_minutes", label: "Horizon (min)", fmt: "int" },
-  { key: "n", label: "n", fmt: "int", description: "How many times the signal fired in the logged history" },
-  { key: "hit_rate", label: "Hit rate", fmt: "pct", description: "How often the move that followed agreed with the signal" },
-  { key: "avg_move", label: "Avg move", fmt: "pct_signed", description: "The average move over the horizon after the signal" },
+  { key: "symbol", label: "Symbol", fmt: "text" },
+  { key: "strength", label: "Wall strength", fmt: "text" },
+  { key: "resolution", label: "Data", fmt: "text", description: "5m: logged every 5 minutes · 1d: rebuilt from daily closing chains" },
+  { key: "value", label: "Result", fmt: "text" },
+  { key: "baseline", label: "Chance", fmt: "text", description: "What the same test gives without the signal (control strikes, a coin flip, or the other side of the flip)" },
+  { key: "ci", label: "95% interval", fmt: "text" },
+  { key: "n", label: "n", fmt: "int", description: "How many times the signal could be tested" },
+  { key: "verdict", label: "Verdict", fmt: "text" },
+  { key: "note", label: "Note", fmt: "text" },
 ];
 
 function Body({ s }: { s: SignalScorecard }) {
@@ -26,8 +30,8 @@ function Body({ s }: { s: SignalScorecard }) {
       </EmptyNotice>
     );
   }
-  const rows = s.signals as unknown as ReportRow[];
-  return <DataTable columns={inferColumns(rows, COLUMNS)} rows={rows} rowLink={false} csvName="signal-scorecard" />;
+  const rows = sortScorecard(s.signals).map(scorecardRow) as unknown as ReportRow[];
+  return <DataTable columns={COLUMNS} rows={rows} rowLink={false} csvName="signal-scorecard" />;
 }
 
 export function SignalScorecardPage() {
