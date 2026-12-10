@@ -25,6 +25,7 @@ import numpy as np
 
 from .calendar import NY, close_dt, year_fraction_to_expiry
 from .event_vol import EventVol, event_ahead
+from .vol_forecast import VolForecast
 from .pricing import (GREEKS, OPTION_MULT, Book, Leg, LegVol, distribution_iv, expiry_stats, hv_distribution, leg_greeks,
                       leg_sigma, net_cost, upside_shares, value_at)
 
@@ -54,9 +55,12 @@ def calculate(legs: Sequence[Leg], spot: float, now: datetime, r: float, q: floa
               hv30: float | None = None, iv_shift: float = 0.0, eval_date: date | None = None,
               price_range: tuple[float, float] | None = None, points: int = 121,
               atm_iv: float | None = None, asof: datetime | None = None, vol: LegVol | None = None,
-              reaction: date | None = None, event: EventVol | None = None) -> dict:
+              reaction: date | None = None, event: EventVol | None = None,
+              forecast: VolForecast | None = None) -> dict:
     """CalcResult (types.ts). ``legs`` must carry price; option legs need iv unless expired."""
     legs = list(legs)
+    forecast = forecast or VolForecast.trailing(hv30)
+    hv30 = forecast.hv30
     cost = net_cost(legs)
     opts = [l for l in legs if l.kind == "option"]
     first_exp = min((l.expiry for l in opts), default=None)
@@ -85,9 +89,11 @@ def calculate(legs: Sequence[Leg], spot: float, now: datetime, r: float, q: floa
     if book is not None:
         T = year_fraction_to_expiry(first_exp, now)
         front = [[l.iv for l in opts if l.expiry == first_exp and l.iv is not None] or [np.nan]]
-        sig = max(float(distribution_iv(np.nan if atm_iv is None else atm_iv, front)[0]) + iv_shift, 1e-4)
+        iv0 = float(distribution_iv(np.nan if atm_iv is None else atm_iv, front)[0])
+        sig = max(iv0 + iv_shift, 1e-4)
         ahead = event_ahead(reaction, now, first_exp)
-        hv_sig, basis = hv_distribution(hv30, np.array([T]), ahead, event.variance if event else None)
+        hv_sig, basis, _ = hv_distribution(forecast, np.array([T]), np.array([iv0]),
+                                           ahead, event.variance if event else None)
         st = expiry_stats(book, spot, np.array([T]), np.array([sig]), r - q, hv_sig)
         fin = lambda x: None if not np.isfinite(x) else float(x) * OPTION_MULT  # noqa: E731
         max_profit, max_loss = fin(st["max_profit"][0]), fin(st["max_loss"][0])

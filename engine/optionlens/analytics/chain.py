@@ -16,6 +16,7 @@ import numpy as np
 
 from . import bs, iv_rule, markets
 from .calendar import NY, year_fraction_to_expiry
+from .vol_forecast import VolForecast
 
 
 @dataclass(frozen=True, eq=False)
@@ -52,6 +53,12 @@ class ChainArrays:
     iv_spot: np.ndarray | None = None       # the underlying price the row's IV was solved at (its quote's time)
     iv_t: np.ndarray | None = None          # years to expiry from the row's quote's time (the IV's T)
     iv_reason: np.ndarray | None = None     # object: why a row has no IV (iv_rule.REASONS), else None
+    vol_forecast: VolForecast | None = None  # the symbol's fitted volatility forecast (services/vol_forecast.py)
+
+    @property
+    def forecast(self) -> VolForecast:
+        """The volatility forecast of EV (forecast): the fitted one, else trailing HV30."""
+        return self.vol_forecast or VolForecast.trailing(self.hv30)
 
     def __len__(self) -> int:
         return len(self.strike)

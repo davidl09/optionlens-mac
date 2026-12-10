@@ -501,7 +501,7 @@ def risk(underlying: str, live_snap: Mapping) -> dict:
     ivs = {h.osi: mk.option(h, spot).iv for h in holdings if h.kind == "option" and h.osi}
     r, q = mk.rq(und)
     ca = mk.chain(und)
-    out = risk_graph.graph(holdings, ivs, spot, now_ny(), r, q, hv30=ca.hv30 if ca is not None else None)
+    out = risk_graph.graph(holdings, ivs, spot, now_ny(), r, q, forecast=ca.forecast if ca is not None else None)
     return {"underlying": und, "currency": markets.currency_of(und), "spot": spot,
             "positions": [{"symbol": h.symbol, "account": h.account, "broker": h.broker, "kind": h.kind, "qty": h.qty,
                            "avg_cost": h.avg_cost, "osi": h.osi, "expiry": h.expiry, "right": h.right,

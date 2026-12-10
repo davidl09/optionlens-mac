@@ -587,7 +587,8 @@ def screen(strategy_id: str, ca: ChainArrays, params: ScreenParams = ScreenParam
     front = np.array(leg_exp) == 0
     sigma = distribution_iv(atm, np.where(front, leg_iv, np.nan))
     hv = ca.hv30
-    hv_sig, hv_basis = hv_distribution(hv, T, x.event_ahead[e0], x.event.variance if x.event else None)
+    hv_sig, hv_basis, _ = hv_distribution(ca.forecast, T, sigma, x.event_ahead[e0],
+                                          x.event.variance if x.event else None)
     book = _book(ca, x, idx, qty, is_call, spec.stock, price, front, leg_iv)
     prof = expiry_stats(book, S, T, sigma, r - q, hv_sig)
     mp, ml, be = prof["max_profit"], prof["max_loss"], prof["breakevens"]

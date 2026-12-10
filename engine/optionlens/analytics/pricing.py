@@ -16,6 +16,7 @@ import numpy as np
 
 from . import bs, probability as prob
 from .calendar import close_dt, year_fraction_to_expiry
+from .vol_forecast import VolForecast
 
 Right = Literal["C", "P"]
 OPTION_MULT = 100.0
@@ -311,22 +312,33 @@ def distribution_iv(atm_iv, front_iv) -> np.ndarray:
     return np.where(np.isfinite(atm), atm, mean)
 
 
-HV_BASIS = "hv30"
-HV_EARNINGS_BASIS = "hv30+earnings"
+EARNINGS_SUFFIX = "+earnings"
+EX_EVENT_FLOOR = 0.25   # an ATM IV's ex-event part is floored at this fraction of it (J larger than the IV holds)
 
 
-def hv_distribution(hv30: float | None, T, event_ahead, event_variance: float | None) -> tuple[np.ndarray, np.ndarray]:
-    """(σ, basis) of the EV(HV) distribution to expiry_used, per row (drift 0): total variance hv30²·T, plus the
-    event's J (event_vol.EventVol.variance: the market-implied earnings move²) when the earnings reaction falls in
-    (now, expiry_used] (``event_ahead``). σ NaN / basis None = withheld: no HV30, or the event is ahead and no J."""
+def hv_distribution(forecast: VolForecast, T, iv, event_ahead, event_variance: float | None
+                    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """(σ, basis, forecast_vol) of the EV (forecast) distribution to expiry_used, per row (drift 0).
+
+    The one place EV's volatility comes from: total variance forecast.variance(T, iv_ex)·T, plus the event's J
+    (event_vol.EventVol.variance: the market-implied earnings move²) when the earnings reaction falls in
+    (now, expiry_used] (``event_ahead``). ``iv``: the ATM IV of each row's horizon (the IV distribution's, before
+    any iv_shift); iv_ex = its ex-event part √(iv² − J/T) (floored at EX_EVENT_FLOOR·iv) when the event is ahead,
+    so the forecast never counts the event twice. basis: the forecast's method, + "+earnings" with the event.
+    forecast_vol: √ of the forecast variance (ex-event). σ NaN / basis None = withheld: no forecast, or the event is
+    ahead and no J."""
     T = np.asarray(T, dtype=float)
     ahead = np.broadcast_to(np.asarray(event_ahead, dtype=bool), T.shape)
-    if hv30 is None:
-        return np.full(T.shape, np.nan), np.full(T.shape, None, dtype=object)
+    iv = np.broadcast_to(np.asarray(iv, dtype=float), T.shape)
     J = np.nan if event_variance is None else float(event_variance)
-    sig = np.where(ahead, np.sqrt(hv30 * hv30 + J / T), hv30)
-    basis = np.where(ahead, HV_EARNINGS_BASIS if event_variance is not None else None, HV_BASIS).astype(object)
-    return sig, basis
+    with np.errstate(invalid="ignore", divide="ignore"):
+        ex = np.sqrt(np.maximum(iv * iv - J / T, (EX_EVENT_FLOOR * iv) ** 2))
+        iv_ex = np.where(ahead & np.isfinite(J), ex, iv)
+        var = np.asarray(forecast.variance(T, iv_ex), dtype=float)
+        sig = np.where(ahead, np.sqrt(var + J / T), np.sqrt(var))
+    ok = np.isfinite(sig)
+    basis = np.where(ok, np.where(ahead, forecast.method + EARNINGS_SUFFIX, forecast.method), None).astype(object)
+    return np.where(ok, sig, np.nan), basis, np.sqrt(var)
 
 
 def expiry_stats(book: Book, spot: float, T, sigma_iv, mu: float, sigma_hv=None, n_grid: int = GRID_POINTS) -> dict:

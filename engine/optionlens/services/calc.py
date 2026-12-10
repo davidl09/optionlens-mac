@@ -159,7 +159,7 @@ def calculate(req: dict) -> dict:
     reaction, est, why = _earnings(ca, legs, now)
     crush = req.get("earnings_crush") is not False
     vol = event_vol.CrushVol(legs, est, now) if est is not None and crush else None
-    out = payoff.calculate(legs, ca.spot, now, ca.r, ca.q, hv30=ca.hv30, iv_shift=shift,
+    out = payoff.calculate(legs, ca.spot, now, ca.r, ca.q, forecast=ca.forecast, iv_shift=shift,
                            eval_date=req.get("eval_date"), price_range=tuple(rng) if rng else None,
                            points=points, atm_iv=_atm_iv(ca, legs), asof=ca.asof, vol=vol, reaction=reaction,
                            event=est)

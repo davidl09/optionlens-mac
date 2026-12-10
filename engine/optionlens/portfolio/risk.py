@@ -12,6 +12,7 @@ from typing import Mapping, Sequence
 from ..analytics import payoff
 from ..analytics.calendar import close_dt
 from ..analytics.pricing import OPTION_MULT, Leg
+from ..analytics.vol_forecast import VolForecast
 from .model import Holding
 
 MAX_LEGS = 60
@@ -42,11 +43,11 @@ def legs(holdings: Sequence[Holding], ivs: Mapping[str, float | None], now: date
 
 
 def graph(holdings: Sequence[Holding], ivs: Mapping[str, float | None], spot: float, now: datetime, r: float,
-          q: float, hv30: float | None = None, points: int = 121) -> dict:
+          q: float, forecast: VolForecast | None = None, points: int = 121) -> dict:
     """{legs, skipped, ...CalcResult} of the underlying's positions; `legs` empty -> no curves (calculate is not
     run)."""
     ls, skipped = legs(holdings, ivs, now)
     if not ls:
         return {"legs": [], "skipped": skipped}
-    out = payoff.calculate(ls, spot, now, r, q, hv30=hv30, points=points)
+    out = payoff.calculate(ls, spot, now, r, q, forecast=forecast, points=points)
     return {**out, "skipped": skipped}
