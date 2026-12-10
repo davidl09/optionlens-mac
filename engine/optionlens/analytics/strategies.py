@@ -15,7 +15,8 @@ stock legs {kind, qty}; no price: they follow the live mid), expiry, back_expiry
 (list, leg order), price (per share, chosen pricing), price_natural, price_mid, pricing, cost,
 is_credit, max_profit, max_loss, breakevens (list), breakeven_low, breakeven_high,
 return_on_risk (max_profit/max_loss), annualized_return (return_on_risk·365/dte), pop,
-prob_max_profit, ev_iv, ev_hv, ev_hv_basis (hv30 | hv30+earnings | None when ev_hv is None),
+prob_max_profit, ev_iv, ev_hv (EV (forecast)), ev_hv_basis (the forecast method, analytics.vol_forecast.METHODS, + "+earnings"
+when the earnings move is added; None when ev_hv is None), forecast_vol, ev_vol_basis (pricing.vol_basis),
 delta (share-equivalent), gamma, theta ($/day), vega ($/vol pt), iv (mean leg IV), atm_iv, iv_rank,
 hv30, earnings_before_expiry, next_earnings, min_leg_oi, min_leg_volume, max_leg_spread_pct.
 Extra keys: covered-calls: static_return, static_annualized, if_called_return,
@@ -25,9 +26,10 @@ calendar-*: front_iv, back_iv, iv_ratio, forward_vol, theta_ratio, est_max_profi
 synthetic-long: synthetic_price_natural, synthetic_price_mid, parity_gap_natural, parity_gap_mid.
 
 Valuation: every candidate is a pricing.Book valued by pricing.expiry_stats — the strategy calculator's model, with
-the chain's as-of as "now": the IV distribution uses the front expiry's ATM IV with drift r − q; the HV distribution
-hv30 with drift 0, plus the market-implied earnings variance when the next earnings react before the front expiry
-(pricing.hv_distribution; withheld when it cannot be estimated); a calendar's back leg is valued at the front expiry
+the chain's as-of as "now": the IV distribution uses the front expiry's ATM IV with drift r − q; the forecast
+distribution (EV (forecast), key ev_hv) the chain's volatility forecast to the front expiry (ChainArrays.forecast:
+analytics/vol_forecast.py, trailing HV30 without a fit) with drift 0, plus the market-implied earnings variance when the
+next earnings react before the front expiry (pricing.hv_distribution; withheld when it cannot be estimated); a calendar's back leg is valued at the front expiry
 through the earnings IV crush (event_vol) when the earnings fall inside its life. Single-expiry payoffs are exact
 (closed-form lognormal masses over the kinks); calendars use the grid (SPEC §6).
 """
@@ -41,7 +43,8 @@ import numpy as np
 
 from . import bs, event_vol, iv_rule, probability as prob, vol
 from .chain import ChainArrays
-from .pricing import (OPTION_MULT, Book, Leg, Right, describe_legs, distribution_iv, expiry_stats, hv_distribution)
+from .pricing import (OPTION_MULT, Book, Leg, Right, describe_legs, distribution_iv, ex_event_iv, expiry_stats,
+                      hv_distribution, vol_basis)
 
 UNIT_SHARES = 100  # shares of stock per strategy unit
 
@@ -529,6 +532,8 @@ class ScreenResult:
                                 row["expiry"] if e == 0 else row["back_expiry"]))
             row["legs"] = describe_legs(legs)
             row["leg_list"] = [leg_spec(l) for l in legs]
+            row["ev_vol_basis"] = vol_basis(row["ev_hv_basis"], row["forecast_vol"], row["dte"],
+                                            row.pop("forecast_iv"), row["hv30"])
             out.append(row)
         return out
 
@@ -587,8 +592,9 @@ def screen(strategy_id: str, ca: ChainArrays, params: ScreenParams = ScreenParam
     front = np.array(leg_exp) == 0
     sigma = distribution_iv(atm, np.where(front, leg_iv, np.nan))
     hv = ca.hv30
-    hv_sig, hv_basis, _ = hv_distribution(ca.forecast, T, sigma, x.event_ahead[e0],
-                                          x.event.variance if x.event else None)
+    J = x.event.variance if x.event else None
+    hv_sig, hv_basis, fc_vol = hv_distribution(ca.forecast, T, sigma, x.event_ahead[e0], J)
+    iv_ex = ex_event_iv(sigma, T, x.event_ahead[e0], J)
     book = _book(ca, x, idx, qty, is_call, spec.stock, price, front, leg_iv)
     prof = expiry_stats(book, S, T, sigma, r - q, hv_sig)
     mp, ml, be = prof["max_profit"], prof["max_loss"], prof["breakevens"]
@@ -620,6 +626,7 @@ def screen(strategy_id: str, ca: ChainArrays, params: ScreenParams = ScreenParam
         max_profit=mp_d, max_loss=ml_d, be=be, return_on_risk=ror, annualized_return=ann,
         pop=pop, prob_max_profit=pmax, ev_iv=ev_iv * unit, ev_hv=ev_hv * unit,
         ev_hv_basis=np.where(np.isfinite(ev_hv), hv_basis, None),
+        forecast_vol=np.where(np.isfinite(ev_hv), fc_vol, np.nan), forecast_iv=iv_ex,
         delta=g["delta"], gamma=g["gamma"], theta=g["theta"], vega=g["vega"],
         iv=mean_iv,
         atm_iv=atm, iv_rank=np.full(n, np.nan if ca.iv_rank is None else ca.iv_rank),
@@ -736,8 +743,20 @@ _IDEA_FAMILY = {"single": "single", "vertical": "vertical", "condor_fly": "condo
 
 
 MIN_IDEA_RISK = 1.0  # $ per unit: below this, edge = EV/risk is meaningless (locked/stale quotes)
-MIN_EDGE_POP = 0.20  # "by edge" ideas need this PoP: far-OTM lottery tickets otherwise dominate EV(HV)/risk
-MIN_WIN_EDGE = 0.0   # "by win rate" ideas need EV(HV)/risk ≥ this: else tiny-credit far-OTM spreads dominate PoP
+MIN_EDGE_POP = 0.20  # "by edge" ideas need this PoP: far-OTM lottery tickets otherwise dominate EV (forecast)/risk
+MIN_WIN_EDGE = 0.0   # "by win rate" ideas need EV (forecast)/risk ≥ this: else tiny-credit far-OTM spreads dominate PoP
+
+
+VOL_FLAG_RATIO = 1.25   # an idea's positive edge "relies on realized vol above implied" when forecast ≥ this × IV
+VOL_FLAG = "edge relies on realized vol above implied"
+
+
+def vol_flag(edge: float | None, vega: float | None, basis: dict | None) -> str | None:
+    """VOL_FLAG for a long-vega idea with a positive edge whose forecast vol is ≥ VOL_FLAG_RATIO × the implied."""
+    if edge is None or edge <= 0 or vega is None or vega <= 0 or not basis:
+        return None
+    f, iv = basis.get("forecast_vol"), basis.get("iv")
+    return VOL_FLAG if f is not None and iv is not None and iv > 0 and f >= VOL_FLAG_RATIO * iv else None
 
 
 def _idea(row: dict) -> dict:
@@ -747,7 +766,9 @@ def _idea(row: dict) -> dict:
     return {"strategy": row["strategy"], "label": TEMPLATES[tid].label,
             "family": _IDEA_FAMILY.get(FAMILY_OF[row["strategy"]], "single"), "legs": row["legs"],
             "leg_list": row["leg_list"], "expiry": row["expiry"], "cost": row["cost"], "max_profit": row["max_profit"], "max_loss": ml,
-            "pop": row["pop"], "ev_hv": row["ev_hv"], "ev_hv_basis": row["ev_hv_basis"], "edge": edge, "note": None}
+            "pop": row["pop"], "ev_hv": row["ev_hv"], "ev_hv_basis": row["ev_hv_basis"],
+            "ev_vol_basis": row["ev_vol_basis"], "edge": edge, "vol_flag": vol_flag(edge, row["vega"], row["ev_vol_basis"]),
+            "note": None}
 
 
 def rank_trade_ideas(ca: ChainArrays, params: ScreenParams = ScreenParams(), n: int = 10,
@@ -755,7 +776,8 @@ def rank_trade_ideas(ca: ChainArrays, params: ScreenParams = ScreenParams(), n: 
                      seasonality: dict | None = None) -> dict:
     """TradeIdeas for one symbol: {by_edge, by_win_rate} lists of TradeIdea dicts.
 
-    edge = EV(HV)/max_loss (only finite-risk ideas with a known HV30); win rate = PoP. Candidates
+    edge = EV (forecast)/max_loss (only finite-risk ideas with a forecast); win rate = PoP. vol_flag (VOL_FLAG)
+    marks a long-vega idea whose positive edge rests on a forecast ≥ VOL_FLAG_RATIO × the implied vol. Candidates
     come from the strategy screeners; ``families`` filters (vertical/condor_fly/single/straddle/
     calendar). by_edge keeps ideas with PoP ≥ MIN_EDGE_POP, by_win_rate those with edge ≥ MIN_WIN_EDGE. ``seasonality`` (a Seasonality.by_month row for the current month, keys month, avg,
     median, pos_pct, n) appends a seasonality idea to both lists when n ≥ 5.
@@ -788,7 +810,7 @@ def rank_trade_ideas(ca: ChainArrays, params: ScreenParams = ScreenParams(), n: 
                 "leg_list": [leg_spec(Leg("stock", UNIT_SHARES if bull else -UNIT_SHARES))], "expiry": None,
                 "cost": None, "max_profit": None, "max_loss": None, "pop": seasonality.get("pos_pct") if bull
                 else (1 - seasonality["pos_pct"] if seasonality.get("pos_pct") is not None else None),
-                "ev_hv": None, "ev_hv_basis": None, "edge": None,
+                "ev_hv": None, "ev_hv_basis": None, "ev_vol_basis": None, "edge": None, "vol_flag": None,
                 "note": f"Month {seasonality['month']}: avg {seasonality['avg']:.2%} over {seasonality['n']} years"}
         by_edge.append(idea)
         by_pop.append(idea)

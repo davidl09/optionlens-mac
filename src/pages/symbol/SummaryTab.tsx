@@ -1,14 +1,14 @@
 import { useMemo } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../../api/client";
-import type { ColumnDef, ReportRow, SymbolSummary } from "../../api/types";
+import type { ColumnDef, ReportRow, SymbolSummary, TradeIdea } from "../../api/types";
 import { useApi } from "../../api/useApi";
 import { LineChart, LineSeries } from "../../components/charts/Charts";
 import { usePalette } from "../../components/charts/EChart";
 import { Cell, DataTable } from "../../components/DataTable";
 import { StatGrid, StatValue } from "../../components/StatGrid";
 import { Async, Card, SourceBadge } from "../../components/ui";
-import { EV_HV_EARNINGS, EV_HV_EARNINGS_HINT } from "../../lib/calcEvent";
+import { evTitle } from "../../lib/calcEvent";
 import { nextEarningsSub, noNextEarningsText } from "../../lib/earnings";
 import { fmt, plural } from "../../lib/format";
 import { atPrice } from "../../lib/keyStats";
@@ -31,8 +31,12 @@ export function unlimitedCell(col: ColumnDef, row: ReportRow) {
     // null = not applicable for seasonal (stock) ideas, unlimited for option strategies
     return <span className="muted">{row.family === "seasonality" ? "—" : "Unlimited"}</span>;
   }
-  if (col.key === "ev_hv" && row.ev_hv != null && row.ev_hv_basis === "hv30+earnings") {
-    return <span title={`${EV_HV_EARNINGS}: ${EV_HV_EARNINGS_HINT}`}><Cell col={col} row={row} /></span>;
+  if (col.key === "ev_hv" && row.ev_hv != null) {
+    const idea = row as unknown as TradeIdea;
+    return <span title={evTitle(idea.ev_hv_basis, idea.ev_vol_basis)}><Cell col={col} row={row} /></span>;
+  }
+  if (col.key === "note" && row.note == null && row.vol_flag) {
+    return <span className="warn-text" data-testid="vol-flag" title="The forecast volatility is well above the implied: this edge holds only if the stock keeps moving as much as it recently has">{String(row.vol_flag)}</span>;
   }
   return undefined;
 }

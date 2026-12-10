@@ -5,12 +5,14 @@ dollars (value − entry cost). The expiry curve is taken at the nearest option 
 then are worth intrinsic; later legs are valued with BSM at 16:00 ET that day at their vol model (+ iv_shift).
 Max profit / loss, PoP and EV are pricing.expiry_stats of that curve — the same model as the strategy screeners and
 trade ideas: IV measure σ = ``atm_iv`` (the ATM IV of expiry_used; None: the mean IV of the legs expiring then)
-+ iv_shift, drift r − q; HV measure (drift 0) pricing.hv_distribution: hv30, plus the market-implied earnings
-variance J of ``event`` when the earnings reaction falls in (now, expiry_used] (ev_hv_basis "hv30+earnings").
++ iv_shift, drift r − q; forecast measure (EV (forecast), key ev_hv; drift 0) pricing.hv_distribution: the volatility
+``forecast`` to expiry_used (analytics/vol_forecast.py; default trailing ``hv30``) at the ATM IV before iv_shift, plus
+the market-implied earnings variance J of ``event`` when the earnings reaction falls in (now, expiry_used] (ev_hv_basis
+"<method>+earnings"); ev_vol_basis: pricing.vol_basis.
 
 ``vol`` (pricing.LegVol) is the IV model: default each leg's own IV at every date; event_vol.CrushVol models the
 earnings IV crush. ``reaction``: the next earnings reaction session; ``event``: its estimate (event_vol.EventVol).
-When the reaction falls in (now, expiry_used] and there is no estimate, EV(HV) is not computed and ev_hv_reason says
+When the reaction falls in (now, expiry_used] and there is no estimate, EV (forecast) is not computed and ev_hv_reason says
 so. Per leg: iv_eval / iv_expiry = the volatility the leg is valued with at the evaluation date / at expiry_used
 (incl. iv_shift; None when expired then or stock) and the leg's position greeks. vega_by_expiry: Σ leg vega per
 expiry (sums to greeks.vega).
@@ -26,8 +28,8 @@ import numpy as np
 from .calendar import NY, close_dt, year_fraction_to_expiry
 from .event_vol import EventVol, event_ahead
 from .vol_forecast import VolForecast
-from .pricing import (GREEKS, OPTION_MULT, Book, Leg, LegVol, distribution_iv, expiry_stats, hv_distribution, leg_greeks,
-                      leg_sigma, net_cost, upside_shares, value_at)
+from .pricing import (GREEKS, OPTION_MULT, Book, Leg, LegVol, distribution_iv, ex_event_iv, expiry_stats, hv_distribution,
+                      leg_greeks, leg_sigma, net_cost, upside_shares, value_at, vol_basis)
 
 TABLE_ROWS = 15
 
@@ -60,7 +62,7 @@ def calculate(legs: Sequence[Leg], spot: float, now: datetime, r: float, q: floa
     """CalcResult (types.ts). ``legs`` must carry price; option legs need iv unless expired."""
     legs = list(legs)
     forecast = forecast or VolForecast.trailing(hv30)
-    hv30 = forecast.hv30
+    hv30 = hv30 if hv30 is not None else forecast.hv30
     cost = net_cost(legs)
     opts = [l for l in legs if l.kind == "option"]
     first_exp = min((l.expiry for l in opts), default=None)
@@ -85,24 +87,27 @@ def calculate(legs: Sequence[Leg], spot: float, now: datetime, r: float, q: floa
 
     strikes = np.array(sorted({l.strike for l in opts}), dtype=float)
     dense = np.unique(np.concatenate([np.linspace(lo, hi, 2001), strikes[(strikes >= lo) & (strikes <= hi)]]))
-    max_profit = max_loss = pop = ev_iv = ev_hv = ev_hv_basis = ev_hv_reason = None
+    max_profit = max_loss = pop = ev_iv = ev_hv = ev_hv_basis = ev_hv_reason = ev_vol_basis = None
     if book is not None:
         T = year_fraction_to_expiry(first_exp, now)
         front = [[l.iv for l in opts if l.expiry == first_exp and l.iv is not None] or [np.nan]]
         iv0 = float(distribution_iv(np.nan if atm_iv is None else atm_iv, front)[0])
         sig = max(iv0 + iv_shift, 1e-4)
         ahead = event_ahead(reaction, now, first_exp)
-        hv_sig, basis, _ = hv_distribution(forecast, np.array([T]), np.array([iv0]),
-                                           ahead, event.variance if event else None)
+        J = event.variance if event else None
+        hv_sig, basis, fc_vol = hv_distribution(forecast, np.array([T]), np.array([iv0]), ahead, J)
         st = expiry_stats(book, spot, np.array([T]), np.array([sig]), r - q, hv_sig)
         fin = lambda x: None if not np.isfinite(x) else float(x) * OPTION_MULT  # noqa: E731
         max_profit, max_loss = fin(st["max_profit"][0]), fin(st["max_loss"][0])
         pop, ev_iv, ev_hv = float(st["pop"][0]), fin(st["ev_iv"][0]), fin(st["ev_hv"][0])
         ev_hv_basis = basis[0]
+        days = (first_exp - now.astimezone(NY).date()).days
+        ev_vol_basis = vol_basis(basis[0], float(fc_vol[0]), days,
+                                 float(ex_event_iv(np.array([iv0]), np.array([T]), ahead, J)[0]), hv30)
         if ev_hv is None:
-            ev_hv_reason = ("No HV30: needs 30 days of price history" if hv30 is None else
-                            f"Earnings react {reaction.isoformat()}, before {first_exp.isoformat()}: "
-                            "HV30 holds no earnings move")
+            ev_hv_reason = (f"Earnings react {reaction.isoformat()}, before {first_exp.isoformat()}: "
+                            "the volatility forecast holds no earnings move" if ahead and J is None else
+                            "No volatility forecast: needs 30 days of price history")
     else:   # stock only: the P/L is linear in the price, unlimited both ways
         net = upside_shares(legs)
         y = np.array([pnl_today(np.array([0.0]))[0]])
@@ -129,7 +134,7 @@ def calculate(legs: Sequence[Leg], spot: float, now: datetime, r: float, q: floa
         "prices": prices.tolist(), "pnl_expiry": y_exp.tolist(), "pnl_eval": y_eval.tolist(),
         "pnl_today": y_today.tolist(), "breakevens": _breakevens(dense, pnl_exp(dense)),
         "max_profit": max_profit, "max_loss": max_loss, "pop": pop, "ev_iv": ev_iv, "ev_hv": ev_hv,
-        "ev_hv_basis": ev_hv_basis, "ev_hv_reason": ev_hv_reason,
+        "ev_hv_basis": ev_hv_basis, "ev_vol_basis": ev_vol_basis, "ev_hv_reason": ev_hv_reason,
         "greeks": {k: float(sum(g[k] for g in greeks)) for k in GREEKS},
         "vega_by_expiry": [{"expiry": e, "vega": v} for e, v in sorted(by_exp.items())], "table": table,
         "expiry_used": first_exp,

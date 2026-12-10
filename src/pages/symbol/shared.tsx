@@ -120,8 +120,8 @@ export const IDEA_COLUMNS: ColumnDef[] = [
   { key: "max_profit", label: "Max profit", fmt: "money", description: "Empty = unlimited" },
   { key: "max_loss", label: "Max loss", fmt: "money", description: "Empty = unlimited" },
   { key: "pop", label: "PoP", fmt: "pct", description: "Probability of profit at expiry (lognormal, IV)" },
-  { key: "ev_hv", label: "EV (HV)", fmt: "money", description: "Expected value using 30-day historical volatility, plus the implied earnings move when earnings fall before expiry (EV (HV + earnings))" },
-  { key: "edge", label: "Edge", fmt: "pct_signed", description: "EV(HV) ÷ max loss" },
+  { key: "ev_hv", label: "EV (forecast)", fmt: "money", description: "Expected value at expiry under the forecast volatility to expiry (recent realized vol blended with implied vol less its usual premium), plus the implied earnings move when earnings fall before expiry (EV (forecast + earnings)). Hover a value for the vols behind it." },
+  { key: "edge", label: "Edge", fmt: "pct_signed", description: "EV (forecast) ÷ max loss" },
   { key: "note", label: "Note", fmt: "text" },
 ];
 

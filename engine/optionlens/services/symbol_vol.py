@@ -8,6 +8,8 @@ from ..analytics import stats, surface, vol
 from ..repo import metrics as metrics_repo
 from ..repo import options as options_repo
 from . import context as ctx
+from . import vol_forecast as vol_forecast_svc
+from .errors import BadRequest
 from .symbol_options import expiry_list, parse_expiry, require_chain, source_info
 
 TENORS = vol.CM_TENORS
@@ -135,3 +137,12 @@ def vol_seasonality(symbol: str) -> dict:
     iv30 = ctx.metrics_series(sym, ["iv30"])["iv30"]
     return {"symbol": sym, "months": stats.vol_seasonality(iv30, ctx.load_bars(sym, live=False), ctx.today())}
 
+
+def vol_forecast(symbol: str, horizons: str | None = None) -> dict:
+    """VolForecast (types.ts; services/vol_forecast.term_structure) at the symbol's stored chain."""
+    try:
+        hs = vol_forecast_svc.parse_horizons(horizons)
+    except ValueError as e:
+        raise BadRequest(str(e)) from None
+    sym = ctx.normalize_symbol(symbol)
+    return vol_forecast_svc.term_structure(sym, ctx.load_chain_arrays(sym, ensure_fresh=False), hs)

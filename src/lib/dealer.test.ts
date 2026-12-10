@@ -150,6 +150,7 @@ describe("scorecard and cash-out basis texts", () => {
   it("formats rates as % and volatility ratios as ×, pooled as All symbols", () => {
     expect(scorecardRow(stat({}))).toMatchObject({ signal: "Walls hold", symbol: "All symbols", value: "80.0%", baseline: "40.0%", ci: "62.0% – 91.0%", verdict: "useful" });
     expect(scorecardRow(stat({ signal: "flip_regime", metric: "vol_ratio", symbol: "SPY", value: 2.03, baseline: 1, ci: [1.4, 2.6] }))).toMatchObject({ value: "2.03×", baseline: "1.00×", ci: "1.40× – 2.60×", symbol: "SPY" });
+    expect(scorecardRow(stat({ signal: "vol_forecast", metric: "qlike_reduction", symbol: "AAPL", value: 0.45, baseline: 0, ci: [0.3, 0.58] }))).toMatchObject({ signal: "Volatility forecast vs HV30", value: "45.0%", baseline: "0.00%", ci: "30.0% – 58.0%" });
   });
   it("sorts useful first, pooled before a symbol", () => {
     const rows = sortScorecard([stat({ verdict: "no edge" }), stat({ verdict: "useful", symbol: "SPY" }), stat({ verdict: "useful" })]);

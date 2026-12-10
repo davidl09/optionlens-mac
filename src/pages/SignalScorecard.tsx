@@ -1,5 +1,6 @@
 // My → Signal scorecard (GET /api/signals/scorecard): how the dealer-positioning signals (walls holding, flips, flows)
-// did against what followed them, one row per signal. While the signal log has no results yet: "Collecting …".
+// did against what followed them, and how the volatility forecast behind EV (forecast) did against HV30, one row per
+// signal. While there are no results yet: "Collecting …".
 import { api } from "../api/client";
 import type { ColumnDef, ReportRow, SignalScorecard } from "../api/types";
 import { useApi } from "../api/useApi";
@@ -14,7 +15,7 @@ const COLUMNS: ColumnDef[] = [
   { key: "strength", label: "Wall strength", fmt: "text" },
   { key: "resolution", label: "Data", fmt: "text", description: "5m: logged every 5 minutes · 1d: rebuilt from daily closing chains" },
   { key: "value", label: "Result", fmt: "text" },
-  { key: "baseline", label: "Chance", fmt: "text", description: "What the same test gives without the signal (control strikes, a coin flip, or the other side of the flip)" },
+  { key: "baseline", label: "Chance", fmt: "text", description: "What the same test gives without the signal (control strikes, a coin flip, the other side of the flip, or — for the volatility forecast — no improvement over HV30)" },
   { key: "ci", label: "95% interval", fmt: "text" },
   { key: "n", label: "n", fmt: "int", description: "How many times the signal could be tested" },
   { key: "verdict", label: "Verdict", fmt: "text" },
@@ -39,8 +40,8 @@ export function SignalScorecardPage() {
   return (
     <div className="stack">
       <div className="page-head"><h1 className="page-title">Signal scorecard</h1></div>
-      <Card title="How reliable are the dealer-positioning signals?"
-        subtitle="each signal against what followed it: hit rate and average move over its horizon, with the sample size">
+      <Card title="How reliable are the dealer-positioning signals and the volatility forecast?"
+        subtitle="each signal against what followed it: hit rate and average move over its horizon, with the sample size; the volatility forecast by how much lower its out-of-sample loss is than HV30's">
         <Async state={st}>{(s) => <Body s={s} />}</Async>
       </Card>
     </div>

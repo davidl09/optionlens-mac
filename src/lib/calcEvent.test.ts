@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CalcEvent, CalcLeg } from "../api/types";
-import { EV_HV_EARNINGS, earningsNote, evHvLabel, ivAfterEarnings, legIvNotes } from "./calcEvent";
+import { EV_FORECAST, EV_FORECAST_EARNINGS, earningsNote, evLabel, evTitle, ivAfterEarnings, legIvNotes, volBasisText } from "./calcEvent";
 
 const EVENT: CalcEvent = {
   earnings_date: "2026-12-02", reaction_date: "2026-12-03", implied_move_pct: 0.1278, base_iv: 0.4231, method: "post_event_pair",
@@ -39,12 +39,30 @@ describe("IVs used per leg", () => {
   });
 });
 
-describe("EV(HV) label", () => {
-  it("says HV + earnings when the engine added the implied earnings move", () => {
-    expect(evHvLabel("hv30+earnings", "EV (HV30)")).toBe("EV (HV + earnings)");
-    expect(EV_HV_EARNINGS).toBe("EV (HV + earnings)");
-    expect(evHvLabel("hv30", "EV (HV30)")).toBe("EV (HV30)");
-    expect(evHvLabel(null, "EV (HV)")).toBe("EV (HV)");
-    expect(evHvLabel(undefined, "EV (HV)")).toBe("EV (HV)");
+describe("EV (forecast) label and basis", () => {
+  it("says forecast + earnings when the engine added the implied earnings move", () => {
+    expect(evLabel("har_blend+earnings")).toBe("EV (forecast + earnings)");
+    expect(EV_FORECAST_EARNINGS).toBe("EV (forecast + earnings)");
+    expect(evLabel("har_blend")).toBe(EV_FORECAST);
+    expect(evLabel("hv30+earnings")).toBe(EV_FORECAST_EARNINGS);
+    expect(evLabel(null)).toBe("EV (forecast)");
+    expect(evLabel(undefined)).toBe("EV (forecast)");
+  });
+
+  const B = { method: "har_blend" as const, earnings: false, forecast_vol: 0.2112, horizon: 36, iv: 0.1801, hv30: 0.3312 };
+  it("writes the forecast against the implied and last 30 days' vol", () => {
+    expect(volBasisText(B)).toBe("forecast vol 21% (implied 18%, last 30 days 33%)");
+    expect(volBasisText({ ...B, earnings: true })).toBe("forecast vol 21% (implied 18%, last 30 days 33%) + earnings move");
+    expect(volBasisText({ ...B, iv: null })).toBe("forecast vol 21% (last 30 days 33%)");
+    expect(volBasisText({ ...B, method: "hv30", forecast_vol: 0.3312, iv: null })).toBe("forecast vol 33% (last 30 days 33%) · last 30 days' realized vol (no forecast fitted yet)");
+    expect(volBasisText({ ...B, method: "reversion" })).toContain("· recent realized vol reverting to its 1-year norm");
+    expect(volBasisText({ ...B, forecast_vol: null })).toBeNull();
+    expect(volBasisText(null)).toBeNull();
+  });
+
+  it("titles the EV cell with the basis and horizon", () => {
+    expect(evTitle("har_blend", B)).toBe("EV (forecast): expected P/L at expiry if the stock moves with the forecast volatility (no drift) — forecast vol 21% (implied 18%, last 30 days 33%) over 36 days");
+    expect(evTitle("har_blend+earnings", { ...B, earnings: true })).toMatch(/^EV \(forecast \+ earnings\): .* \+ earnings move over 36 days, plus the market-implied earnings move/);
+    expect(evTitle(null, null)).toBe("EV (forecast): expected P/L at expiry if the stock moves with the forecast volatility (no drift)");
   });
 });

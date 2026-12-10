@@ -157,10 +157,11 @@ Unchanged from the API contract in optionlens-mac `src/api/types.ts` (same paths
   switched off or not estimable (no post-event expiry, J ≤ 0, negative forward variance). Per leg: `iv_eval` /
   `iv_expiry` (the vol used at the eval date / at `expiry_used`, incl. the shift; null when expired then or stock),
   `iv_base` / `base_floored` (the leg's ex-event IV; calculator only) and `greeks` (the leg's position greeks);
-  `vega_by_expiry` `[{expiry, vega}]` sums to `greeks.vega`. When the reaction falls in (now, `expiry_used`], EV(HV)
-  uses total variance hv30²·T + J (T = now → `expiry_used`, zero drift; crush on or off) and `ev_hv_basis` is
-  `"hv30+earnings"` (UI "EV (HV + earnings)"), else `"hv30"`; `ev_hv` / `ev_hv_basis` are null with `ev_hv_reason`
-  when there is no estimate of J or no HV30. Theta is plain BSM at today's IV.
+  `vega_by_expiry` `[{expiry, vega}]` sums to `greeks.vega`. When the reaction falls in (now, `expiry_used`], EV
+  (forecast) uses total variance σ_f²·T + J (σ_f: the volatility forecast at the ex-event ATM IV, below; T = now →
+  `expiry_used`, zero drift; crush on or off) and `ev_hv_basis` is `"<method>+earnings"` (UI "EV (forecast +
+  earnings)"), else `"<method>"`; `ev_hv` / `ev_hv_basis` / `ev_vol_basis` are null with `ev_hv_reason` when there is
+  no estimate of J or no forecast. Theta is plain BSM at today's IV.
 - **One pricing model** (`analytics/pricing.py`: `Book`, `expiry_stats`, `distribution_iv`, `hv_distribution`): the
   calculator, the strategy screeners and trade ideas value a position identically. At `expiry_used` (the first option
   expiry) legs expiring then are intrinsic and later legs BSM at their vol model + `iv_shift` (the crush above; the
@@ -170,7 +171,36 @@ Unchanged from the API contract in optionlens-mac `src/api/types.ts` (same paths
   Single-expiry positions: exact closed forms over the payoff's kinks. Positions with later legs: PoP from the P/L's
   sign on a 201-point lognormal grid (±6σ); EV = the closed form of the expiring legs + stock − debit plus the grid
   integral of the later legs; extremes over 0, every strike, the grid and 5 × max(spot, strikes). Screener rows and
-  `TradeIdea` carry `ev_hv_basis` too; edge = `ev_hv` / max loss.
+  `TradeIdea` carry `ev_hv_basis` / `ev_vol_basis` too (screener rows also `forecast_vol`); edge = `ev_hv` / max loss.
+- **EV (forecast) and the volatility forecast** (`analytics/vol_forecast.py`, fitted by `services/vol_forecast.py`;
+  `pricing.hv_distribution` is the one place EV's volatility comes from). `ev_hv` (the key is kept) is the expected
+  P/L at `expiry_used` with zero drift and σ² = the forecast's expected average variance from now to that expiry, at
+  the ATM IV of the expiry used by EV(IV) (before `iv_shift`; ex-event √(iv² − J/T), floored at 0.25·iv, when the
+  earnings react before it), plus J/T for the earnings. Methods (`ev_vol_basis.method`, `ev_hv_basis` without the
+  suffix): `har_blend` = w·HAR + (1 − w)·(IV / ratio)² — HAR-RV (Corsi) in variance form, fitted by non-negative least
+  squares on the last 1,260 sessions of daily Garman–Klass + overnight-gap realized variance (bars without a usable
+  range: close-to-close²; earnings reaction sessions replaced by the median of the 22 before them), iterated to the
+  horizon (T·252 sessions); `ratio` = the symbol's log-median IV30 / realized vol over the next 21 sessions, shrunk
+  toward the universe's pooled ratio with weight n/21 ÷ (n/21 + 6); `w` ∈ [0, 1] minimises out-of-sample QLIKE on
+  rolling origins (every 5 sessions over the last 2 years, HAR refitted at each), shrunk toward the pooled w the same
+  way; without an IV for the horizon, HAR alone. `vrp_iv` (under 30 sessions of bars): (IV / ratio)². `reversion`
+  (30–249 sessions): the mean of L + (v0 − L)·2^(−k/15) over the horizon (v0 = the last 10 sessions' realized
+  variance, L = the median 21-session realized variance of the last year). `hv30`: no fit stored (screeners: until the
+  nightly fit; a chain opened alone is fitted on demand). `ev_vol_basis` = `{method, earnings, forecast_vol (ex-event),
+  horizon (calendar days to expiry_used), iv (the ATM IV used, ex-event), hv30}`; UI "EV (forecast)" with "forecast
+  vol 21% (implied 18%, last 30 days 33%)". `TradeIdea.vol_flag` = "edge relies on realized vol above implied" for a
+  long-vega idea with a positive edge whose forecast vol ≥ 1.25 × the implied. Fits: table `vol_forecasts` (params,
+  diagnostics, the rolling-origin losses), job `vol_forecast` after the end-of-day job (`eod` + 25 min) for every
+  symbol with a served chain, then the pooled ratio / w (medians over symbols with ≥ 3 windows, table
+  `vol_forecast_pooled`) used by the next run (before any: 1.15 / 0.5).
+- **Volatility forecast** (`GET /api/symbol/{sym}/vol-forecast?horizons=7,30,60` → `VolForecast`; calendar days,
+  default 7, 14, 30, 45, 60, 90, 180, 365; at most 20 in 1..1095, else 400): per horizon `forecast_vol` (ex-earnings),
+  `vol_with_earnings` (with J when the earnings react inside it), `har_vol`, `vrp_vol`, `weight_har`, `iv` (the
+  chain's ATM IV interpolated in total variance, ex-earnings); `method`, `asof` (the last bar fitted), `hv30`,
+  `vrp_ratio`, `har` {coef, persistence, long_run_vol}, `reversion` {current_vol, long_run_vol, half_life_days}, and
+  `diagnostics` (null without a stored fit): n, n_iv, n_origins, out-of-sample `qlike_oos` / `rmse_oos` (RMSE of vol)
+  vs `qlike_hv30_oos` / `rmse_hv30_oos` (HV30 as the forecast) and of each component, in-sample `qlike_is` /
+  `rmse_is`, the raw ratio / w and their effective windows, the priors. MCP `symbol_vol_forecast`.
 - **Structured legs** (`leg_list`, `analytics/strategies.leg_spec`): every strategy screener row and `TradeIdea`
   (the Seasonality idea included) carries its legs as the calculator takes them, `Leg[]` — option legs
   `{kind: "option", qty, right, strike, expiry}`, stock legs `{kind: "stock", qty}` (shares, ±100 per unit) — next
@@ -431,8 +461,12 @@ Unchanged from the API contract in optionlens-mac `src/api/types.ts` (same paths
     (live): sign of the 14:30 `charm_to_close` vs the 14:30 → close drift, hit rate vs 50% (material ≥ 55%,
     Wilson interval; Spearman ρ in the note). `vanna_iv` (per resolution): after the ATM IV moved ≥ 1 vol point
     between snapshots, the earlier snapshot's ±5-point vanna flow scaled to that move vs the sign of the next
-    step's return, hit rate vs 50%. Every stat also carries `hit_rate` (= value for rates), `avg_move` (mean
-    |move| over the horizon) and `horizon_minutes`.
+    step's return, hit rate vs 50%. `vol_forecast` (resolution `1d`, not from the signal log, per fitted symbol
+    and pooled): metric `qlike_reduction` = 1 − Σ QLIKE(forecast) / Σ QLIKE(HV30 as the forecast) over the stored
+    rolling origins (21-session targets), baseline 0, material ≥ 0.10, percentile interval of a bootstrap over
+    30-day windows (≥ 5 windows), `horizon_minutes` 43200. `available` is true once any snapshot is logged or any
+    forecast is fitted. Every stat also carries `hit_rate` (= value for rates), `avg_move` (mean |move| over the
+    horizon) and `horizon_minutes`.
 - **Markets** (SPEC §3 "Symbols and markets"): `SymbolRef`, `SymbolSummary` and profile peers carry `market` ("US" |
   "CA"), `exchange` ("TSX" | "TSXV" | null) and `currency` ("USD" | "CAD"); report and watchlist rows of a symbol carry
   `currency`. Universe reports take `market` (US default / CA / all; aggregates US / CA; US-only sources none, SPEC §7).

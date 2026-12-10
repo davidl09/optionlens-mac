@@ -28,8 +28,8 @@ export function IdeasTab() {
     <Async state={st}>{(t) => (
       <div className="stack">
         <div className="toolbar"><Segmented label="Strategy family" value={family} onChange={setFamily} options={FAMILIES} /></div>
-        <InfoBox>Ideas are drawn from the strategy screeners for {sym}. “Edge” = expected value under 30-day historical volatility (plus the implied move when earnings fall before expiry) ÷ max loss; “win rate” = probability of profit under implied volatility. Edge ideas need a probability of profit of at least 20%; win-rate ideas need a non-negative edge. These are model estimates, not recommendations.</InfoBox>
-        <Card title="Ranked by edge (EV under HV ÷ risk)">
+        <InfoBox>Ideas are drawn from the strategy screeners for {sym}. “Edge” = expected value under the volatility forecast to expiry (recent realized volatility projected forward, blended with implied volatility less its usual premium; plus the implied move when earnings fall before expiry) ÷ max loss — “edge relies on realized vol above implied” marks a long-volatility edge that needs the stock to keep moving more than options price in; “win rate” = probability of profit under implied volatility. Edge ideas need a probability of profit of at least 20%; win-rate ideas need a non-negative edge. These are model estimates, not recommendations.</InfoBox>
+        <Card title="Ranked by edge (EV under the vol forecast ÷ risk)">
           <DataTable stateKey="edge" columns={IDEA_COLUMNS} rows={pick(t.by_edge)} rowLink={(r) => openInCalculator(sym, r.leg_list)} renderCell={unlimitedCell} csvName={`${sym}-ideas-edge`} emptyState={family === "all" ? "No ideas: none of the strategy screeners found a candidate in the stored chain." : "No ideas in this family."} />
         </Card>
         <Card title="Ranked by win rate (PoP)">

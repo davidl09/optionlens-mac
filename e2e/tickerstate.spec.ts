@@ -45,7 +45,7 @@ test("Chart: range, interval, SMA, VWAP, volume profile and gamma chips are kept
   await expect(page.locator(".chart-summary")).toHaveAttribute("data-bars", String(4 * 64 + 47));
 
   await tab(page, "Trade ideas");
-  await expect(page.getByText("Ranked by edge (EV under HV ÷ risk)")).toBeVisible();
+  await expect(page.getByText("Ranked by edge (EV under the vol forecast ÷ risk)")).toBeVisible();
   const before = bars.length;
   await tab(page, "Chart");
   await expect(page).toHaveURL(/\/s\/AAPL\/chart\?range=5d&interval=15m$/);
@@ -162,7 +162,7 @@ test("Trade ideas: the strategy family and the tables' sort are kept per ticker"
   const errors = await mockEngine(page);
   await page.goto("/s/AAPL/ideas");
   await radio(page, "Strategy family", "Straddles").click();
-  const edge = page.locator(".card", { has: page.getByText("Ranked by edge (EV under HV ÷ risk)", { exact: true }) });
+  const edge = page.locator(".card", { has: page.getByText("Ranked by edge (EV under the vol forecast ÷ risk)", { exact: true }) });
   await expect(edge.locator("tbody tr")).toHaveCount(2);
   await edge.locator("th", { hasText: "Cost / credit" }).click();                        // sort: descending cost
   await expect(edge.locator("tbody tr").first()).toContainText("2027-02-19");

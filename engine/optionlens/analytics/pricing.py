@@ -8,6 +8,7 @@ price. ``linear_profile`` works per share (one contract = 1, stock in units of 1
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Callable, Literal, Sequence
@@ -316,6 +317,19 @@ EARNINGS_SUFFIX = "+earnings"
 EX_EVENT_FLOOR = 0.25   # an ATM IV's ex-event part is floored at this fraction of it (J larger than the IV holds)
 
 
+def ex_event_iv(iv, T, event_ahead, event_variance: float | None) -> np.ndarray:
+    """The ex-event part of an ATM IV whose horizon T holds the event (``event_ahead``): √(iv² − J/T), floored at
+    EX_EVENT_FLOOR·iv; iv unchanged where the event is not ahead or J is unknown."""
+    T = np.asarray(T, dtype=float)
+    iv = np.broadcast_to(np.asarray(iv, dtype=float), T.shape)
+    ahead = np.broadcast_to(np.asarray(event_ahead, dtype=bool), T.shape)
+    if event_variance is None:
+        return np.array(iv, dtype=float)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        ex = np.sqrt(np.maximum(iv * iv - float(event_variance) / T, (EX_EVENT_FLOOR * iv) ** 2))
+    return np.where(ahead, ex, iv)
+
+
 def hv_distribution(forecast: VolForecast, T, iv, event_ahead, event_variance: float | None
                     ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """(σ, basis, forecast_vol) of the EV (forecast) distribution to expiry_used, per row (drift 0).
@@ -323,22 +337,28 @@ def hv_distribution(forecast: VolForecast, T, iv, event_ahead, event_variance: f
     The one place EV's volatility comes from: total variance forecast.variance(T, iv_ex)·T, plus the event's J
     (event_vol.EventVol.variance: the market-implied earnings move²) when the earnings reaction falls in
     (now, expiry_used] (``event_ahead``). ``iv``: the ATM IV of each row's horizon (the IV distribution's, before
-    any iv_shift); iv_ex = its ex-event part √(iv² − J/T) (floored at EX_EVENT_FLOOR·iv) when the event is ahead,
-    so the forecast never counts the event twice. basis: the forecast's method, + "+earnings" with the event.
-    forecast_vol: √ of the forecast variance (ex-event). σ NaN / basis None = withheld: no forecast, or the event is
-    ahead and no J."""
+    any iv_shift); iv_ex = ex_event_iv, so the forecast never counts the event twice. basis: the forecast's method
+    (analytics.vol_forecast.METHODS), + "+earnings" with the event. forecast_vol: √ of the forecast variance
+    (ex-event). σ NaN / basis None = withheld: no forecast, or the event is ahead and no J."""
     T = np.asarray(T, dtype=float)
     ahead = np.broadcast_to(np.asarray(event_ahead, dtype=bool), T.shape)
-    iv = np.broadcast_to(np.asarray(iv, dtype=float), T.shape)
     J = np.nan if event_variance is None else float(event_variance)
+    var = np.asarray(forecast.variance(T, ex_event_iv(iv, T, ahead, event_variance)), dtype=float)
     with np.errstate(invalid="ignore", divide="ignore"):
-        ex = np.sqrt(np.maximum(iv * iv - J / T, (EX_EVENT_FLOOR * iv) ** 2))
-        iv_ex = np.where(ahead & np.isfinite(J), ex, iv)
-        var = np.asarray(forecast.variance(T, iv_ex), dtype=float)
         sig = np.where(ahead, np.sqrt(var + J / T), np.sqrt(var))
     ok = np.isfinite(sig)
     basis = np.where(ok, np.where(ahead, forecast.method + EARNINGS_SUFFIX, forecast.method), None).astype(object)
     return np.where(ok, sig, np.nan), basis, np.sqrt(var)
+
+
+def vol_basis(basis, forecast_vol, horizon_days, iv_ex, hv30) -> dict | None:
+    """EvVolBasis (types.ts) of one row: {method, earnings, forecast_vol, horizon (calendar days), iv (the horizon's
+    ATM IV, ex-event when the earnings are ahead), hv30}; None when EV (forecast) is withheld (basis None)."""
+    if basis is None:
+        return None
+    f = lambda x: None if x is None or not math.isfinite(x) else float(x)  # noqa: E731
+    return {"method": basis.removesuffix(EARNINGS_SUFFIX), "earnings": basis.endswith(EARNINGS_SUFFIX),
+            "forecast_vol": f(forecast_vol), "horizon": int(horizon_days), "iv": f(iv_ex), "hv30": f(hv30)}
 
 
 def expiry_stats(book: Book, spot: float, T, sigma_iv, mu: float, sigma_hv=None, n_grid: int = GRID_POINTS) -> dict:

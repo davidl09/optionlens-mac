@@ -145,6 +145,12 @@ async def volatility(sym: str = Sym):
     return await respond(symbol_vol.volatility, sym)
 
 
+@router.get("/vol-forecast")
+async def vol_forecast(sym: str = Sym, horizons: str | None = Query(None, description="calendar days, e.g. 7,30,60")):
+    """The volatility forecast behind EV (forecast): term structure, components, weights, diagnostics."""
+    return await respond(symbol_vol.vol_forecast, sym, horizons)
+
+
 @router.get("/skew")
 async def skew(sym: str = Sym, expiry: str | None = None):
     return await respond(symbol_vol.skew, sym, expiry)

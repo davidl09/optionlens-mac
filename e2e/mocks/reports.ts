@@ -18,7 +18,7 @@ const STRAT_COLS: ColumnDef[] = [
   C("symbol", "Symbol", "symbol"), C("legs", "Legs", "text"), C("dte", "DTE", "int"), C("cost", "Credit", "money"),
   C("max_profit", "Max profit", "money"), C("max_loss", "Max loss", "money"), C("breakeven", "Breakeven", "money"),
   C("return_on_risk", "Return on risk", "pct", { group: "Returns" }), C("annualized", "Annualized", "pct", { group: "Returns" }),
-  C("pop", "PoP", "pct", { group: "Probability" }), C("ev_iv", "EV (IV)", "money", { group: "Probability" }), C("ev_hv", "EV (HV)", "money", { group: "Probability" }),
+  C("pop", "PoP", "pct", { group: "Probability" }), C("ev_iv", "EV (IV)", "money", { group: "Probability" }), C("ev_hv", "EV (forecast)", "money", { group: "Probability" }),
   C("net_delta", "Net Δ", "num2", { group: "Greeks", default_hidden: true }), C("theta", "Θ", "num2", { group: "Greeks", default_hidden: true }),
   C("iv", "IV", "vol"), C("iv_rank", "IV rank", "pct"), C("earnings_before_expiry", "Earnings < exp", "bool"),
 ];

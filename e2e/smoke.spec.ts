@@ -60,7 +60,7 @@ const PAGES: [string, string | RegExp][] = [
   ["/watchlists", "Earnings plays"],
   ["/portfolio", "Positions"],
   ["/alerts", "Your alerts"],
-  ["/signals", "How reliable are the dealer-positioning signals?"],
+  ["/signals", "How reliable are the dealer-positioning signals and the volatility forecast?"],
   ["/status", "Job runs"],
   ["/about", "Not available (no free source)"],
   ["/settings", "available in the OptionLens desktop app"],
@@ -330,13 +330,19 @@ test("screenshots: dashboard, summary (dark + light), smallest window", async ({
   clean(p);
 });
 
-test("trade ideas: an EV(HV) that includes the implied earnings move says so on hover", async ({ page }) => {
+test("trade ideas: EV (forecast) says its vols on hover, with the earnings move when added; a long-vol edge on a high forecast is flagged", async ({ page }) => {
   const p = await setup(page);
   await page.goto("/s/AAPL/ideas");
   const edge = page.locator(".card", { hasText: "Ranked by edge" });
+  await expect(edge.getByRole("button", { name: "EV (forecast)", exact: true })).toBeVisible();
+  await expect(edge.getByRole("columnheader", { name: /EV \(HV\)/ })).toHaveCount(0);
   const row = edge.locator("tr", { hasText: "+1 C 230 / +1 P 230 2027-02-19" });
-  await expect(row.locator('[title^="EV (HV + earnings): HV30 plus the market-implied earnings move"]')).toHaveText("$64.50");
-  await expect(edge.locator("tr", { hasText: "2026-12-18" }).first().locator('[title^="EV (HV + earnings)"]')).toHaveCount(0);
+  await expect(row.locator('[title^="EV (forecast + earnings): "]')).toHaveText("$64.50");
+  await expect(row.locator('[title*="forecast vol 20% (implied 19%, last 30 days 33%) + earnings move over 91 days"]')).toHaveCount(1);
+  const dec = edge.locator("tr", { hasText: "+1 C 230 / +1 P 230 2026-12-18" });
+  await expect(dec.locator('[title^="EV (forecast): "]')).toHaveAttribute("title", /forecast vol 27% \(implied 18%, last 30 days 33%\) over 28 days/);
+  await expect(dec.getByTestId("vol-flag")).toHaveText("edge relies on realized vol above implied");
+  await expect(edge.locator("tr", { hasText: "-1 P 220 / +1 P 215" }).getByTestId("vol-flag")).toHaveCount(0);
   clean(p);
 });
 

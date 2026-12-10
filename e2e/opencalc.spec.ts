@@ -28,7 +28,7 @@ test("a trade idea opens in the calculator, replacing the legs; Undo restores th
   const before = await legs(page);
 
   await page.getByRole("navigation", { name: "AAPL sections" }).getByRole("link", { name: "Trade ideas" }).click();
-  const row = ideaRow(page, "Ranked by edge (EV under HV ÷ risk)", "-1 P 220 / +1 P 215 2026-12-18");
+  const row = ideaRow(page, "Ranked by edge (EV under the vol forecast ÷ risk)", "-1 P 220 / +1 P 215 2026-12-18");
   await expect(row).toHaveClass(/clickable/);
   await expect(row).toHaveAttribute("title", "Open in calculator");
   await row.click();
@@ -47,7 +47,7 @@ test("a trade idea opens in the calculator, replacing the legs; Undo restores th
   // a stock idea: the seasonality row hands over +100 shares; back does not hand it over again
   await page.goBack();
   await expect(page).toHaveURL(/\/s\/AAPL\/ideas$/);
-  await ideaRow(page, "Ranked by edge (EV under HV ÷ risk)", "December seasonality").click();
+  await ideaRow(page, "Ranked by edge (EV under the vol forecast ÷ risk)", "December seasonality").click();
   await expect(legRows(page)).toHaveCount(1);
   expect(await legs(page)).toEqual(["+100 stock"]);
   await page.goBack();

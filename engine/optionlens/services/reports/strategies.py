@@ -37,10 +37,14 @@ BASE_COLS = (
         Col("pop", "PoP", "pct", description="Probability of profit at expiry (lognormal, ATM IV, drift r − q)"),
         Col("prob_max_profit", "Prob max profit", "pct", default_hidden=True),
         Col("ev_iv", "EV (IV)", "money", description="Expected P/L at expiry under the IV distribution"),
-        Col("ev_hv", "EV (HV)", "money", description="Expected P/L at expiry under HV30, zero drift; when earnings "
-            "react before expiry, HV30 plus the market-implied earnings move (EV (HV + earnings))"),
-        Col("ev_hv_basis", "EV (HV) basis", "badge", default_hidden=True,
-            description="hv30, or hv30+earnings: HV30 plus the market-implied earnings move"),
+        Col("ev_hv", "EV (forecast)", "money", description="Expected P/L at expiry under the volatility forecast to "
+            "expiry (HAR-RV blended with VRP-corrected IV), zero drift; when earnings react before expiry, plus the "
+            "market-implied earnings move (EV (forecast + earnings))"),
+        Col("forecast_vol", "Forecast vol", "vol", description="The volatility EV (forecast) uses to expiry "
+            "(ex-earnings); compare IV and HV30"),
+        Col("ev_hv_basis", "EV (forecast) basis", "badge", default_hidden=True,
+            description="The forecast method: har_blend, vrp_iv, reversion or hv30 (no fit yet); +earnings: plus the "
+                        "market-implied earnings move"),
     )),
     *group(G_GREEKS, (
         Col("delta", "Net delta", "num2", description="Share-equivalents"),

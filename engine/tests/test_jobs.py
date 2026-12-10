@@ -79,7 +79,7 @@ def test_all_spec_jobs_defined():
     spec = {"universe", "prices_backfill", "prices_refresh", "earnings", "earnings_backfill", "earnings_ca",
             "earnings_backfill_ca",
             "dividends", "dividends_history", "dividends_ca", "vix", "rates", "rates_cad", "universe_ca", "sweep", "sweep_final",
-            "sweep_fill", "eod", "prune", "splits", "extended_quotes", "signal_log", "signal_nightly"}
+            "sweep_fill", "eod", "prune", "splits", "extended_quotes", "signal_log", "signal_nightly", "vol_forecast"}
     # services.alerts.install() may add its own digest job when it has been imported by other tests
     assert set(scheduler.JOBS) - {"digest_morning"} == spec
     # no CBOE collection; eod after the bridge's pushes

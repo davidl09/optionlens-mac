@@ -405,7 +405,7 @@ def test_rank_trade_ideas(ca):
     for i in ideas["by_edge"][:-1]:
         assert i["edge"] == pytest.approx(i["ev_hv"] / i["max_loss"])
         assert set(i) == {"strategy", "label", "family", "legs", "leg_list", "expiry", "cost", "max_profit", "max_loss",
-                          "pop", "ev_hv", "ev_hv_basis", "edge", "note"}
+                          "pop", "ev_hv", "ev_hv_basis", "ev_vol_basis", "edge", "vol_flag", "note"}
     pops = [i["pop"] for i in ideas["by_win_rate"][:-1]]
     assert pops == sorted(pops, reverse=True)
     assert ideas["by_edge"][-1]["family"] == "seasonality" and ideas["by_edge"][-1]["pop"] == 0.7

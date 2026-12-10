@@ -105,7 +105,7 @@ test("live re-pricing is throttled to ≤ 2 requests per second", async ({ page 
   expect(burst.length).toBeLessThanOrEqual(4);
 });
 
-test("earnings inside the position: the IV-crush note and toggle, the IVs used, per-expiry vega, EV (HV + earnings)", async ({ page }) => {
+test("earnings inside the position: the IV-crush note and toggle, the IVs used, per-expiry vega, EV (forecast + earnings)", async ({ page }) => {
   const live = await setup(page);
   live.serve(sse("status", STATUS.closed));
   const sent = calcRequests(page);
@@ -119,16 +119,19 @@ test("earnings inside the position: the IV-crush note and toggle, the IVs used, 
   await expect(page.locator(".legs-table tbody tr").nth(0).locator(".leg-iv-used")).toHaveCount(0);   // the front leg keeps its IV
   await expect(stat(page, "Vega by expiry")).toContainText("2027-01-15");
   await expect(stat(page, "Vega by expiry")).toContainText("2027-02-19");
-  await expect(stat(page, "EV (HV30)")).toHaveText(/\$/);                          // the front expiry is before the report
+  await expect(stat(page, "EV (forecast)")).toHaveText(/\$/);                      // the front expiry is before the report
+  await expect(stat(page, "EV (forecast)")).toContainText("forecast vol 21% (implied 18%, last 30 days 33%)");
+  await expect(page.locator('.stat[title^="EV (forecast): "]')).toHaveAttribute("title", /^EV \(forecast\): expected P\/L at expiry .* over 36 days$/);
   // the toggle: legs keep their IV through the report
   await page.getByLabel("Model earnings IV crush").uncheck();
   await expect(note).toContainText("IV crush off");
   await expect.poll(() => sent.at(-1)?.earnings_crush).toBe(false);
   await expect(page.locator(".leg-iv-used")).toHaveCount(0);
-  // only the Feb leg: the report falls before its expiry, so EV(HV) is HV30 plus the implied earnings move
+  // only the Feb leg: the report falls before its expiry, so EV is the forecast plus the implied earnings move
   await page.getByRole("button", { name: "Remove leg" }).nth(0).click();
-  await expect(stat(page, "EV (HV + earnings)")).toHaveText(/\$/);
-  await expect(stat(page, "EV (HV30)")).toHaveCount(0);
+  await expect(stat(page, "EV (forecast + earnings)")).toHaveText(/\$/);
+  await expect(stat(page, "EV (forecast + earnings)")).toContainText("+ earnings move");
+  await expect(stat(page, "EV (forecast)")).toHaveCount(0);
   expect(live.errors).toEqual([]);
 });
 

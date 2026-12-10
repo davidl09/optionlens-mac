@@ -22,6 +22,7 @@ SEED = 7
 MATERIAL_HOLD = 0.10   # wall hold rate: ≥ 10 points over the controls' rate
 MATERIAL_HIT = 0.05    # hit rates: ≥ 55% (null 50%)
 MATERIAL_RATIO = 0.25  # volatility ratio: ≥ 1.25 (null 1)
+MATERIAL_LOSS = 0.10   # forecast loss: ≥ 10% lower than the baseline forecast's (null 0)
 VERDICTS = ("useful", "weak", "no edge", "insufficient data")
 
 
@@ -119,3 +120,27 @@ def vol_ratio(moves, below, cluster, material: float = MATERIAL_RATIO) -> dict:
     enough = min(nb, na) >= MIN_N and len(ids) >= MIN_CLUSTERS
     return {**out, "value": ratio, "ci": ci,
             "verdict": verdict(n, ratio - 1, None if ci is None else ci[0] - 1, material, enough)}
+
+
+def loss_reduction(loss, base, cluster, material: float = MATERIAL_LOSS) -> dict:
+    """How much lower a forecast's mean loss is than a baseline forecast's on the same targets: 1 − Σloss / Σbase
+    (null 0; > 0 = the forecast is better), with a 95% percentile interval from a cluster bootstrap over ``cluster``
+    (targets that overlap in time are not independent: one cluster per non-overlapping window). Pairs with a
+    non-finite loss are left out; MIN_CLUSTERS clusters needed."""
+    x, b = np.asarray(loss, dtype=float), np.asarray(base, dtype=float)
+    use = np.isfinite(x) & np.isfinite(b)
+    x, b = x[use], b[use]
+    ids, inv = np.unique(np.asarray(cluster)[use], return_inverse=True)
+    n = len(x)
+    out = {"value": None, "baseline": 0.0, "n": n, "ci": None, "clusters": len(ids), "verdict": "insufficient data"}
+    if n == 0 or b.sum() <= 0:
+        return out
+    value = float(1.0 - x.sum() / b.sum())
+    sx, sb = np.bincount(inv, weights=x, minlength=len(ids)), np.bincount(inv, weights=b, minlength=len(ids))
+    idx = np.random.default_rng(SEED).integers(0, len(ids), (BOOTSTRAP, len(ids)))
+    with np.errstate(divide="ignore", invalid="ignore"):
+        boot = 1.0 - sx[idx].sum(axis=1) / sb[idx].sum(axis=1)
+    boot = boot[np.isfinite(boot)]
+    ci = (float(np.percentile(boot, 2.5)), float(np.percentile(boot, 97.5))) if len(boot) else None
+    return {**out, "value": value, "ci": ci,
+            "verdict": verdict(n, value, None if ci is None else ci[0], material, len(ids) >= MIN_CLUSTERS)}

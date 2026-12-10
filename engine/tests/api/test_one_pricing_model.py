@@ -22,6 +22,7 @@ from scipy import integrate, stats
 from optionlens.analytics import bs, strategies as st
 from optionlens.analytics.calendar import NY, close_dt, year_fraction_to_expiry
 from optionlens.analytics.chain import ChainArrays
+from optionlens.analytics.vol_forecast import HAR_BLEND, VolForecast
 from optionlens.services import calc as calc_service, context
 
 # --------------------------------------------------------------------------- NTSK-like chain
@@ -138,9 +139,31 @@ def test_without_an_estimate_ev_hv_is_withheld_in_both(client, monkeypatch):
     row = _calendar_row(flat)
     out = _calc(client, flat, row)
     assert row["ev_hv"] is None and row["ev_hv_basis"] is None
-    assert out["ev_hv"] is None and out["ev_hv_basis"] is None and "HV30 holds no earnings move" in out["ev_hv_reason"]
+    assert out["ev_hv"] is None and out["ev_hv_basis"] is None and "holds no earnings move" in out["ev_hv_reason"]
     for k in ("max_profit", "max_loss", "ev_iv"):
         assert round(out[k], 2) == round(row[k], 2), k
+
+
+def test_a_fitted_forecast_agrees_to_the_cent_through_earnings(client, monkeypatch):
+    """EV (forecast): a fitted HAR / VRP-IV blend in place of HV30, the earnings J on top of the ex-event forecast."""
+    fc = VolForecast(HAR_BLEND, HV30, coef=(2e-5, 0.3, 0.4, 0.2), recent=tuple([0.5 ** 2 / 252] * 22), weight=0.4,
+                     ratio=1.2)
+    ca = replace(ntsk_chain(), vol_forecast=fc)
+    monkeypatch.setattr(calc_service.ctx, "load_chain_arrays", lambda sym, ensure_fresh=True: ca)
+    monkeypatch.setattr(calc_service, "now_ny", lambda: NOW)
+    row = _calendar_row(ca)
+    out = _calc(client, ca, row)
+    for k in ("max_profit", "max_loss", "ev_iv", "ev_hv"):
+        assert round(out[k], 2) == round(row[k], 2), k
+    assert out["ev_hv_basis"] == row["ev_hv_basis"] == "har_blend+earnings"
+    assert out["ev_vol_basis"] == row["ev_vol_basis"] and row["ev_vol_basis"]["earnings"] is True
+    # the forecast vol is the blend at the ex-event ATM IV of the front expiry
+    T = year_fraction_to_expiry(FRONT, NOW)
+    assert row["ev_vol_basis"]["iv"] == pytest.approx(BASE, abs=0.01)
+    want = fc.variance(np.array([T]), np.array([row["ev_vol_basis"]["iv"]]))[0]
+    assert row["forecast_vol"] == pytest.approx(math.sqrt(want))
+    trailing = _calendar_row(ntsk_chain())
+    assert trailing["ev_hv"] != pytest.approx(row["ev_hv"], abs=1.0)     # the forecast matters
 
 
 # --------------------------------------------------------------------------- golden: no earnings → unchanged
@@ -150,7 +173,8 @@ GOLDEN = Path(__file__).resolve().parents[1] / "fixtures" / "golden_screeners_AA
 # (was the debit) — with it return on risk.
 GOLDEN_CHANGED = {"calendar-calls": {"ev_iv", "ev_hv", "max_loss", "return_on_risk", "annualized_return"},
                   "calendar-puts": {"ev_iv", "ev_hv", "max_loss", "return_on_risk", "annualized_return"}}
-GOLDEN_NEW = {"ev_hv_basis", "leg_list"}   # leg_list: the legs text as data (analytics.strategies.leg_spec)
+GOLDEN_NEW = {"ev_hv_basis", "leg_list",   # leg_list: the legs text as data (analytics.strategies.leg_spec)
+              "forecast_vol", "ev_vol_basis", "vol_flag"}   # EV (forecast): its volatility basis, the idea flag
 
 
 def _summary(rows: list[dict]) -> dict:
@@ -171,7 +195,9 @@ def _summary(rows: list[dict]) -> dict:
 
 
 def test_screeners_without_earnings_are_unchanged(client):
-    ca = replace(context.load_chain_arrays("AAPL", ensure_fresh=False), next_earnings=None, next_reaction=None)
+    # vol_forecast=None: EV on trailing HV30 as recorded (EV (forecast) of the fitted model: tests/api/test_vol_forecast_api.py)
+    ca = replace(context.load_chain_arrays("AAPL", ensure_fresh=False), next_earnings=None, next_reaction=None,
+                 vol_forecast=None)
     got = {}
     for sid in st.SCREENER_IDS:
         for pricing in ("natural", "mid"):

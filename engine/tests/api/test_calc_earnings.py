@@ -137,8 +137,9 @@ def test_aapl_fixture_event_through_the_route(client):
     assert out["event"]["reaction_date"] == "2027-01-29" and out["event"]["earnings_date"] == "2027-01-28"
     assert isinstance(out["event"]["applied"], bool)
     if out["event"]["implied_move_pct"] is not None:
-        assert out["ev_hv"] is not None and out["ev_hv_basis"] == "hv30+earnings" and out["ev_hv_reason"] is None
+        assert out["ev_hv"] is not None and out["ev_hv_basis"] == "har_blend+earnings" and out["ev_hv_reason"] is None
+        assert out["ev_vol_basis"]["method"] == "har_blend" and out["ev_vol_basis"]["earnings"] is True
     else:
         assert out["ev_hv"] is None and "2027-01-29" in out["ev_hv_reason"]
     dec = client.post("/api/calc/strategy", json={"symbol": "AAPL", "legs": [{**feb, "expiry": "2026-12-18"}]}).json()
-    assert dec["event"] is None and dec["ev_hv"] is not None and dec["ev_hv_basis"] == "hv30"
+    assert dec["event"] is None and dec["ev_hv"] is not None and dec["ev_hv_basis"] == "har_blend"

@@ -359,8 +359,8 @@ def test_gex_cashout_clock_history_and_scorecard(client, gex_now):
     sc = get(client, "/api/signals/scorecard")
     assert sc["available"] and sc["snapshots"] == {"live": 1, "backfill": 1} and sc["min_n"] == 20
     assert sc["period"] == {"from": "2026-11-18", "to": "2026-11-19"}
-    assert {x["signal"] for x in sc["signals"]} == {"wall_hold", "flip_regime", "charm_drift", "vanna_iv"}
-    assert all(x["verdict"] == "insufficient data" for x in sc["signals"])
+    assert {x["signal"] for x in sc["signals"]} - {"vol_forecast"} == {"wall_hold", "flip_regime", "charm_drift", "vanna_iv"}
+    assert all(x["verdict"] == "insufficient data" for x in sc["signals"] if x["signal"] != "vol_forecast")
     get(client, "/api/signals/scorecard?sign_model=smart", 422)
 
 

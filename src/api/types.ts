@@ -482,8 +482,8 @@ export interface GexHistory {
 /** GET /api/signals/scorecard: each signal judged against chance (docs/INTEGRATION.md §5 "Signal scorecard"). */
 export type SignalVerdict = "useful" | "weak" | "no edge" | "insufficient data";
 export interface SignalStat {
-  signal: "wall_hold" | "flip_regime" | "charm_drift" | "vanna_iv";
-  metric: "hold_rate" | "vol_ratio" | "hit_rate";
+  signal: "wall_hold" | "flip_regime" | "charm_drift" | "vanna_iv" | "vol_forecast";
+  metric: "hold_rate" | "vol_ratio" | "hit_rate" | "qlike_reduction";  // qlike_reduction: 1 − QLIKE / QLIKE(HV30)
   symbol: string | null;                                   // null = pooled over every logged symbol
   strength_bucket: "strong" | "moderate" | "weak" | null;  // wall_hold only
   resolution: "5m" | "1d" | "mixed";                       // snapshot cadence the stat is built from
@@ -495,7 +495,7 @@ export interface SignalStat {
   horizon_minutes: number;    // 0 for walls (rest of the session)
 }
 export interface SignalScorecard {
-  available: boolean; reason: string | null;   // available: any snapshot is logged
+  available: boolean; reason: string | null;   // available: any snapshot is logged or any volatility forecast fitted
   expiries_filter: "near" | "week" | "all"; sign_model: GexSignModel;
   min_n: number;                               // below it: "insufficient data"
   period: { from: ISODate; to: ISODate } | null;
@@ -524,6 +524,25 @@ export interface Volatility {
   parkinson20: number | null;
   history: { date: ISODate; iv30: number | null; iv60: number | null; iv90: number | null; hv10: number | null; hv20: number | null; hv60: number | null }[];  // hv back 10y, iv from collection start
   risk_premium: { date: ISODate; iv30: number | null; hv20: number | null; realized_fwd21: number | null }[];
+}
+/** GET /api/symbol/{sym}/vol-forecast?horizons=7,30,60: the volatility forecast behind EV (forecast). Per calendar-day
+ *  horizon: forecast vol (ex-earnings), its HAR and VRP-IV components and the weight on HAR, the chain's ATM IV of the
+ *  horizon (ex-earnings when they react inside it; vol_with_earnings adds the implied move back). diagnostics: the
+ *  nightly fit's out-of-sample QLIKE / RMSE (vol) on rolling origins against HV30 as the forecast; null without a fit. */
+export interface VolForecast {
+  symbol: string; method: VolMethod; asof: ISODate | null; fitted_at: ISODateTime | null; hv30: number | null;
+  weight_har: number | null; vrp_ratio: number | null;
+  har: { coef: number[]; persistence: number | null; long_run_vol: number | null } | null;
+  reversion: { current_vol: number | null; long_run_vol: number | null; half_life_days: number } | null;
+  points: { days: number; forecast_vol: number | null; vol_with_earnings: number | null; earnings: boolean;
+    har_vol: number | null; vrp_vol: number | null; iv: number | null; weight_har: number | null }[];
+  diagnostics: {
+    n: number; n_iv: number; n_origins: number;
+    qlike_oos: number | null; qlike_hv30_oos: number | null; rmse_oos: number | null; rmse_hv30_oos: number | null;
+    qlike_har_oos: number | null; qlike_vrp_oos: number | null; qlike_is: number | null; rmse_is: number | null;
+    ratio_raw: number | null; ratio_n_eff: number; weight_raw: number | null; weight_n_eff: number;
+    prior_ratio: number; prior_weight: number;
+  } | null;
 }
 export interface Skew {
   symbol: string; expiry: ISODate; dte: number; spot: number; expiries: ExpiryInfo[];
@@ -627,15 +646,26 @@ export interface StraddleInfo {
 }
 
 // ---------------- trade ideas ----------------
-/** EV(HV) distribution: HV30 (zero drift), or HV30 plus the market-implied earnings variance when the earnings reaction
- *  falls before the expiry the P/L is taken at ("EV (HV + earnings)"). */
-export type EvHvBasis = "hv30" | "hv30+earnings";
+/** The volatility forecast EV (forecast) uses (engine analytics/vol_forecast.py): a HAR-RV / VRP-corrected-IV blend,
+ *  VRP-corrected IV alone, mean reversion of realized vol (little history), or trailing HV30 (no fit). */
+export type VolMethod = "har_blend" | "vrp_iv" | "reversion" | "hv30";
+/** EV (forecast) distribution (zero drift): the forecast vol to the expiry the P/L is taken at, plus the market-implied
+ *  earnings variance when the earnings reaction falls before it ("+earnings": "EV (forecast + earnings)"). */
+export type EvHvBasis = VolMethod | `${VolMethod}+earnings`;
+/** The volatility basis of EV (forecast): the forecast vol (ex-earnings) over `horizon` calendar days, the ATM implied
+ *  vol of that horizon (ex-earnings when `earnings`) and trailing HV30, for "forecast vol 21% (implied 18%, last 30
+ *  days 33%)". */
+export interface EvVolBasis {
+  method: VolMethod; earnings: boolean; forecast_vol: number | null; horizon: number; iv: number | null; hv30: number | null;
+}
 export interface TradeIdea {
   strategy: string; label: string; family: "vertical" | "condor_fly" | "single" | "straddle" | "calendar" | "seasonality";
   legs: string; expiry: ISODate | null; cost: number | null; max_profit: number | null; max_loss: number | null;
   leg_list: Leg[];                 // the legs as the calculator takes them (no price: the live mid applies)
-  pop: number | null; ev_hv: number | null; edge: number | null; // ev_hv / max_loss
-  ev_hv_basis: EvHvBasis | null;   // the EV(HV) distribution; null when ev_hv is null
+  pop: number | null; ev_hv: number | null; edge: number | null; // ev_hv: EV (forecast); edge = ev_hv / max_loss
+  ev_hv_basis: EvHvBasis | null;   // the EV (forecast) distribution; null when ev_hv is null
+  ev_vol_basis: EvVolBasis | null; // its volatility basis; null when ev_hv is null
+  vol_flag: string | null;         // "edge relies on realized vol above implied": a long-vol edge on forecast ≥ 1.25 × implied
   note: string | null;
 }
 export interface TradeIdeas { symbol: string; by_edge: TradeIdea[]; by_win_rate: TradeIdea[] }
@@ -706,8 +736,9 @@ export interface CalcResult {
   breakevens: number[];            // at expiry curve
   max_profit: number | null; max_loss: number | null;  // null = unlimited
   pop: number | null; ev_iv: number | null; ev_hv: number | null;
-  ev_hv_basis: EvHvBasis | null;   // the EV(HV) distribution; null when ev_hv is null
-  ev_hv_reason: string | null;     // why ev_hv is null (earnings before expiry_used and no implied move estimated; no HV30)
+  ev_hv_basis: EvHvBasis | null;   // the EV (forecast) distribution (ev_hv = EV (forecast)); null when ev_hv is null
+  ev_vol_basis: EvVolBasis | null; // its volatility basis; null when ev_hv is null
+  ev_hv_reason: string | null;     // why ev_hv is null (earnings before expiry_used and no implied move estimated; no price history)
   greeks: CalcGreeks;              // position totals
   vega_by_expiry: { expiry: ISODate; vega: number }[];   // Σ leg vega per option expiry (sums to greeks.vega)
   event: CalcEvent | null;

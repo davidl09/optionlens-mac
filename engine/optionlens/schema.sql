@@ -346,3 +346,16 @@ CREATE TABLE IF NOT EXISTS gex_views (symbol VARCHAR PRIMARY KEY, viewed_at TIME
 CREATE TABLE IF NOT EXISTS gex_basis (
     day DATE NOT NULL, symbol VARCHAR NOT NULL, osi VARCHAR NOT NULL, price DOUBLE NOT NULL, fetched_at TIMESTAMP NOT NULL
 );
+-- Fitted volatility forecasts (analytics/vol_forecast.py, services/vol_forecast.py): one row per symbol, refitted
+-- nightly after the end-of-day job and on demand for a symbol opened without one. bar_date = the last bar the fit used.
+-- params: VolForecast.params(); diagnostics: n, method, in/out-of-sample QLIKE and RMSE vs HV30-as-forecast; origins,
+-- loss, loss_hv30: the rolling-origin out-of-sample QLIKE losses (the signal scorecard's vol_forecast stat).
+CREATE TABLE IF NOT EXISTS vol_forecasts (
+    symbol VARCHAR PRIMARY KEY, bar_date DATE, fitted_at TIMESTAMP NOT NULL, method VARCHAR NOT NULL,
+    params JSON NOT NULL, diagnostics JSON NOT NULL, origins JSON, loss JSON, loss_hv30 JSON
+);
+-- The universe's pooled values the per-symbol estimates shrink toward (single row, id = 1).
+CREATE TABLE IF NOT EXISTS vol_forecast_pooled (
+    id INTEGER PRIMARY KEY, ratio DOUBLE NOT NULL, weight DOUBLE NOT NULL, n_symbols INTEGER NOT NULL,
+    fitted_at TIMESTAMP NOT NULL
+);

@@ -91,6 +91,7 @@ export function cashoutBasisText(b: GexCashout["basis"]): string {
 const VERDICT_ORDER: Record<SignalVerdict, number> = { useful: 0, weak: 1, "no edge": 2, "insufficient data": 3 };
 const SIGNAL_LABEL: Record<SignalStat["signal"], string> = {
   wall_hold: "Walls hold", flip_regime: "Bigger moves below the flip", charm_drift: "Charm flow → late-day drift", vanna_iv: "Vanna flow after IV moves",
+  vol_forecast: "Volatility forecast vs HV30",
 };
 
 /** A scorecard row for the table: value / chance / interval formatted per metric (a rate as %, a volatility ratio as ×). */

@@ -207,7 +207,9 @@ CURATED: dict[str, Curated] = {
         "market_signals_scorecard", "Each logged dealer-positioning signal judged against chance, per symbol and pooled: "
         "wall_hold (hold rate of first wall tests by strength bucket vs control strikes 1-2 steps away), flip_regime "
         "(mean |return| below / above the logged flip, session bootstrap CI), charm_drift (sign of the 14:30 charm "
-        "flow vs the 14:30→close drift), vanna_iv (vanna flow implied by an ATM IV move vs the next return). Each: "
+        "flow vs the 14:30→close drift), vanna_iv (vanna flow implied by an ATM IV move vs the next return), "
+        "vol_forecast (the fitted volatility forecast's out-of-sample QLIKE reduction vs HV30 as the forecast, "
+        "per symbol and pooled; value 0 = no better than HV30). Each: "
         "value, baseline, n, 95% ci, verdict useful | weak | no edge | insufficient data (n < min_n), note. "
         "expiries near | week | all, sign_model."),
     "GET /api/market/events": Curated(
@@ -254,6 +256,14 @@ CURATED: dict[str, Curated] = {
                                                "questrade = its current dividend; `discrepancy` = the sources differ "
                                                "by > $0.01; `unavailable` = why a history is missing) and "
                                                f"dividend-capture results. {U_FRAC}"),
+    "GET /api/symbol/{sym}/vol-forecast": Curated(
+        "symbol_vol_forecast", "The volatility forecast behind EV (forecast), per calendar-day horizon (horizons = "
+        "comma list, default 7..365): forecast_vol (expected average vol to the horizon, ex-earnings; "
+        "vol_with_earnings adds the market-implied earnings move when they react inside it), its parts har_vol "
+        "(HAR-RV on daily range-based realized variance) and vrp_vol (the horizon's ATM IV over the symbol's "
+        "IV / realized ratio) with weight_har, the IV and HV30. method har_blend | vrp_iv | reversion (little "
+        "history) | hv30 (no fit). diagnostics: out-of-sample QLIKE / RMSE (vol) of the forecast vs HV30 as the "
+        f"forecast on rolling 21-session origins. {U_FRAC}"),
     "GET /api/symbol/{sym}/seasonality": Curated("symbol_seasonality", f"Monthly / weekday return seasonality. {U_FRAC}"),
     "GET /api/symbol/{sym}/events": Curated("symbol_events", "Upcoming and past events: earnings, ex-dividend dates, "
                                             "option expiries."),
@@ -262,8 +272,13 @@ CURATED: dict[str, Curated] = {
     "GET /api/symbol/{sym}/ideas": Curated("symbol_ideas", "Screened trade ideas (verticals, condors, straddles, "
                                            "calendars...) ranked by edge (ev_hv / max loss) and by win rate: cost / "
                                            "max profit / max loss / ev_hv in $ per position, probability of profit "
-                                           "(fraction). Priced exactly as calc_strategy (earnings IV crush included); "
-                                           "ev_hv_basis hv30, or hv30+earnings when the earnings react before expiry."),
+                                           "(fraction). Priced exactly as calc_strategy (earnings IV crush included). "
+                                           "ev_hv = EV (forecast): the expected P/L under the symbol's volatility "
+                                           "forecast (see symbol_vol_forecast), ev_hv_basis the method (+earnings when "
+                                           "the earnings react before expiry), ev_vol_basis {method, earnings, "
+                                           "forecast_vol, horizon days, iv, hv30} (vols as fractions); vol_flag = 'edge "
+                                           "relies on realized vol above implied' for a long-vol edge on a forecast "
+                                           "≥ 1.25 × implied."),
     "GET /api/symbol/{sym}/fundamentals": Curated("symbol_fundamentals", "Key stats and income / balance / cash-flow / "
                                                   "ratio tables (annual or quarterly), values as reported (text). US "
                                                   "listings only: for Canadian ones `unavailable` says so."),
@@ -289,9 +304,12 @@ CURATED: dict[str, Curated] = {
                                        "iv_spot; a price that gives none: 422 code no_iv with leg and reason)). "
                                        "Returns cost ($, + debit / - credit), P&L curves at expiry / eval date / today "
                                        "($ per position), breakevens, max profit / loss (null = unlimited), pop, "
-                                       "ev_iv / ev_hv ($; when earnings react before the first expiry ev_hv uses HV30 "
-                                       "plus the market-implied earnings move, ev_hv_basis hv30+earnings, else hv30; "
-                                       "null with ev_hv_reason when no move can be estimated), position greeks ($ per 1 move/day/vol point), vega_by_expiry and "
+                                       "ev_iv / ev_hv ($; ev_hv = EV (forecast): under the symbol's volatility "
+                                       "forecast to the first expiry (symbol_vol_forecast), plus the market-implied "
+                                       "earnings move when the earnings react before it; ev_hv_basis = the method "
+                                       "har_blend|vrp_iv|reversion|hv30, + '+earnings'; ev_vol_basis {method, "
+                                       "earnings, forecast_vol, horizon, iv, hv30}; null with ev_hv_reason when no "
+                                       "move can be estimated), position greeks ($ per 1 move/day/vol point), vega_by_expiry and "
                                        "per-leg greeks. Earnings inside the position: the event variance is estimated "
                                        "from the ATM term structure and legs are valued through the IV crush (each "
                                        "leg's IV drops to its ex-earnings base after the reaction session); event = "

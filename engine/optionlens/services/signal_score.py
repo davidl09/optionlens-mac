@@ -13,6 +13,9 @@ Scorecard signals (one expiry set and sign model; per symbol and pooled over sym
 - vanna_iv (per resolution): after the ATM IV moved ≥ IV_EVENT_PTS between two snapshots, the hedge flow the earlier
   snapshot's vanna flow implies for that change (its ±5-point flow scaled to the change) against the sign of the next
   step's return; hit rate against a coin flip.
+- vol_forecast (not from the signal log; independent of the expiry set and sign model): each fitted symbol's
+  out-of-sample volatility forecast (services/vol_forecast.py) against HV30 as the forecast on the same rolling
+  origins: 1 − QLIKE / QLIKE(HV30) (null 0), 95% interval by a bootstrap over 30-day windows.
 """
 from __future__ import annotations
 
@@ -28,6 +31,7 @@ from ..analytics.calendar import NY, now_ny
 from ..analytics.markets import calendar_for
 from ..models import normalize_symbol
 from ..repo import gex_log
+from ..repo import vol_forecasts as vf_repo
 from .errors import BadRequest
 
 FILTERS = ("near", "week", "all")
@@ -275,22 +279,59 @@ def _vanna(c: dict, steps: dict[str, np.ndarray], ret: np.ndarray) -> list[dict]
     return out
 
 
+VOL_HORIZON_MINUTES = 30 * 1440    # the forecast's evaluation horizon: 21 sessions ≈ 30 calendar days
+
+
+def _vol_forecast() -> list[dict]:
+    """vol_forecast: each fitted symbol's out-of-sample volatility forecast against HV30-as-forecast on the same
+    rolling origins (stored by services/vol_forecast.py), per symbol and pooled: the QLIKE reduction with a 95%
+    interval from a bootstrap over 30-day windows (overlapping 21-session targets are not independent)."""
+    rows = vf_repo.get_many(losses=True)
+    per = []
+    for sym, r in sorted(rows.items()):
+        if not r["loss"]:
+            continue
+        days = [date.fromisoformat(d) for d in r["origins"]]
+        per.append((sym, np.asarray(r["loss"], float), np.asarray(r["loss_hv30"], float),
+                    np.array([d.toordinal() // 30 for d in days]), r["diagnostics"]))
+    if not per:
+        return []
+    out = []
+    pooled = (None, np.concatenate([p[1] for p in per]), np.concatenate([p[2] for p in per]),
+              np.concatenate([p[3] for p in per]), None)
+    for sym, loss, base, cluster, d in [pooled, *per]:
+        res = st.loss_reduction(loss, base, cluster)
+        if sym is None:
+            note = (f"out-of-sample QLIKE of the volatility forecast over the next 21 sessions (≈ 30 days), "
+                    f"{len(per)} symbols: mean {np.nanmean(loss):.3f} vs {np.nanmean(base):.3f} for HV30 as the "
+                    f"forecast; value = the reduction (0 = no better than HV30; 95% CI by a bootstrap over 30-day "
+                    f"windows)")
+        else:
+            rm, rb = d.get("rmse_oos"), d.get("rmse_hv30_oos")
+            rmse = f"; RMSE {rm * 100:.1f} vs {rb * 100:.1f} vol pts" if rm is not None and rb is not None else ""
+            note = (f"{d.get('method')}: out-of-sample QLIKE {np.nanmean(loss):.3f} vs {np.nanmean(base):.3f} for HV30 "
+                    f"over {res['n']} rolling origins in {res['clusters']} 30-day windows{rmse}")
+        out.append(_stat("vol_forecast", "qlike_reduction", sym, None, "1d", res, note, VOL_HORIZON_MINUTES))
+    return out
+
+
 def scorecard(expiries: str = "all", sign_model: str = "naive") -> dict:
     """SignalScorecard (types.ts; module docstring)."""
     _validate(expiries, sign_model)
     c = gex_log.level_columns(sign_model, expiries)
     n = len(c["ts"]) if c else 0
     base = {"expiries_filter": expiries, "sign_model": sign_model, "min_n": st.MIN_N}
+    vol = _vol_forecast()
     if not n:
-        return {"available": False, "reason": "collecting", **base, "period": None,
-                "snapshots": {"live": 0, "backfill": 0}, "signals": []}
+        return {"available": bool(vol), "reason": None if vol else "collecting", **base, "period": None,
+                "snapshots": {"live": 0, "backfill": 0}, "signals": vol}
     for k in ("spot", "flip", "atm_iv", "vanna_up5", "vanna_down5", "charm_to_close"):
         c[k] = np.asarray(c[k], dtype=float)
     days = c["ny"].astype("datetime64[D]")
     ret = np.full(n, np.nan)
     ret[1:] = np.log(c["spot"][1:] / c["spot"][:-1])
     steps = {o: _steps(c, o) for o in ("live", "backfill") if (c["origin"] == o).any()}
-    signals = [*_wall_hold(sign_model, expiries), *_flip_regime(c, steps, ret), *_charm(c), *_vanna(c, steps, ret)]
+    signals = [*_wall_hold(sign_model, expiries), *_flip_regime(c, steps, ret), *_charm(c), *_vanna(c, steps, ret), *vol]
     return {"available": True, "reason": None, **base,
             "period": {"from": days.min().astype(object), "to": days.max().astype(object)},
             "snapshots": {o: int((c["origin"] == o).sum()) for o in ("live", "backfill")}, "signals": signals}

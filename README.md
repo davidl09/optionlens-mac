@@ -390,17 +390,35 @@ It needs 60 days with both a stored IV30 and an HV20; until then it is blank wit
 Symbol → Calculator prices a position of up to 8 option / stock legs on the stored chain (live mid while quotes
 flow; every leg's IV is solved from its own price at the underlying price of that price's time — a delayed quote at
 the minute it was current — never the feed's IV field): P/L at expiry, at an evaluation date and today, breakevens, max profit / loss, probability of profit, expected
-value under IV and HV30, position greeks and vega per expiry. When the next earnings fall inside the position, the
+value under IV and under the volatility forecast ("EV (forecast)", below), position greeks and vega per expiry. When the next earnings fall inside the position, the
 engine estimates the implied earnings move from the ATM term structure and values each leg through the IV crush: a
 leg's IV drops to its ex-earnings base after the reaction session (a note above the chart shows the move and the
 back month's IV after earnings, with a switch to turn the crush off; the legs table shows the IV used when it differs
-from yours). When earnings fall before the first expiry, EV is taken under HV30 plus the implied earnings move
-("EV (HV + earnings)"). Trade ideas and the strategy screeners price every candidate with this same model, so a row
+from yours). When earnings fall before the first expiry, EV is taken under the forecast plus the implied earnings move
+("EV (forecast + earnings)"). Trade ideas and the strategy screeners price every candidate with this same model, so a row
 opened in the calculator shows the same max profit / loss, PoP and EV (at the chain's prices and time).
 
 Click a row of **Trade ideas** (or the Summary's top ideas, or a **Strategies** screener report) to open that exact
 strategy — its option legs and stock legs — in the symbol's calculator, priced at the live mid. It replaces the
 calculator's legs; a note offers **Undo** to bring the earlier legs back.
+
+## EV (forecast)
+
+"EV (forecast)" (calculator, trade ideas, strategy screeners) is the expected P/L at expiry if the stock moves with a
+**volatility forecast** to that expiry, with no drift; **Edge** is EV (forecast) ÷ max loss. The forecast replaces
+trailing 30-day historical volatility, which after a selloff kept ranking long-volatility trades far too high (SPY
+with 33% HV30 against an 18% implied vol). For each symbol the engine blends:
+
+- **recent realized volatility, projected forward** (a HAR model of daily high/low/open/close volatility, which
+  reverts toward the symbol's norm over the next weeks), and
+- **the implied volatility of that expiry less the symbol's usual premium** (implied vol has historically run above
+  the volatility that followed; earnings are taken out first and their implied move added back separately).
+
+The weights are fitted per symbol every night after the close by testing past forecasts against what happened (out
+of sample), shrunk toward the whole universe's values when a symbol has little history; symbols with under a year of
+prices use recent volatility reverting to its 1-year norm. Hover an EV value for "forecast vol 21% (implied 18%, last
+30 days 33%)"; trade ideas whose positive edge depends on a forecast well above the implied say **"edge relies on
+realized vol above implied"**. My → Signal scorecard shows how much better than HV30 the forecast did, per symbol.
 
 ## Portfolio (read-only)
 

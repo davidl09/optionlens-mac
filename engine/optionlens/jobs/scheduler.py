@@ -21,7 +21,7 @@ from ..config import get_settings
 from ..repo import jobs as jobs_repo
 from ..sources import chain_source
 from ..analytics import sessions
-from . import calendars, chains, extended, maintenance, marketdata, prices, signals, universe, universe_ca
+from . import calendars, chains, extended, maintenance, marketdata, prices, signals, universe, universe_ca, vol_forecast
 from ._util import EOD_DEADLINE, FINAL_DELAY_MIN, current_run_id
 
 log = logging.getLogger("optionlens.scheduler")
@@ -156,6 +156,7 @@ MON, SAT, SUN = 0, 5, 6
 # snapshots, digest) runs just after it.
 EOD_AFTER_PUSHES = (datetime.combine(date.min, EOD_DEADLINE) + timedelta(minutes=5)).time()
 SIGNALS_NIGHTLY = (datetime.combine(date.min, EOD_AFTER_PUSHES) + timedelta(minutes=15)).time()
+VOL_FORECAST_NIGHTLY = (datetime.combine(date.min, EOD_AFTER_PUSHES) + timedelta(minutes=25)).time()
 FILL_MINUTE = 35   # after-hours fills: every hour at :35 (the job itself skips while the session runs)
 
 
@@ -195,6 +196,7 @@ def build_jobs() -> dict[str, Job]:
         Job("eod", chains.eod, daily(EOD_AFTER_PUSHES, trading_only=True)),
         Job("signal_log", signals.log, us_slots(5, signals.LAG), catch_up=False),
         Job("signal_nightly", signals.nightly, daily(SIGNALS_NIGHTLY, trading_only=True)),
+        Job("vol_forecast", vol_forecast.nightly, daily(VOL_FORECAST_NIGHTLY, trading_only=True)),
         Job("prune", maintenance.prune, daily(time(3, 0))),
     ]
     return {j.name: j for j in jobs}

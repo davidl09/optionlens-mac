@@ -47,6 +47,7 @@ from ..repo import options as options_repo
 from ..repo import quotes as quotes_repo
 from ..repo import symbols as symbols_repo
 from ..repo import vol_history as vol_history_repo
+from . import vol_forecast as vol_forecast_svc
 
 INDEX_DEFAULT_Q = {"SPX": 0.013, "XSP": 0.013}   # other indices: 0 (SPEC §6)
 PM_ROOTS = frozenset({"SPXW", "NDXP", "RUTW", "VIXW"})  # preferred when an AM root lists the same contract
@@ -587,6 +588,7 @@ def load_chain_arrays(symbol: str, *, ensure_fresh: bool = True) -> ChainArrays 
     if q != ca.q:     # the IV rule's IVs depend on q: solved again with it
         ca = _arrays(sym, cols, r=r, q=q, hv30=ca.hv30, iv_rank=ca.iv_rank, next_event=next_earnings_map().get(sym),
                      with_src=True)
+    ca = replace(ca, vol_forecast=vol_forecast_svc.forecast_for(sym))
     with _chain_lock:
         _chains[sym] = (fetched, ca)
         while len(_chains) > CHAIN_CACHE_SIZE:
@@ -618,13 +620,14 @@ def load_universe_chain_arrays(symbols: Sequence[str] | None = None, right: str 
     mets = metrics_repo.metrics_on()
     ranks, earn = iv_rank_all(), next_earnings_map()
     qs = dividend_yield_map({s: float(c["underlying"][0]) for s, c in by.items()})
+    forecasts = vol_forecast_svc.stored(list(by))
     out = []
     for sym, cols in by.items():
         ev = earn.get(sym)
         ca = _arrays(sym, cols, r=rate_for(sym), q=qs.get(sym, 0.0), hv30=num((mets.get(sym) or {}).get("hv30")),
                      iv_rank=(ranks.get(sym) or {}).get("iv_rank"), next_event=ev)
         if ca is not None:
-            out.append(ca)
+            out.append(replace(ca, vol_forecast=forecasts.get(sym)))
     return out
 
 

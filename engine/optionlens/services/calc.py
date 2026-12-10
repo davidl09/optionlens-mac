@@ -11,7 +11,7 @@ Earnings: when the chain's next earnings reaction session (ChainArrays.next_reac
 inside the position's life, the event variance is estimated from the chain's ATM term structure
 (event_vol.chain_event) and, unless the request sets earnings_crush=false, legs are valued through the IV crush
 (event_vol.CrushVol). CalcResult.event reports the estimate and whether it was applied. The estimate also widens the
-EV(HV) distribution when the reaction falls before expiry_used (pricing.hv_distribution), crush on or off."""
+EV (forecast) distribution when the reaction falls before expiry_used (pricing.hv_distribution), crush on or off."""
 from __future__ import annotations
 
 import math
@@ -159,7 +159,7 @@ def calculate(req: dict) -> dict:
     reaction, est, why = _earnings(ca, legs, now)
     crush = req.get("earnings_crush") is not False
     vol = event_vol.CrushVol(legs, est, now) if est is not None and crush else None
-    out = payoff.calculate(legs, ca.spot, now, ca.r, ca.q, forecast=ca.forecast, iv_shift=shift,
+    out = payoff.calculate(legs, ca.spot, now, ca.r, ca.q, hv30=ca.hv30, forecast=ca.forecast, iv_shift=shift,
                            eval_date=req.get("eval_date"), price_range=tuple(rng) if rng else None,
                            points=points, atm_iv=_atm_iv(ca, legs), asof=ca.asof, vol=vol, reaction=reaction,
                            event=est)

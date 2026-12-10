@@ -14,7 +14,7 @@ import { fmt, signClass } from "../../lib/format";
 import { calcRequest, isPinned, keepPriceRange, type IvOrigin, type PricedLeg, priceLegs, type Range, type StoredQuote, structureKey, unpinned } from "../../lib/calcPricing";
 import { nearest } from "../../lib/indicators";
 import { isFlowing, liveStore, streamedWord, useLive, useLiveStatus, useThrottled } from "../../live";
-import { earningsNote, evHvLabel, legIvNotes } from "../../lib/calcEvent";
+import { earningsNote, EV_FORECAST, evLabel, evTitle, legIvNotes, volBasisText } from "../../lib/calcEvent";
 import { useLegs } from "../../state/legs";
 import { ExpiryFetchStatus, useExpiryPick, useSym } from "./shared";
 import { moneyStyleOf } from "../../lib/markets";
@@ -233,8 +233,9 @@ function Metrics({ r }: { r: CalcResult }) {
       { label: "Prob. of profit", value: r.pop, fmt: "pct" },
       { label: "EV (IV)", value: r.ev_iv, fmt: "money", signed: true },
       r.ev_hv === null && r.ev_hv_reason
-        ? { label: "EV (HV30)", node: <span className="muted small">{r.ev_hv_reason}</span> }
-        : { label: evHvLabel(r.ev_hv_basis, "EV (HV30)"), value: r.ev_hv, fmt: "money", signed: true, hint: "Needs 30 days of price history." },
+        ? { label: EV_FORECAST, node: <span className="muted small">{r.ev_hv_reason}</span> }
+        : { label: evLabel(r.ev_hv_basis), value: r.ev_hv, fmt: "money", signed: true, hint: "Needs 30 days of price history.",
+            sub: volBasisText(r.ev_vol_basis) ?? undefined, title: evTitle(r.ev_hv_basis, r.ev_vol_basis) },
       { label: "Expiry used", value: r.expiry_used, fmt: "date" },
       { label: "Delta ($/1)", value: r.greeks.delta, fmt: "num2", signed: true },
       { label: "Gamma", value: r.greeks.gamma, fmt: "num2" },
