@@ -1,5 +1,6 @@
-"""SciPy's functions the engine uses, imported on first use: SciPy costs ~0.25 s to import, which would otherwise
-delay every engine start (api/app.py warms it in the background once the server is up)."""
+"""SciPy's functions the engine uses, imported on first use: SciPy costs ~0.25 s to import (more on Windows), which
+would otherwise delay every engine start. Not warmed in a background thread: its import holds the interpreter long
+enough on Windows that the engine's first health check times out."""
 from __future__ import annotations
 
 from typing import Any, Callable
@@ -20,9 +21,3 @@ def nnls(A: Any, b: Any) -> Any:
     """Non-negative least squares (scipy.optimize.nnls)."""
     from scipy.optimize import nnls as f
     return f(A, b)
-
-
-def warm() -> None:
-    """Import SciPy's modules now (a background thread at startup), so no request waits for them."""
-    from scipy.optimize import nnls  # noqa: F401
-    from scipy.special import ndtr as f  # noqa: F401
