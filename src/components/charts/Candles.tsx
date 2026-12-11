@@ -14,7 +14,7 @@ import { levelLabels, type ProfileOverlay } from "../../lib/volumeProfile";
 import { useMoney } from "../Money";
 import { EChart, type Palette, usePalette } from "./EChart";
 import { axisStyle, legendStyle, tooltipStyle } from "./common";
-import { gammaEdgeTagsSeries, gammaLevelsSeries, gexPanelSeries, lastClose, profilePanelSeries } from "./priceSide";
+import { gammaLevelsSeries, gexPanelSeries, lastClose, levelLabelsSeries, profilePanelSeries } from "./priceSide";
 
 export interface ChartMarker { date: string; kind: "E" | "D"; label: string }
 
@@ -114,12 +114,16 @@ interface CandlesProps {
   flipBand?: [number, number] | null;
   /** The window in view (null: the whole range), once the zoom settles. */
   onWindow?: (w: ChartWindow | null) => void;
+  /** Hold the zoom on these category indices (first, last), as the series updates; null: the user's zoom. */
+  pinned?: readonly [number, number] | null;
+  /** The user zoomed or panned away from the pinned window. */
+  onUnpin?: () => void;
 }
 
 /** What is drawn with the candles beside the bars (the page passes it through unchanged). */
 export type PriceOverlays = Pick<CandlesProps, "profile" | "gex" | "levels" | "flipBand" | "onWindow">;
 
-export function CandlesVolume({ series, height = 460, live = false, profile = null, gex = null, levels = [], flipBand = null, onWindow }: CandlesProps) {
+export function CandlesVolume({ series, height = 460, live = false, profile = null, gex = null, levels = [], flipBand = null, onWindow, pinned = null, onUnpin }: CandlesProps) {
   const p = usePalette();
   const money = useMoney();
   const settle = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -153,6 +157,7 @@ export function CandlesVolume({ series, height = 460, live = false, profile = nu
     });
     const side = sideLayout([...(profile ? ["profile" as SidePanel] : []), ...(gex ? ["gex" as SidePanel] : [])]);
     const right = 16 + side.reserve;
+    const labelled = levels.length > 0 || flipBand !== null || (profile !== null && side.at.profile !== undefined);
     return {
       animation: false,
       legend: legend.length ? { ...legendStyle(p), data: legend } : undefined,
@@ -176,8 +181,8 @@ export function CandlesVolume({ series, height = 460, live = false, profile = nu
         { type: "category", data: labels, ...axisStyle(p), axisLabel: { show: false }, splitLine: { show: false }, boundaryGap: true },
         { type: "category", data: labels, gridIndex: 1, ...axisStyle(p), splitLine: { show: false }, boundaryGap: true },
         // the side panels' (priceSide.PANEL_X_AXIS): placed by pixels, outside the bars' zoom
-        // (also carries the gamma levels' edge tags, which must not follow the bars' zoom either)
-        ...(side.reserve || levels.length ? [{ type: "value", gridIndex: 0, min: 0, max: 1, show: false, axisPointer: { show: false } }] : []),
+        // (also carries the level labels, which must not follow the bars' zoom either)
+        ...(side.reserve || labelled ? [{ type: "value", gridIndex: 0, min: 0, max: 1, show: false, axisPointer: { show: false } }] : []),
       ],
       yAxis: [
         { type: "value", scale: true, ...axisStyle(p, "money") },
@@ -211,7 +216,7 @@ export function CandlesVolume({ series, height = 460, live = false, profile = nu
         },
         ...(shades.length ? [shadeSeries(shades, p)] : []),
         ...(levels.length || flipBand ? [gammaLevelsSeries(levels, flipBand, p)] : []),
-        ...(levels.length || flipBand ? [gammaEdgeTagsSeries(levels, lastClose(bars), p, flipBand)] : []),
+        ...(labelled ? [levelLabelsSeries({ levels, band: flipBand, spot: lastClose(bars), profile: profile && side.at.profile ? profile : null }, p)] : []),
         ...(profile && side.at.profile ? [profilePanelSeries(profile, side.at.profile, p)] : []),
         ...(gex && side.at.gex ? [gexPanelSeries(gex, side.at.gex, p, money)] : []),
       ],
@@ -223,7 +228,8 @@ export function CandlesVolume({ series, height = 460, live = false, profile = nu
   const last = li === undefined ? null : series.bars[li];
   return (
     <>
-      <EChart option={option} height={height} keepZoom={live} ariaLabel="Price candlestick chart with volume" onZoom={onWindow ? onZoom : undefined} />
+      <EChart option={option} height={height} keepZoom={live} ariaLabel="Price candlestick chart with volume" onZoom={onWindow ? onZoom : undefined}
+        zoomTo={pinned} onUserZoom={pinned ? onUnpin : undefined} />
       {last && (
         <p className="sr-only chart-summary" data-bars={n} data-gaps={series.gaps?.length ?? 0} data-sessions={(series.sessions ?? []).map((b) => b.label).join(",")}>
           {n} bars; last bar {series.titles[li]}: open {fmt(last.open, "num2")}, high {fmt(last.high, "num2")}, low {fmt(last.low, "num2")},
