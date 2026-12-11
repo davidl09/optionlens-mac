@@ -2,18 +2,26 @@ import { Route, Routes, useLocation } from "react-router-dom";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { ConnectionBanner, EngineGate, NavigationListener } from "./components/Desktop";
 import { Footer, Header } from "./components/Header";
-import Alerts from "./pages/Alerts";
-import { OptionsBacktest, StockBacktest, StraddleWingBacktest } from "./pages/Backtests";
-import { CompareStraddlePage, CompareVolatilityPage } from "./pages/Compare";
+import { lazyNamed, PageSuspense } from "./components/lazyPage";
 import Dashboard from "./pages/Dashboard";
-import { AboutPage, NotFound, StatusPage } from "./pages/InfoPages";
-import PortfolioPage from "./pages/Portfolio";
-import ReportPage from "./pages/ReportPage";
-import ReportsIndex from "./pages/ReportsIndex";
-import SettingsPage from "./pages/SettingsPage";
-import { SignalScorecardPage } from "./pages/SignalScorecard";
+import { NotFound } from "./pages/InfoPages";
 import SymbolLayout from "./pages/symbol/SymbolLayout";
-import Watchlists from "./pages/Watchlists";
+
+// the start page and the symbol pages' shell come with the app; every other page on first visit
+const Alerts = lazyNamed(() => import("./pages/Alerts"), "default");
+const StockBacktest = lazyNamed(() => import("./pages/Backtests"), "StockBacktest");
+const OptionsBacktest = lazyNamed(() => import("./pages/Backtests"), "OptionsBacktest");
+const StraddleWingBacktest = lazyNamed(() => import("./pages/Backtests"), "StraddleWingBacktest");
+const CompareStraddlePage = lazyNamed(() => import("./pages/Compare"), "CompareStraddlePage");
+const CompareVolatilityPage = lazyNamed(() => import("./pages/Compare"), "CompareVolatilityPage");
+const AboutPage = lazyNamed(() => import("./pages/InfoPages"), "AboutPage");
+const StatusPage = lazyNamed(() => import("./pages/InfoPages"), "StatusPage");
+const PortfolioPage = lazyNamed(() => import("./pages/Portfolio"), "default");
+const ReportPage = lazyNamed(() => import("./pages/ReportPage"), "default");
+const ReportsIndex = lazyNamed(() => import("./pages/ReportsIndex"), "default");
+const SettingsPage = lazyNamed(() => import("./pages/SettingsPage"), "default");
+const SignalScorecardPage = lazyNamed(() => import("./pages/SignalScorecard"), "SignalScorecardPage");
+const Watchlists = lazyNamed(() => import("./pages/Watchlists"), "default");
 import { ViewReporter } from "./components/ViewReporter";
 import { ViewScope } from "./state/view";
 
@@ -30,6 +38,7 @@ export default function App() {
             <ViewReporter />
             <ViewScope>
               <ErrorBoundary label="page" resetKey={pathname}>
+              <PageSuspense>
               <Routes>
                 <Route path="/" element={<Dashboard />} />
                 <Route path="/reports" element={<ReportsIndex />} />
@@ -49,6 +58,7 @@ export default function App() {
                 <Route path="/about" element={<AboutPage />} />
                 <Route path="*" element={<NotFound />} />
               </Routes>
+              </PageSuspense>
               </ErrorBoundary>
             </ViewScope>
           </main>

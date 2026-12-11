@@ -1,20 +1,12 @@
 // Minimal ECharts wrapper: init once, setOption on change, resize with the container,
 // re-theme from CSS variables when the app theme changes.
-import { useEffect, useMemo, useRef } from "react";
-import * as echarts from "echarts/core";
-import { BarChart, CandlestickChart, CustomChart, LineChart, ScatterChart } from "echarts/charts";
-import {
-  DataZoomComponent, GridComponent, LegendComponent, MarkAreaComponent, MarkLineComponent, MarkPointComponent,
-  TooltipComponent,
-} from "echarts/components";
-import { CanvasRenderer } from "echarts/renderers";
-import type { EChartsCoreOption } from "echarts/core";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { ECharts, EChartsCoreOption } from "echarts/core";
 import { useTheme } from "../../state/theme";
 
-echarts.use([
-  BarChart, CandlestickChart, CustomChart, LineChart, ScatterChart, DataZoomComponent, GridComponent, LegendComponent,
-  MarkAreaComponent, MarkLineComponent, MarkPointComponent, TooltipComponent, CanvasRenderer,
-]);
+/** The chart library, loaded once on the first chart (./echartsLib.ts). */
+let lib: Promise<typeof import("./echartsLib")> | null = null;
+const loadLib = () => (lib ??= import("./echartsLib"));
 
 export type ChartOption = EChartsCoreOption;
 
@@ -66,12 +58,12 @@ export interface EChartProps {
 }
 
 type ZoomOption = { dataZoom?: { start?: number; end?: number }[] } | undefined;
-const zoomOf = (c: echarts.ECharts) => (c.getOption() as ZoomOption)?.dataZoom?.[0];
-const zoomAt = (c: echarts.ECharts) => ({ start: zoomOf(c)?.start ?? 0, end: zoomOf(c)?.end ?? 100 });
+const zoomOf = (c: ECharts) => (c.getOption() as ZoomOption)?.dataZoom?.[0];
+const zoomAt = (c: ECharts) => ({ start: zoomOf(c)?.start ?? 0, end: zoomOf(c)?.end ?? 100 });
 
 export function EChart({ option, height = 260, onClick, ariaLabel, keepZoom = false, onZoom, zoomTo = null, onUserZoom }: EChartProps) {
   const el = useRef<HTMLDivElement>(null);
-  const chart = useRef<echarts.ECharts | null>(null);
+  const chart = useRef<ECharts | null>(null);
   const clickRef = useRef(onClick);
   clickRef.current = onClick;
   const zoomRef = useRef(onZoom);
@@ -80,18 +72,26 @@ export function EChart({ option, height = 260, onClick, ariaLabel, keepZoom = fa
   userZoomRef.current = onUserZoom;
   const applying = useRef(false);   // a dataZoom this component dispatches (its datazoom event is not the user's)
 
+  const [ready, setReady] = useState(false);   // the library is loaded and the chart created
   useEffect(() => {
-    if (!el.current) return undefined;
-    const c = echarts.init(el.current, undefined, { renderer: "canvas" });
-    chart.current = c;
-    c.on("click", (p) => clickRef.current?.(p as ChartClick));
-    c.on("datazoom", () => {
-      if (!applying.current) userZoomRef.current?.();
-      zoomRef.current?.(zoomAt(c));
+    let gone = false;
+    let cleanup = () => {};
+    void loadLib().then(({ init }) => {
+      const node = el.current;
+      if (gone || !node) return;
+      const c = init(node, undefined, { renderer: "canvas" });
+      chart.current = c;
+      c.on("click", (p) => clickRef.current?.(p as ChartClick));
+      c.on("datazoom", () => {
+        if (!applying.current) userZoomRef.current?.();
+        zoomRef.current?.(zoomAt(c));
+      });
+      const ro = new ResizeObserver(() => c.resize());
+      ro.observe(node);
+      cleanup = () => { ro.disconnect(); c.dispose(); chart.current = null; };
+      setReady(true);
     });
-    const ro = new ResizeObserver(() => c.resize());
-    ro.observe(el.current);
-    return () => { ro.disconnect(); c.dispose(); chart.current = null; };
+    return () => { gone = true; cleanup(); };
   }, []);
 
   const [from, to] = zoomTo ?? [];
@@ -110,7 +110,7 @@ export function EChart({ option, height = 260, onClick, ariaLabel, keepZoom = fa
     }
     applying.current = false;
     zoomRef.current?.(zoomAt(c));
-  }, [option, keepZoom, from, to]);
+  }, [option, keepZoom, from, to, ready]);
 
   return <div ref={el} className="echart" style={{ height }} role="img" aria-label={ariaLabel} />;
 }

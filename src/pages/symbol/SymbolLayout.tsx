@@ -11,22 +11,36 @@ import { Flash, isFlowing, useLive, useLiveQuote, useLiveStatus } from "../../li
 import { withLiveQuote } from "../../live/merge";
 import { LegsProvider, useLegs, type SymbolNavState } from "../../state/legs";
 import { SymbolViewState, TabView } from "../../state/tabState";
-import CalculatorTab from "./CalculatorTab";
 import { RefreshChip, SymbolRefreshProvider } from "./ChainRefresh";
-import ChainTab from "./ChainTab";
-import { AboutTab, FundamentalsTab, InsidersTab, NewsTab } from "./CompanyTabs";
-import ContractPage from "./ContractPage";
-import EarningsTab from "./EarningsTab";
-import { GexTab } from "./GexTab";
-import { ActivityTab, OpenInterestTab } from "./FlowTabs";
 import { ivAsOf, useSym } from "./shared";
-import { ChartTab, DividendsTab, PriceActionTab } from "./StockTabs";
-import { IdeasTab, StraddleTab } from "./StrategyTabs";
-import SummaryTab from "./SummaryTab";
-import { EventsTab, SeasonalityTab } from "./ToolsTabs";
-import { ImpliedMovesTab, SkewTab, VolatilityTab, VolSeasonalityTab } from "./VolTabs";
+import { lazyNamed, PageSuspense } from "../../components/lazyPage";
 import { currencyOf, exchangeOf } from "../../lib/markets";
 import { MoneyScope, MoneyText } from "../../components/Money";
+
+// each tab on first visit (its own chunk)
+const SummaryTab = lazyNamed(() => import("./SummaryTab"), "default");
+const ChartTab = lazyNamed(() => import("./StockTabs"), "ChartTab");
+const PriceActionTab = lazyNamed(() => import("./StockTabs"), "PriceActionTab");
+const DividendsTab = lazyNamed(() => import("./StockTabs"), "DividendsTab");
+const ChainTab = lazyNamed(() => import("./ChainTab"), "default");
+const ActivityTab = lazyNamed(() => import("./FlowTabs"), "ActivityTab");
+const OpenInterestTab = lazyNamed(() => import("./FlowTabs"), "OpenInterestTab");
+const GexTab = lazyNamed(() => import("./GexTab"), "GexTab");
+const CalculatorTab = lazyNamed(() => import("./CalculatorTab"), "default");
+const IdeasTab = lazyNamed(() => import("./StrategyTabs"), "IdeasTab");
+const StraddleTab = lazyNamed(() => import("./StrategyTabs"), "StraddleTab");
+const VolatilityTab = lazyNamed(() => import("./VolTabs"), "VolatilityTab");
+const SkewTab = lazyNamed(() => import("./VolTabs"), "SkewTab");
+const ImpliedMovesTab = lazyNamed(() => import("./VolTabs"), "ImpliedMovesTab");
+const VolSeasonalityTab = lazyNamed(() => import("./VolTabs"), "VolSeasonalityTab");
+const EarningsTab = lazyNamed(() => import("./EarningsTab"), "default");
+const SeasonalityTab = lazyNamed(() => import("./ToolsTabs"), "SeasonalityTab");
+const EventsTab = lazyNamed(() => import("./ToolsTabs"), "EventsTab");
+const FundamentalsTab = lazyNamed(() => import("./CompanyTabs"), "FundamentalsTab");
+const InsidersTab = lazyNamed(() => import("./CompanyTabs"), "InsidersTab");
+const NewsTab = lazyNamed(() => import("./CompanyTabs"), "NewsTab");
+const AboutTab = lazyNamed(() => import("./CompanyTabs"), "AboutTab");
+const ContractPage = lazyNamed(() => import("./ContractPage"), "default");
 
 interface TabDef { path: string; label: string; component: ComponentType }
 
@@ -171,12 +185,14 @@ export default function SymbolLayout() {
           <div className="symbol-body">
             <SubNav sym={sym} />
             <div className="symbol-content">
+              <PageSuspense>
               <Routes>
                 <Route index element={<Navigate to="summary" replace />} />
                 {ALL_TABS.map((t) => <Route key={t.path} path={t.path} element={<TabView key={t.path} tab={t.path}><t.component /></TabView>} />)}
                 <Route path="contract/:osi" element={<ContractPage />} />
                 <Route path="*" element={<ErrorBox error={`Unknown tab for ${sym}.`} />} />
               </Routes>
+              </PageSuspense>
             </div>
           </div>
         </div>
