@@ -7,7 +7,7 @@ import { flipZoneText, type GammaLevel, levelText } from "../../lib/dealer";
 import type { GexPanel } from "../../lib/gex";
 import { gexMaxInView, gexSegments, gexStrikeTip } from "../../lib/gex";
 import type { MoneyStyle } from "../../lib/format";
-import { clipBand, type PanelBox } from "../../lib/priceSide";
+import { clipBand, type PanelBox, spreadLabels } from "../../lib/priceSide";
 import { binSegments, binText, levelLabels, type ProfileOverlay } from "../../lib/volumeProfile";
 import type { Palette } from "./EChart";
 
@@ -21,12 +21,10 @@ type Child = Record<string, unknown>;
 
 const FRAME = -1;   // the data item of a panel's title (and centre line): drawn whatever the axis' range
 
-/** A level on the price axis, labelled at the plot's right edge. */
-function levelLine(y: number, name: string, color: string, type: "solid" | "dashed" | number[], p: Palette, below = false) {
-  return {
-    yAxis: y, name, lineStyle: { color, type, width: type === "dashed" ? 1 : 1.5 },
-    label: { formatter: "{b}", position: below ? "insideEndBottom" : "insideEndTop", color, fontSize: 10, fontWeight: 600, backgroundColor: p.panel, padding: [1, 3], borderRadius: 2 },
-  };
+/** A level on the price axis: the line only — its label is drawn in the label column right of the plot
+ * (labelColumnSeries), so labels never cover the newest candles. */
+function levelLine(y: number, name: string, color: string, type: "solid" | "dashed" | number[]) {
+  return { yAxis: y, name, lineStyle: { color, type, width: type === "dashed" ? 1 : 1.5 }, label: { show: false } };
 }
 
 /** A panel's custom series: `row(i, …)` draws item i (null: nothing in view), `frame` its title and guides. */
@@ -77,7 +75,7 @@ export function profilePanelSeries(o: ProfileOverlay, box: PanelBox, p: Palette)
       }),
     markLine: {
       silent: true, symbol: "none", animation: false,
-      data: [levelLine(o.poc, labels.poc, p.accent, "solid", p), levelLine(o.vah, labels.vah, p.fg2, "dashed", p), levelLine(o.val, labels.val, p.fg2, "dashed", p)],
+      data: [levelLine(o.poc, labels.poc, p.accent, "solid"), levelLine(o.vah, labels.vah, p.fg2, "dashed"), levelLine(o.val, labels.val, p.fg2, "dashed")],
     },
   };
 }
@@ -109,7 +107,7 @@ export function gexPanelSeries(g: GexPanel, box: PanelBox, p: Palette, money: Mo
 
 const DASH_DOT = [8, 3, 2, 3];
 
-const LEVEL_COLORS = (p: Palette) => ({ call: p.series[0], put: p.series[1], flip: p.series[6] });
+export const LEVEL_COLORS = (p: Palette) => ({ call: p.series[0], put: p.series[1], flip: p.series[6] });
 
 /** The newest close of the loaded bars (null without any). */
 export function lastClose(bars: ({ close: number } | null | undefined)[]): number | null {
@@ -124,36 +122,46 @@ export function gammaLevelsSeries(levels: GammaLevel[], band: [number, number] |
   const color = LEVEL_COLORS(p);
   return {
     name: "Gamma levels", type: "line", data: [], silent: true,
-    markLine: { silent: true, symbol: "none", animation: false, data: levels.map((l) => levelLine(l.price, levelText(l), color[l.kind], DASH_DOT, p, true)) },
+    markLine: { silent: true, symbol: "none", animation: false, data: levels.map((l) => levelLine(l.price, levelText(l), color[l.kind], DASH_DOT)) },
     ...(band ? { markArea: { silent: true, animation: false, data: [[
       { yAxis: band[0], name: flipZoneText(band), itemStyle: { color: color.flip, opacity: 0.1 },
-        label: { position: "insideLeft", color: color.flip, fontSize: 10, fontWeight: 600 } },
+        label: { show: false } },   // stated in the note under the chart: a caption here would cover candles
       { yAxis: band[1] },
     ]] } } : {}),
   };
 }
 
 
-/** A level outside the visible price range as a tag pinned to the plot's top or bottom edge ("▲ Call wall 730 · +1.0%"),
- * so the levels stay readable without the price axis widening to reach them (their lines are hidden there). Tags on the
- * same edge stack; drawn at the plot's right, under the newest candles' side. */
-export function gammaEdgeTagsSeries(levels: GammaLevel[], spot: number | null, p: Palette) {
-  const color = LEVEL_COLORS(p);
-  const ROW = 15;
+/** A labelled level for the label column. */
+export interface ColumnLabel { price: number; text: string; color: string; edge?: boolean }
+
+/** The level labels (POC / VAH / VAL, walls, flip) in their own column right of the plot (lib/priceSide "labels"):
+ * each at its line's height, spread so none overlap; a level outside the visible price range (`edge`) as a tag at
+ * the column's top or bottom ("▲ Call wall 730 · +1.0%"), so the price axis keeps fitting the candles. */
+export function labelColumnSeries(labels: ColumnLabel[], box: PanelBox, spot: number | null, p: Palette) {
+  const ROW = 14;
   return {
-    name: "Gamma levels (off-screen)", type: "custom", xAxisIndex: PANEL_X_AXIS, yAxisIndex: 0, z: 4, clip: false, silent: true,
+    name: "Level labels", type: "custom", xAxisIndex: PANEL_X_AXIS, yAxisIndex: 0, z: 4, clip: false, silent: true,
     encode: { x: 0, y: 1 }, data: [[0, null, FRAME]],
     renderItem: (params: RenderParams, api: RenderApi) => {
       const plot = params.coordSys;
-      const placed = edgeTags(levels, (price) => api.coord([0, price])[1], plot.y, plot.y + plot.height, spot);
-      const children = placed.map((t) => {
-        const y = t.edge === "top" ? plot.y + 3 + t.slot * ROW : plot.y + plot.height - 3 - t.slot * ROW;
-        return { type: "text", x: plot.x + plot.width - 4, y, style: {
-          text: t.text, fill: color[t.kind], fontSize: 10, fontWeight: 600, align: "right",
-          verticalAlign: t.edge === "top" ? "top" : "bottom", backgroundColor: p.panel, padding: [1, 3], borderRadius: 2,
-        } };
-      });
-      return { type: "group", children };
+      const x = plot.x + plot.width + box.offset;
+      const top = plot.y + 6, bottom = plot.y + plot.height - 6;
+      const yOf = (price: number) => api.coord([0, price])[1];
+      const inside = labels.filter((l) => { const y = yOf(l.price); return y >= plot.y && y <= plot.y + plot.height; });
+      const outside = labels.filter((l) => l.edge && !inside.includes(l));
+      const tags = edgeTags(outside.map((l) => ({ kind: "call" as const, price: l.price, label: l.text, note: null })), yOf, plot.y, plot.y + plot.height, spot);
+      const tagColor = (t: { text: string }) => outside.find((l) => t.text.includes(l.text))?.color ?? p.fg2;
+      const nTop = tags.filter((t) => t.edge === "top").length, nBottom = tags.length - nTop;
+      const ys = spreadLabels(inside.map((l) => yOf(l.price)), top + nTop * ROW, bottom - nBottom * ROW, ROW);
+      const text = (y: number, s: string, fill: string): Child => ({ type: "text", x, y, style: {
+        text: s, fill, fontSize: 10, fontWeight: 600, align: "left", verticalAlign: "middle",
+        width: box.width, overflow: "truncate", backgroundColor: p.panel, padding: [1, 3], borderRadius: 2,
+      } });
+      return { type: "group", children: [
+        ...inside.map((l, i) => text(ys[i], l.text, l.color)),
+        ...tags.map((t) => text(t.edge === "top" ? top + t.slot * ROW : bottom - t.slot * ROW, t.text, tagColor(t))),
+      ] };
     },
   };
 }

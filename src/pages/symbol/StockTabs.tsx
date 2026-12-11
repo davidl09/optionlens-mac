@@ -25,7 +25,7 @@ import { loadPref, savePref } from "../../lib/storage";
 import { levelLabels, profileOverlay, type ProfileOverlay } from "../../lib/volumeProfile";
 import { useTabQuery, useTabState } from "../../state/tabState";
 import { type ChartWindow, sameWindow } from "../../lib/chartWindow";
-import { flipBand, flipZoneText, gammaLevels } from "../../lib/dealer";
+import { flipBand, flipZoneText, gammaLevels, levelText } from "../../lib/dealer";
 import { gexFilterParts, gexPanel, gexSettings } from "../../lib/gex";
 import { noChainCode } from "./ChainRefresh";
 import { useLiveGex } from "./liveGex";
@@ -256,7 +256,7 @@ function GammaNote({ sym, st, settings }: { sym: string } & ReturnType<typeof us
     <div className="legend-note small muted gamma-note">
       Gamma exposure ({[expiries, strikes, walls, ...(settings.sign_model === "naive" ? [] : [model])].join(" · ")}, as on the Gamma exposure tab)
       {g.strikes.length ? " · bars right = call GEX, left = put GEX, the longest = the largest in view" : " · no open interest within this strike range"}
-      {" "}· {gammaLevels(g).map((l) => l.label).join(" · ") || "no walls or flip"}{zone ? ` · ${zone.toLowerCase()} (shaded)` : ""}
+      {" "}· {gammaLevels(g).map(levelText).join(" · ") || "no walls or flip"}{zone ? ` · ${zone.toLowerCase()} (shaded)` : ""}
     </div>
   );
 }

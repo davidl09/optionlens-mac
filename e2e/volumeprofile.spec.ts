@@ -88,7 +88,8 @@ test("zooming the chart profiles only the bars in view", async ({ page }) => {
 
   // zoom into the last part of the day (the wheel over the plot's right end): one request, once the zoom settles
   const box = (await page.locator(".echart canvas").first().boundingBox())!;
-  await page.mouse.move(box.x + box.width - 16 - 120 - 10 - 8, box.y + box.height * 0.3);
+  // right of the plot: the gutter (16), the level-label column (10 + 124) and the profile panel (10 + 120)
+  await page.mouse.move(box.x + box.width - 16 - (10 + 124) - (10 + 120) - 8, box.y + box.height * 0.3);
   for (let i = 0; i < 8; i++) await page.mouse.wheel(0, -200);
   await expect.poll(() => asked.length).toBe(2);
   const q = new URLSearchParams(asked[1]);
