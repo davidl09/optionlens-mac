@@ -229,3 +229,11 @@ async def test_a_web_page_instead_of_a_token_backs_off_without_retrying(tmp_path
         await tm.access()
     clock.t += auth.PAGE_RETRY_S
     assert (await tm.access()).token.startswith("access-") and tm.status()["state"] == "connected"
+
+
+async def test_the_login_names_the_app_not_a_browser(tmp_path):
+    """Questrade's bot protection answers a "browser" that is not one with a challenge page (2026-12-11)."""
+    fake = FakeQuestrade()
+    tm = manager(tmp_path, fake)
+    await tm.connect("pasted-token")
+    assert fake.login_agents and all(a.startswith("OptionLens/") and "Mozilla" not in a for a in fake.login_agents)

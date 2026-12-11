@@ -46,6 +46,7 @@ class FakeQuestrade:
         self.access: str | None = None
         self.requests: list[httpx.Request] = []
         self.logins: list[str] = []            # refresh tokens presented to the token endpoint
+        self.login_agents: list[str] = []      # the User-Agent of each login
         self.queue: dict[str, list[httpx.Response]] = {}   # path -> responses served before the normal one
         self.headers: dict[str, str] = {}
         self.unquoted = {option_id("2026-11-20", 100, "P")}   # listed, no quote
@@ -193,6 +194,7 @@ class FakeQuestrade:
         form = parse_qs(request.content.decode())
         token = form.get("refresh_token", [""])[0]
         self.logins.append(token)
+        self.login_agents.append(request.headers.get("user-agent", ""))
         if form.get("grant_type") != ["refresh_token"] or token not in self.valid:
             return httpx.Response(400, json={"error": "invalid_grant"})
         self.valid.discard(token)                       # single use

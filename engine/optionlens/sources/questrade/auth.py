@@ -28,6 +28,9 @@ from urllib.parse import urlsplit
 import httpx
 
 from ...fileio import read_json, write_json_atomic
+# Questrade's bot protection answers a login that names itself a browser (net.USER_AGENT) from a non-browser with
+# a challenge page (since 2026-12-11): the app says what it is
+from ...net import HONEST_USER_AGENT
 from .errors import classify
 
 log = logging.getLogger(__name__)
@@ -274,7 +277,8 @@ class TokenManager:
         """One login attempt; a transient failure raises _Retry unless `last`."""
         try:
             r = await self.http().post(TOKEN_URL, data={"grant_type": "refresh_token", "refresh_token": refresh_token},
-                                       headers={"Accept": "application/json"}, follow_redirects=False)
+                                       headers={"Accept": "application/json", "User-Agent": HONEST_USER_AGENT},
+                                       follow_redirects=False)
         except httpx.HTTPError as e:
             self._fail(TokenError(f"Questrade login is unreachable ({type(e).__name__})"), pasted, last)
         if r.status_code in (400, 401, 403):
