@@ -21,11 +21,13 @@ type Child = Record<string, unknown>;
 
 const FRAME = -1;   // the data item of a panel's title (and centre line): drawn whatever the axis' range
 
-/** A level on the price axis, labelled at the plot's right edge. */
-function levelLine(y: number, name: string, color: string, type: "solid" | "dashed" | number[], p: Palette, below = false) {
+/** A level on the price axis, labelled inside the plot at its right edge, or its left edge (`left`: the gamma levels,
+ * so their labels never cover the newest candles). */
+function levelLine(y: number, name: string, color: string, type: "solid" | "dashed" | number[], p: Palette, below = false, left = false) {
+  const side = left ? "Start" : "End";
   return {
     yAxis: y, name, lineStyle: { color, type, width: type === "dashed" ? 1 : 1.5 },
-    label: { formatter: "{b}", position: below ? "insideEndBottom" : "insideEndTop", color, fontSize: 10, fontWeight: 600, backgroundColor: p.panel, padding: [1, 3], borderRadius: 2 },
+    label: { formatter: "{b}", position: `inside${side}${below ? "Bottom" : "Top"}`, color, fontSize: 10, fontWeight: 600, backgroundColor: p.panel, padding: [1, 3], borderRadius: 2 },
   };
 }
 
@@ -117,17 +119,17 @@ export function lastClose(bars: ({ close: number } | null | undefined)[]): numbe
   return null;
 }
 
-/** The call wall, put wall and gamma flip across the plot, labelled at its right edge (below the line: the volume
- * profile's labels sit above theirs) with each wall's status and zone; the flips' transition zone (`band`) shaded
+/** The call wall, put wall and gamma flip across the plot, labelled at its left edge (below the line), away from the
+ * newest candles with each wall's status and zone; the flips' transition zone (`band`) shaded
  * between its lowest and highest flip. */
 export function gammaLevelsSeries(levels: GammaLevel[], band: [number, number] | null, p: Palette) {
   const color = LEVEL_COLORS(p);
   return {
-    name: "Gamma levels", type: "line", data: [], silent: true,
-    markLine: { silent: true, symbol: "none", animation: false, data: levels.map((l) => levelLine(l.price, levelText(l), color[l.kind], DASH_DOT, p, true)) },
+    name: "Gamma levels", type: "line", data: [], silent: true, z: 5,   // labels above the candles
+    markLine: { silent: true, symbol: "none", animation: false, data: levels.map((l) => levelLine(l.price, levelText(l), color[l.kind], DASH_DOT, p, true, true)) },
     ...(band ? { markArea: { silent: true, animation: false, data: [[
       { yAxis: band[0], name: flipZoneText(band), itemStyle: { color: color.flip, opacity: 0.1 },
-        label: { position: "insideLeft", color: color.flip, fontSize: 10, fontWeight: 600 } },
+        label: { show: false } },   // captioned by gammaEdgeTagsSeries (drawn above the candles)
       { yAxis: band[1] },
     ]] } } : {}),
   };
@@ -136,8 +138,8 @@ export function gammaLevelsSeries(levels: GammaLevel[], band: [number, number] |
 
 /** A level outside the visible price range as a tag pinned to the plot's top or bottom edge ("▲ Call wall 730 · +1.0%"),
  * so the levels stay readable without the price axis widening to reach them (their lines are hidden there). Tags on the
- * same edge stack; drawn at the plot's right, under the newest candles' side. */
-export function gammaEdgeTagsSeries(levels: GammaLevel[], spot: number | null, p: Palette) {
+ * same edge stack; drawn at the plot's left, away from the newest candles. */
+export function gammaEdgeTagsSeries(levels: GammaLevel[], spot: number | null, p: Palette, band: [number, number] | null = null) {
   const color = LEVEL_COLORS(p);
   const ROW = 15;
   return {
@@ -148,11 +150,18 @@ export function gammaEdgeTagsSeries(levels: GammaLevel[], spot: number | null, p
       const placed = edgeTags(levels, (price) => api.coord([0, price])[1], plot.y, plot.y + plot.height, spot);
       const children = placed.map((t) => {
         const y = t.edge === "top" ? plot.y + 3 + t.slot * ROW : plot.y + plot.height - 3 - t.slot * ROW;
-        return { type: "text", x: plot.x + plot.width - 4, y, style: {
-          text: t.text, fill: color[t.kind], fontSize: 10, fontWeight: 600, align: "right",
+        return { type: "text", x: plot.x + 4, y, style: {
+          text: t.text, fill: color[t.kind], fontSize: 10, fontWeight: 600, align: "left",
           verticalAlign: t.edge === "top" ? "top" : "bottom", backgroundColor: p.panel, padding: [1, 3], borderRadius: 2,
         } };
       });
+      if (band) {   // the flip zone's caption: at the left, just inside the zone's lower edge (when that is in view)
+        const y = Math.min(api.coord([0, band[0]])[1], plot.y + plot.height) - 3;
+        if (y > plot.y + 14) children.push({ type: "text", x: plot.x + 4, y, style: {
+          text: flipZoneText(band) ?? "", fill: color.flip, fontSize: 10, fontWeight: 600, align: "left", verticalAlign: "bottom",
+          backgroundColor: p.panel, padding: [1, 3], borderRadius: 2,
+        } });
+      }
       return { type: "group", children };
     },
   };

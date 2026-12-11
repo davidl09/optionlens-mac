@@ -211,7 +211,7 @@ export function CandlesVolume({ series, height = 460, live = false, profile = nu
         },
         ...(shades.length ? [shadeSeries(shades, p)] : []),
         ...(levels.length || flipBand ? [gammaLevelsSeries(levels, flipBand, p)] : []),
-        ...(levels.length ? [gammaEdgeTagsSeries(levels, lastClose(bars), p)] : []),
+        ...(levels.length || flipBand ? [gammaEdgeTagsSeries(levels, lastClose(bars), p, flipBand)] : []),
         ...(profile && side.at.profile ? [profilePanelSeries(profile, side.at.profile, p)] : []),
         ...(gex && side.at.gex ? [gexPanelSeries(gex, side.at.gex, p, money)] : []),
       ],
