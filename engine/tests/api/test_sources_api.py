@@ -63,7 +63,7 @@ def test_token_is_not_echoed_in_validation_errors(client, qt):
 def test_login_unreachable_is_reported(client, qt):
     import httpx
     fake, _, _ = qt
-    fake.queue["/oauth2/token"] = [httpx.Response(502)]
+    fake.queue["/oauth2/token"] = [httpx.Response(502)] * 3   # every login attempt (auth.LOGIN_ATTEMPTS)
     r = client.post("/api/sources/questrade/token", json={"refresh_token": "pasted-token"})
     assert r.status_code == 422 and r.json()["code"] == "upstream"
     assert client.get("/api/sources/questrade").json()["state"] == "disconnected"     # a failed paste stores nothing

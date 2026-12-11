@@ -108,12 +108,37 @@ async def test_a_refused_paste_keeps_the_current_connection(tmp_path):
     assert tm.status()["state"] == "connected" and stored(tmp_path)["refresh_token"] == "rotated-1"
 
 
+async def test_a_login_hiccup_is_retried_at_once(tmp_path):
+    """A 200 that is not a token (Questrade's login has brief hiccups) or a 5xx: tried again within the refresh."""
+    fake, clock = FakeQuestrade(), Clock()
+    tm = manager(tmp_path, fake, clock)
+    await tm.connect("pasted-token")
+    tm.invalidate(await tm.access())
+    fake.queue["/oauth2/token"] = [httpx.Response(200, text="<html>busy</html>"), httpx.Response(502)]
+    assert (await tm.access()).token == "access-2" and tm.status() == {**tm.status(), "state": "connected", "detail": None}
+
+
+async def test_a_failed_refresh_keeps_using_the_token_while_it_still_works(tmp_path):
+    """Refreshing in the access token's last minutes fails: the token in use still works, so calls go on with it and
+    the state stays connected; the next refresh after RETRY_AFTER_S succeeds."""
+    fake, clock = FakeQuestrade(), Clock()
+    tm = manager(tmp_path, fake, clock)
+    await tm.connect("pasted-token")
+    first = await tm.access()
+    clock.t = first.expires_at - auth.EXPIRY_MARGIN_S + 1                       # in the refresh margin
+    fake.queue["/oauth2/token"] = [httpx.Response(200, json={"oops": 1})] * auth.LOGIN_ATTEMPTS
+    assert await tm.access() is first and tm.status()["state"] == "connected" and tm.unusable() is None
+    assert await tm.access() is first                                            # waits RETRY_AFTER_S, no login storm
+    clock.t += auth.RETRY_AFTER_S
+    assert (await tm.access()).token == "access-2" and tm.status()["state"] == "connected"
+
+
 async def test_transient_login_failure_keeps_the_token_and_retries_later(tmp_path):
     fake, clock = FakeQuestrade(), Clock()
     tm = manager(tmp_path, fake, clock)
     await tm.connect("pasted-token")
     tm.invalidate(await tm.access())
-    fake.queue["/oauth2/token"] = [httpx.Response(503)]
+    fake.queue["/oauth2/token"] = [httpx.Response(503)] * auth.LOGIN_ATTEMPTS
     with pytest.raises(auth.TokenError, match="HTTP 503"):
         await tm.access()
     assert tm.status()["state"] == "error" and stored(tmp_path)["refresh_token"] == "rotated-1"

@@ -71,3 +71,10 @@ def _fresh_source_state():
     yield
     source_health._by_source.clear()
     refresh._rounds.clear()
+
+
+@pytest.fixture(autouse=True)
+def _no_questrade_login_backoff(monkeypatch):
+    """Questrade login retries without their waits (sources/questrade/auth.py LOGIN_BACKOFF_S)."""
+    from optionlens.sources.questrade import auth
+    monkeypatch.setattr(auth, "LOGIN_BACKOFF_S", (0.0, 0.0))

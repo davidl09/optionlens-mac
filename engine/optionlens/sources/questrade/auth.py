@@ -34,8 +34,10 @@ log = logging.getLogger(__name__)
 
 TOKEN_URL = "https://login.questrade.com/oauth2/token"
 API_HOST_SUFFIX = ".questrade.com"
-EXPIRY_MARGIN_S = 60.0          # refresh this long before the access token's expires_in runs out
+EXPIRY_MARGIN_S = 300.0         # refresh this long before the access token's expires_in runs out (room to retry)
 RETRY_AFTER_S = 60.0            # after a transient refresh failure, calls fail fast this long (no login storm)
+LOGIN_ATTEMPTS = 3              # a refresh tries the login this many times before it counts as failed ...
+LOGIN_BACKOFF_S = (1.0, 3.0)    # ... waiting this long between attempts (Questrade's login has brief hiccups)
 REJECTED = ("Questrade refused the refresh token (it expired, was already used or was revoked). "
             "Generate a new one in Questrade's API Centre and paste it here.")
 
@@ -52,6 +54,19 @@ class TokenRejected(TokenError):
 
 class NotConnected(TokenError):
     """No refresh token stored."""
+
+
+class _Retry(Exception):
+    """A transient login failure that is tried again (TokenManager._refresh)."""
+
+
+def _shape(r: httpx.Response) -> str:
+    """A token response's top-level JSON field names (never values: they are tokens), for the log."""
+    try:
+        body = r.json()
+    except ValueError:
+        return "(not JSON)"
+    return ",".join(sorted(body)) if isinstance(body, dict) else f"({type(body).__name__})"
 
 
 class NeedsAttention(TokenError):
@@ -158,9 +173,17 @@ class TokenManager:
                 raise TokenRejected(REJECTED)
             if self.state == "needs_attention":
                 raise NeedsAttention(self.detail or "Questrade refused access: paste a new token")
+            usable = a is not None and a.expires_at > self.clock()   # in its refresh margin, still accepted
             if self.clock() < self._retry_at:
+                if usable:
+                    return a
                 raise TokenError(self.detail or "waiting to retry the Questrade login")
-            return await self._refresh(self._refresh_token)
+            try:
+                return await self._refresh(self._refresh_token)
+            except TokenError as e:
+                if type(e) is TokenError and usable:   # a transient login failure: keep using the current token
+                    return a
+                raise
 
     def current(self) -> Access | None:
         """The access token in use, without refreshing (None after an invalidation): lets a stream opened with an
@@ -223,11 +246,23 @@ class TokenManager:
             log.error("questrade: could not save the token file (%s)", e.strerror or type(e).__name__)
 
     async def _refresh(self, refresh_token: str, pasted: bool = False) -> Access:
+        """Redeem `refresh_token`; a transient failure (unreachable, server error, an answer that is not a token) is
+        retried LOGIN_ATTEMPTS times. A refusal is final (the token is not spent by a failed attempt: Questrade answers
+        400 for a spent one, which then reads as refused)."""
+        for attempt in range(LOGIN_ATTEMPTS):
+            try:
+                return await self._login(refresh_token, pasted, last=attempt == LOGIN_ATTEMPTS - 1)
+            except _Retry:
+                await asyncio.sleep(LOGIN_BACKOFF_S[min(attempt, len(LOGIN_BACKOFF_S) - 1)])
+        raise AssertionError("unreachable")   # the last attempt raises or returns
+
+    async def _login(self, refresh_token: str, pasted: bool, last: bool) -> Access:
+        """One login attempt; a transient failure raises _Retry unless `last`."""
         try:
             r = await self.http().post(TOKEN_URL, data={"grant_type": "refresh_token", "refresh_token": refresh_token},
                                        headers={"Accept": "application/json"})
         except httpx.HTTPError as e:
-            self._fail(TokenError(f"Questrade login is unreachable ({type(e).__name__})"), pasted)
+            self._fail(TokenError(f"Questrade login is unreachable ({type(e).__name__})"), pasted, last)
         if r.status_code in (400, 401, 403):
             if pasted:
                 raise TokenRejected(REJECTED)
@@ -236,15 +271,17 @@ class TokenManager:
             log.warning("questrade: the refresh token was refused; a new one must be pasted")
             raise TokenRejected(REJECTED)
         if not r.is_success:
-            self._fail(TokenError(f"Questrade login answered HTTP {r.status_code}"), pasted)
+            self._fail(TokenError(f"Questrade login answered HTTP {r.status_code}"), pasted, last)
         try:
             body = r.json()
             access = Access(str(body["access_token"]), api_base(body["api_server"]),
                             self.clock() + float(body["expires_in"]))
             new_refresh = str(body["refresh_token"])
         except (ValueError, KeyError, TypeError, TokenError) as e:
+            log.warning("questrade: unexpected token response: HTTP %s, %s, %d bytes, fields %s", r.status_code,
+                        r.headers.get("content-type", "no content type"), len(r.content), _shape(r))
             self._fail(e if isinstance(e, TokenError) else TokenError("Questrade's token response was not understood"),
-                       pasted)
+                       pasted, last)
         # The old refresh token is spent now: persist the new one before anything else.
         self._refresh_token, self._access = new_refresh, access
         self.refreshed_at = datetime.fromtimestamp(self.clock(), timezone.utc).isoformat(timespec="seconds")
@@ -252,10 +289,17 @@ class TokenManager:
         log.info("questrade: access token refreshed (valid %.0f min)", (access.expires_at - self.clock()) / 60)
         return access
 
-    def _fail(self, err: TokenError, pasted: bool) -> NoReturn:
-        """A transient refresh failure: a pasted token is not stored; a stored one is kept (state error)."""
+    def _fail(self, err: TokenError, pasted: bool, last: bool = True) -> NoReturn:
+        """A transient refresh failure: retried (_Retry) unless `last`; then a pasted token is not stored, a stored one
+        is kept. While the access token in use still works, nothing is wrong yet (state unchanged; the next call
+        retries after RETRY_AFTER_S); once it has run out, state error."""
+        if not last:
+            log.info("questrade: token refresh attempt failed (%s); retrying", err)
+            raise _Retry()
         if not pasted:
             self._retry_at = self.clock() + RETRY_AFTER_S
-            self._record("error", str(err))
+            a = self._access
+            if a is None or a.expires_at <= self.clock():
+                self._record("error", str(err))
         log.warning("questrade: token refresh failed: %s", err)
         raise err
