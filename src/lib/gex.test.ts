@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { GEX_DEFAULTS, gexFilterParts, gexMaxInView, gexPanel, gexRegimeText, gexSegments, gexSettings, gexStrikeTip, strikeIndexOf } from "./gex";
+import { flowCoverageText, GEX_DEFAULTS, gexFilterParts, gexMaxInView, gexPanel, gexRegimeText, gexSegments, gexSettings, gexStrikeTip, strikeIndexOf } from "./gex";
 
 const FLOW = { net_vanna: 0, net_charm: 0, call_oi_low: 1, call_oi_high: 1, put_oi_low: 1, put_oi_high: 1 };
 
@@ -53,5 +53,13 @@ describe("gamma exposure helpers", () => {
   it("draws call GEX right of the centre line and put GEX left of it", () => {
     expect(gexSegments(strike(100, 4, -8), 500, 60, 8)).toEqual({ call: [500, 530], put: [440, 500] });
     expect(gexSegments(strike(100, 0, 0), 500, 60, 0)).toEqual({ call: [500, 500], put: [500, 500] });
+  });
+});
+
+describe("flowCoverageText", () => {
+  it("says how much open interest the flow model measured, or that none is yet", () => {
+    expect(flowCoverageText(null)).toBeNull();
+    expect(flowCoverageText({ oi_share: 0.412, contracts: 351, window_days: 14 })).toBe("Measured flow: 41.2% of the open interest (351 contracts, last 14 days); the rest uses the naive side.");
+    expect(flowCoverageText({ oi_share: 0, contracts: 0, window_days: 14 })).toMatch(/^Measured flow: no contract has enough one-sided customer flow yet/);
   });
 });

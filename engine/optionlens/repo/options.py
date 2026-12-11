@@ -14,6 +14,7 @@ from ..analytics.calendar import NY
 from ..models import ChainSnapshot, OptionContract
 from ._sql import aware, columns, insert_arrow, query, scalar, split_by, to_columns, utc_naive
 from .quotes import get_quote
+from . import flow as flow_repo
 
 _CONTRACT_FIELDS = ("symbol", "osi", "expiry", "strike", "right", "bid", "ask", "last", "change",
                     "volume", "oi", "iv", "delta", "gamma", "theta", "vega", "rho", "theo", "last_ts",
@@ -55,7 +56,11 @@ def replace_option_latest(snap: ChainSnapshot, source: str | None = None, final:
     data["final"] = [final] * len(uniq)
     data["contracts_listed_at"] = [utc_naive(snap.contracts_listed_at) if snap.contracts_listed_at else None] * len(uniq)
     covered = sorted({c.expiry for c in uniq})
+    # the rows this snapshot replaces: each contract's volume since them is recorded as customer flow (repo/flow.py)
+    prev = {r["osi"]: {**r, "same_source": r["source"] == source}
+            for r in query("SELECT osi, volume, source, quote_ts, ts FROM option_latest WHERE symbol = ?", [symbol])}
     with db.write() as cur:
+        flow_repo.record(cur, symbol, prev, data, snap.fetched_at)
         if covered:
             cur.execute("""DELETE FROM option_latest WHERE symbol = ?
                            AND (expiry IN (SELECT unnest(?::DATE[])) OR expiry < ? OR ts < ?)""",

@@ -353,8 +353,9 @@ export type GexRange = "15" | "25" | "all";
 export type GexWalls = "sides" | "largest";   // sides: call wall at/above spot, put wall at/below (resistance / support)
 /** Who is long / short each contract (docs/INTEGRATION.md §5 "Dealer positioning"): naive = dealers long calls,
  * short puts; otm_customer = dealers short every OTM contract, long ITM; covered_call = dealers long calls at/above
- * spot, short puts, ITM calls unattributed. */
-export type GexSignModel = "naive" | "otm_customer" | "covered_call";
+ * spot, short puts, ITM calls unattributed; flow = measured: dealers opposite each contract's recent customer buys /
+ * sells (from successive chain snapshots) where one-sided, else naive. */
+export type GexSignModel = "naive" | "otm_customer" | "covered_call" | "flow";
 /** $ figures are in the symbol's currency. GEX: $ per 1% move. net_vanna: change of dealer $-delta for a 1 vol-point
  * IV DROP; net_charm: change of dealer $-delta per calendar hour. *_oi_low / *_oi_high: the intraday OI band
  * (OI ∓ today's volume). */
@@ -426,6 +427,9 @@ export interface Gex {
              flip_range: [number, number] | null; call_wall_range: [number, number] | null; put_wall_range: [number, number] | null };
   /** Active model minus naive (0 when the model is naive; null when either side has none). */
   model_shift: { flip: number | null; call_wall: number | null; put_wall: number | null };
+  /** The flow model's reach (null with another model): the share of the selected open interest whose dealer side is
+   * measured (the rest naive; null without open interest), the contracts measured and the window in days. */
+  flow_coverage: { oi_share: number | null; contracts: number; window_days: number } | null;
   walls_detail: { call: GexWallDetail | null; put: GexWallDetail | null; strike_step: number; bars: number };
   event: GexEvent | null;
 }

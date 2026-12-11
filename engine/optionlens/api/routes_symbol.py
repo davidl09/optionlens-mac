@@ -7,6 +7,7 @@ from typing import Literal, get_args
 from fastapi import APIRouter, Depends, Query
 
 from ..analytics.surface import Mode, RowKind
+from ..analytics import gex
 from ..services import (intraday, refresh, signal_log, signal_score, symbol, symbol_company, symbol_earnings,
                         symbol_gex, symbol_options, symbol_vol, volume_profile)
 from ..services.errors import BadRequest
@@ -93,7 +94,7 @@ async def open_interest(sym: str = Sym, expiry: str | None = None):
     return await respond(symbol_options.open_interest, sym, expiry)
 
 
-SignModel = Literal["naive", "otm_customer", "covered_call"]
+SignModel = gex.SignModel
 
 
 @router.get("/gex")
@@ -106,7 +107,7 @@ async def gex(sym: str = Sym, expiries: str = "all", range: Literal["15", "25", 
     strike of the chosen expiries); `spot`: a live underlying price to evaluate at (else the stored chain's spot);
     everything is evaluated at now; `walls`: sides (default: call wall = largest call GEX at/above spot, put wall =
     largest put GEX at/below spot — resistance / support) | largest (the largest of each anywhere); `sign_model`:
-    naive | otm_customer | covered_call (who is long / short each contract). A request also marks the symbol for the
+    naive | otm_customer | covered_call | flow (who is long / short each contract). A request also marks the symbol for the
     signal logger (services/signal_log.py)."""
     await respond(signal_log.note_use, sym, sign_model)
     return await respond(symbol_gex.exposure, sym, expiries, range, spot, walls, sign_model)

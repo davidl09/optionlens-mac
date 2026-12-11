@@ -102,6 +102,8 @@ class ChainArrays:
     iv_t: np.ndarray | None = None          # years to expiry from the row's quote's time (the IV's T)
     iv_reason: np.ndarray | None = None     # object: why a row has no IV (iv_rule.REASONS), else None
     vol_forecast: VolForecast | None = None  # the symbol's fitted volatility forecast (services/vol_forecast.py)
+    flow_buy: np.ndarray | None = None      # customer buys per row over the flow window (analytics/flow.py; GEX)
+    flow_sell: np.ndarray | None = None     # customer sells per row (NaN: no flow recorded)
 
     @property
     def forecast(self) -> VolForecast:

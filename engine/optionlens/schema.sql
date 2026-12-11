@@ -359,3 +359,10 @@ CREATE TABLE IF NOT EXISTS vol_forecast_pooled (
     id INTEGER PRIMARY KEY, ratio DOUBLE NOT NULL, weight DOUBLE NOT NULL, n_symbols INTEGER NOT NULL,
     fitted_at TIMESTAMP NOT NULL
 );
+
+-- Customer option flow (analytics/flow.py): per chain snapshot, each contract's volume since its previous snapshot
+-- split into customer buys and sells (by its last trade's place in the bid/ask). Append-only (one row per contract
+-- that traded per snapshot), summed per osi when read (repo/flow.py); kept flow.FLOW_KEEP_DAYS.
+CREATE TABLE IF NOT EXISTS option_flow (
+    trade_date DATE NOT NULL, symbol VARCHAR NOT NULL, osi VARCHAR NOT NULL, buy DOUBLE NOT NULL, sell DOUBLE NOT NULL
+);

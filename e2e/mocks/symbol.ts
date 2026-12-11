@@ -223,6 +223,7 @@ const SPY_EVENT: GexEvent = {
 /** The sign models' shift of the flip and the walls against naive (mocked). */
 const MODEL_SHIFT: Record<GexSignModel, Gex["model_shift"]> = {
   naive: { flip: 0, call_wall: 0, put_wall: 0 }, otm_customer: { flip: -2.8, call_wall: 5, put_wall: 0 }, covered_call: { flip: 1.4, call_wall: 0, put_wall: 0 },
+  flow: { flip: -1.1, call_wall: 0, put_wall: 5 },
 };
 
 /** Dealer GEX: a call wall at 250 and a put wall at 215 around spot 231.42; 0–1 DTE is a third of all expiries. The sign
@@ -258,6 +259,7 @@ export function gex(sym: string, which: string, range: GexRange, walls: GexWalls
                high: { total_net_gex: 6e8, flip: 227.3, call_wall: 250, put_wall: 220 },
                flip_range: [224.9, 227.3], call_wall_range: [250, 250], put_wall_range: [215, 220] },
     model_shift: MODEL_SHIFT[signModel],
+    flow_coverage: signModel === "flow" ? { oi_share: 0.412, contracts: 351, window_days: 14 } : null,
     walls_detail: {
       call: { strike: callWall, gex: scale * 9.1e7, distance: round(callWall - SPOT), distance_pct: round(callWall / SPOT - 1, 5), strength: 0.12, strength_bucket: "moderate",
               status: spy ? "approaching" : "away", beyond_regime: "long_gamma", zone: `${callWall}: resistance until broken; above it, dealers are long gamma — moves are damped`,

@@ -17,17 +17,20 @@ Dealer sign models (`SIGN_MODELS`; +1 = dealers long the contract, −1 = short,
   calls with strike ≥ spot +1, puts −1, and calls below spot 0. It differs from naive only on in-the-money calls:
   naive counts every call as customer-sold; call writing happens at strikes at/above spot, so ITM call OI (mostly
   bought calls that moved ITM, or parity trades) is not attributed to either side.
+- flow: measured, not assumed (analytics/flow.py): dealers take the other side of each contract's customer flow of
+  the last two weeks, sorted into buys and sells from successive chain snapshots, where it is one-sided enough;
+  other contracts keep the naive side. Needs the chain's flow (ChainArrays.flow_buy / flow_sell): without it, naive.
 The sign is set at the current spot (positions do not change side when the price moves), also for the profile.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, timedelta
-from typing import Sequence
+from typing import Literal, Sequence, get_args
 
 import numpy as np
 
-from . import bs
+from . import bs, flow
 from .chain import ChainArrays
 
 CONTRACT = 100            # shares per contract
@@ -35,12 +38,16 @@ MOVE = 0.01               # GEX is $ per 1% move
 FLIP_RANGE = 0.20         # the flip is searched within spot ± 20%
 FLIP_STEPS = 161          # grid points (0.25% apart)
 EXPIRY_SETS = ("all", "near", "week", "30d")
-SIGN_MODELS = ("naive", "otm_customer", "covered_call")
+SignModel = Literal["naive", "otm_customer", "covered_call", "flow"]   # the API's type of a sign model
+SIGN_MODELS: tuple[str, ...] = get_args(SignModel)
 
 
-def dealer_sign(strike, is_call, spot: float, model: str = "naive") -> np.ndarray:
-    """Per contract: +1 dealers long, −1 dealers short, 0 not attributed (module docstring)."""
+def dealer_sign(strike, is_call, spot: float, model: str = "naive", flow_bs=None) -> np.ndarray:
+    """Per contract: +1 dealers long, −1 dealers short, 0 not attributed (module docstring). ``flow_bs``: (customer
+    buys, sells) per contract for the flow model."""
     c, k = np.asarray(is_call, dtype=bool), np.asarray(strike, dtype=float)
+    if model == "flow":
+        return np.where(c, 1.0, -1.0) if flow_bs is None else flow.dealer_side(flow_bs[0], flow_bs[1], c)
     if model == "naive":
         return np.where(c, 1.0, -1.0)
     if model == "otm_customer":
@@ -48,6 +55,12 @@ def dealer_sign(strike, is_call, spot: float, model: str = "naive") -> np.ndarra
     if model == "covered_call":
         return np.where(c, np.where(k >= spot, 1.0, 0.0), -1.0)
     raise ValueError(f"sign_model must be one of {', '.join(SIGN_MODELS)}")
+
+
+def signs(ca: ChainArrays, spot: float, model: str) -> np.ndarray:
+    """dealer_sign of every chain row (the flow model with the chain's measured flow)."""
+    bs_ = None if ca.flow_buy is None or ca.flow_sell is None else (ca.flow_buy, ca.flow_sell)
+    return dealer_sign(ca.strike, ca.is_call, spot, model, bs_)
 
 
 def contract_gex(gamma, oi, spot, is_call=None, sign=None):
@@ -232,7 +245,7 @@ def exposure(ca: ChainArrays, expiries: Sequence[date], strike_range: float | No
     spot = ca.spot
     oi_ = ca.oi if oi is None else np.asarray(oi, dtype=float)
     on = np.isin(ca.exp_idx, [ca.expiries.index(e) for e in expiries]) & (oi_ > 0)
-    sign = dealer_sign(ca.strike, ca.is_call, spot, sign_model)
+    sign = signs(ca, spot, sign_model)
     g = gamma_now(ca)
     rows = on & np.isfinite(g)
     gex = contract_gex(g[rows], oi_[rows], spot, sign=sign[rows])

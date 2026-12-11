@@ -15,7 +15,7 @@ from datetime import date, datetime, timedelta
 
 import numpy as np
 
-from ..analytics import bs, dealer_flows as df, event_vol, gex, iv_rule, macro_events, oi_estimate, sessions
+from ..analytics import bs, dealer_flows as df, event_vol, flow, gex, iv_rule, macro_events, oi_estimate, sessions
 from ..analytics import cashout as co
 from ..analytics import walls as wl
 from ..analytics.calendar import NY, OPEN, TradingCalendar, close_dt, now_ny
@@ -24,6 +24,7 @@ from ..analytics.markets import calendar_for, market_of
 from ..analytics.vol import atm_iv_by_expiry
 from ..models import normalize_symbol
 from ..repo import gex_log
+from ..repo import flow as flow_repo
 from ..repo import options as options_repo
 from ..repo import symbols as symbols_repo
 from . import intraday as intraday_svc
@@ -50,7 +51,18 @@ def at_spot(ca: ChainArrays, spot: float, now: datetime) -> ChainArrays:
     fetch time; near expiry both matter). A contract without an IV keeps its stored gamma."""
     t = np.array([iv_rule.years_to_expiry(e, now) for e in ca.expiries], dtype=float)
     has_iv = np.isfinite(ca.iv) & (ca.iv > 0)
-    return replace(ca, spot=float(spot), t=t[ca.exp_idx], gamma=np.where(has_iv, np.nan, ca.gamma))
+    buy, sell = _flow(ca, now)
+    return replace(ca, spot=float(spot), t=t[ca.exp_idx], gamma=np.where(has_iv, np.nan, ca.gamma),
+                   flow_buy=buy, flow_sell=sell)
+
+
+def _flow(ca: ChainArrays, now: datetime) -> tuple[np.ndarray, np.ndarray]:
+    """(customer buys, sells) per chain row over flow.FLOW_WINDOW_DAYS (repo/flow.py; NaN: none recorded)."""
+    since = now.astimezone(NY).date() - timedelta(days=flow.FLOW_WINDOW_DAYS)
+    got = flow_repo.window(ca.symbol, since)
+    pairs = [got.get(o, (np.nan, np.nan)) for o in ca.osi]
+    a = np.array(pairs, dtype=float).reshape(len(pairs), 2)
+    return a[:, 0], a[:, 1]
 
 
 def _validate(range_: str = "15", walls: str = "sides", sign_model: str = "naive", spot: float | None = None) -> None:
@@ -205,7 +217,7 @@ class _Selection:
 
 
 def _select(ca: ChainArrays, chosen: list[date], sign_model: str) -> _Selection:
-    sign = gex.dealer_sign(ca.strike, ca.is_call, ca.spot, sign_model)
+    sign = gex.signs(ca, ca.spot, sign_model)
     on = _in(ca, chosen) & (ca.oi > 0)
     return _Selection(on, sign, np.where(on, sign * ca.oi, 0.0), on & _modelled(ca))
 
@@ -317,9 +329,19 @@ def exposure(symbol: str, expiries: str = "all", range_: str = "15", spot: float
                     "call_wall_range": _span(lv["call_wall"], av["call_wall"], hv["call_wall"]),
                     "put_wall_range": _span(lv["put_wall"], av["put_wall"], hv["put_wall"])},
         "model_shift": {k: _diff(av[k], nv[k]) for k in ("flip", "call_wall", "put_wall")},
+        "flow_coverage": _flow_coverage(ca, sel) if sign_model == "flow" else None,
         "walls_detail": detail,
         "event": _event(ca, now, _alive(ca, now), sel.m, sel.weight),
     }
+
+
+def _flow_coverage(ca: ChainArrays, sel: _Selection) -> dict:
+    """The flow model's reach on the selected open interest: the share whose dealer side is measured (the rest is
+    naive), the contracts measured and the window."""
+    measured = flow.attributed(ca.flow_buy, ca.flow_sell) & sel.on
+    oi = float(ca.oi[sel.on].sum())
+    return {"oi_share": float(ca.oi[measured].sum()) / oi if oi > 0 else None, "contracts": int(measured.sum()),
+            "window_days": flow.FLOW_WINDOW_DAYS}
 
 
 def cashout(symbol: str, expiries: str = "all", n: int = 10, spot: float | None = None,
@@ -347,7 +369,7 @@ def cashout(symbol: str, expiries: str = "all", n: int = 10, spot: float | None 
             p, _, _ = iv_rule.quote_price(eod["bid"], eod["ask"], eod["last"])
             by = dict(zip(eod["osi"].tolist(), p.tolist()))
     basis = np.array([by.get(o, np.nan) for o in ca.osi], dtype=float)
-    sign = gex.dealer_sign(ca.strike, ca.is_call, s, sign_model)
+    sign = gex.signs(ca, s, sign_model)
     model = _modelled(ca)
     delta = np.where(model, np.asarray(bs.delta(s, ca.strike, np.where(model, ca.t, 1.0), ca.r, ca.q,
                                                 np.where(model, ca.iv, 0.2), ca.is_call), dtype=float), ca.delta)
@@ -391,7 +413,7 @@ def clock(symbol: str, expiries: str = "near", spot: float | None = None, sign_m
     n = int(round(CLOCK_RANGE / CLOCK_STEP))
     prices = s * (1 + CLOCK_STEP * np.arange(-n, n + 1))
     m = _in(ca, chosen) & (ca.oi > 0) & _modelled(ca)
-    sign = gex.dealer_sign(ca.strike, ca.is_call, s, sign_model)
+    sign = gex.signs(ca, s, sign_model)
     grid = gex.gamma_clock(prices, [_years(now, x) for x in times], ca.strike[m], ca.t[m], ca.iv[m],
                            (sign * ca.oi)[m], ca.r, ca.q) if times else np.zeros((0, len(prices)))
     return {"symbol": ca.symbol, "asof": ca.asof, "evaluated_at": now, "spot": s, "expiries_filter": expiries,

@@ -66,6 +66,7 @@ test("the sign-model switch refetches every part with the model, states its shif
   await page.getByRole("radiogroup", { name: "Sign model" }).getByRole("radio", { name: "OTM buyers" }).click();
   await expect(page).toHaveURL(/sign_model=otm_customer/);
   await expect(page.getByTestId("model-shift")).toHaveText("vs naive: flip −2.80 · call wall +5 · put wall 0");
+  await expect(page.getByTestId("flow-coverage")).toHaveCount(0);                    // only the flow model has one
   await expect(page.getByTestId("gex-flip")).toHaveText("$223.30");
   await expect(page.getByTestId("gex-header")).toContainText("sign model otm buyers");
   await expect(card(page, "GEX by strike")).toContainText('Estimate with the "OTM buyers" sign model');
@@ -82,6 +83,12 @@ test("the sign-model switch refetches every part with the model, states its shif
   await page.goto("/s/MSFT/gex");
   await expect(page.getByRole("radiogroup", { name: "Sign model" }).getByRole("radio", { name: "Covered calls" })).toHaveAttribute("aria-checked", "false");
   await expect(page.getByTestId("model-shift")).toHaveCount(0);                     // another ticker starts naive
+
+  // the measured-flow model says how much of the open interest it measured
+  await page.getByRole("radiogroup", { name: "Sign model" }).getByRole("radio", { name: "Measured flow" }).click();
+  await expect(page).toHaveURL(/sign_model=flow/);
+  await expect(page.getByTestId("flow-coverage")).toHaveText("Measured flow: 41.2% of the open interest (351 contracts, last 14 days); the rest uses the naive side.");
+  await expect(page.getByTestId("model-shift")).toHaveText("vs naive: flip −1.10 · call wall 0 · put wall +5");
   expect(errors).toEqual([]);
 });
 

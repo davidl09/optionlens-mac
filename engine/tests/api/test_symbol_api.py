@@ -370,3 +370,24 @@ def test_market_events(client):
     assert e["coverage"]["fomc"] == "2027-12-31"
     get(client, "/api/market/events?from=2027-02-01&to=2027-01-01", 422)
     get(client, "/api/market/events?from=soon", 422)
+
+
+def test_gex_flow_sign_model_uses_measured_customer_flow(client, gex_now):
+    """The flow model: without recorded flow it is the naive book (no contract measured); a contract customers
+    clearly net-bought gets the dealer-short side, and the response says how much open interest is measured."""
+    from optionlens import db
+    with db.write() as cur:     # the fixture's chain load recorded its day volume as flow: start from none
+        cur.execute("DELETE FROM option_flow")
+    naive = get(client, f"{S}/gex?range=all")
+    none = get(client, f"{S}/gex?range=all&sign_model=flow")
+    assert none["flow_coverage"] == {"oi_share": 0.0, "contracts": 0, "window_days": 14}
+    assert none["total_net_gex"] == pytest.approx(naive["total_net_gex"]) and naive["flow_coverage"] is None
+    rows = get(client, f"{S}/chain")["calls"]                   # the nearest expiry's calls
+    top = max((c for c in rows if c.get("oi")), key=lambda c: c["oi"])
+    with db.write() as cur:     # customers bought 900 of it, sold 100, the day before
+        cur.execute("INSERT INTO option_flow VALUES ('2026-11-18', 'AAPL', ?, 900, 100)", [top["osi"]])
+    g = get(client, f"{S}/gex?range=all&sign_model=flow")
+    assert g["flow_coverage"]["contracts"] == 1 and 0 < g["flow_coverage"]["oi_share"] < 1
+    assert g["total_net_gex"] < naive["total_net_gex"]          # a call flipped from dealer-long to dealer-short
+    with db.write() as cur:
+        cur.execute("DELETE FROM option_flow")

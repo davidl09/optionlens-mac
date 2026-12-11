@@ -26,7 +26,15 @@ export const GEX_SIGN_MODELS: { value: GexSignModel; label: string; title: strin
   { value: "naive", label: "Naive", title: "Customers are net long puts and short calls: dealers long every call, short every put" },
   { value: "otm_customer", label: "OTM buyers", title: "Customers buy out-of-the-money options on both sides: dealers short every OTM call and put, long the in-the-money ones" },
   { value: "covered_call", label: "Covered calls", title: "Customers write calls above the money and buy puts: dealers long calls at or above spot, short puts; calls below spot unattributed" },
+  { value: "flow", label: "Measured flow", title: "Measured, not assumed: dealers take the other side of each contract's customer buys and sells of the last two weeks (sorted from successive chain snapshots by where trades printed in the bid/ask), where that flow is clearly one-sided; other contracts use the naive side" },
 ];
+
+/** How much of the flow model is measured: "Measured flow: 41.2% of the open interest (351 contracts, last 14 days); the rest uses the naive side." */
+export function flowCoverageText(c: Gex["flow_coverage"]): string | null {
+  if (!c) return null;
+  if (!c.contracts || c.oi_share === null) return `Measured flow: no contract has enough one-sided customer flow yet (last ${c.window_days} days); every contract uses the naive side. It builds up as chains are fetched during the session.`;
+  return `Measured flow: ${fmt(c.oi_share, "pct")} of the open interest (${c.contracts} ${c.contracts === 1 ? "contract" : "contracts"}, last ${c.window_days} days); the rest uses the naive side.`;
+}
 
 export const GEX_RANGES: { value: GexRange; label: string; title: string }[] = [
   { value: "15", label: "±15%", title: "Strikes within 15% of spot" },

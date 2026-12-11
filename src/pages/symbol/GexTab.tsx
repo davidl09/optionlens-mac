@@ -9,7 +9,7 @@ import { StatGrid, StatValue } from "../../components/StatGrid";
 import { Async, Card, Empty, Segmented } from "../../components/ui";
 import { bandRangeText, flipBand, flipsText, modelShiftText, OI_STALE_HOURS, oiAgeText } from "../../lib/dealer";
 import { fmt, fmtDateTime } from "../../lib/format";
-import { GEX_DEFAULTS, GEX_EXPIRY_SETS, GEX_LIMITS, GEX_RANGES, GEX_SIGN_MODELS, GEX_WALLS, gexConvention, gexFilterParts, gexRegimeText, gexSettings,
+import { flowCoverageText, GEX_DEFAULTS, GEX_EXPIRY_SETS, GEX_LIMITS, GEX_RANGES, GEX_SIGN_MODELS, GEX_WALLS, gexConvention, gexFilterParts, gexRegimeText, gexSettings,
   type GexSettings } from "../../lib/gex";
 import { GexCashoutPanel, GexClockPanel } from "./GexParts";
 import { FlowsPanel, WallStatusChip, WallStatusPanel } from "./GexPanels";
@@ -36,6 +36,7 @@ function GexHeader({ g, settings }: { g: Gex; settings: GexSettings }) {
       </span>
       <span title="Every figure uses each contract's time to its expiry close from this moment, at the spot shown">evaluated {fmtDateTime(g.evaluated_at)} at <MoneyText value={g.spot} /></span>
       {shift && <span data-testid="model-shift">{shift}</span>}
+      {g.flow_coverage && <span data-testid="flow-coverage">{flowCoverageText(g.flow_coverage)}</span>}
       <Link to="/signals">How reliable are these signals?</Link>
     </span>
   );
