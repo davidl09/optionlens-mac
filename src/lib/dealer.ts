@@ -190,23 +190,18 @@ export function collectingText(x: { reason: string | null; since?: string | null
 
 /** A price level of the chart's "Gamma levels": `label` names it ("Call wall 250"), `note` adds the wall's status and
  * zone ("testing · support · below: short gamma (faster moves)"). */
-export interface GammaLevel { kind: "call" | "put" | "flip"; price: number; label: string; note: string | null; status?: string | null }
+export interface GammaLevel { kind: "call" | "put" | "flip"; price: number; label: string; note: string | null }
 
 /** The call wall, put wall and gamma flip as price levels ("Call wall 250", "Put wall 215", "Flip 226.10"), each wall
  * with its note; a level the engine has no value for is left out. */
 export function gammaLevels(g: Pick<Gex, "call_wall" | "put_wall" | "flip" | "walls_detail">): GammaLevel[] {
   const note = (side: "call" | "put") => { const w = g.walls_detail[side]; return w ? wallNote(side, w) : null; };
-  const status = (side: "call" | "put") => { const w = g.walls_detail[side]; return w && w.status !== "away" ? WALL_STATUS[w.status].label : null; };
   return [
-    ...(g.call_wall ? [{ kind: "call" as const, price: g.call_wall.strike, label: `Call wall ${fmt(g.call_wall.strike, "num")}`, note: note("call"), status: status("call") }] : []),
-    ...(g.put_wall ? [{ kind: "put" as const, price: g.put_wall.strike, label: `Put wall ${fmt(g.put_wall.strike, "num")}`, note: note("put"), status: status("put") }] : []),
+    ...(g.call_wall ? [{ kind: "call" as const, price: g.call_wall.strike, label: `Call wall ${fmt(g.call_wall.strike, "num")}`, note: note("call") }] : []),
+    ...(g.put_wall ? [{ kind: "put" as const, price: g.put_wall.strike, label: `Put wall ${fmt(g.put_wall.strike, "num")}`, note: note("put") }] : []),
     ...(g.flip !== null ? [{ kind: "flip" as const, price: g.flip, label: `Flip ${fmt(g.flip, "num2")}`, note: null }] : []),
   ];
 }
-
-/** A level's short tag for the chart's label column: "Put wall 215 · testing" (the zone sentence is in the note under
- * the chart). */
-export const levelTag = (l: GammaLevel): string => (l.status ? `${l.label} · ${l.status}` : l.label);
 
 /** A level's full text: "Put wall 215 · support · below: short gamma (faster moves)". */
 export const levelText = (l: GammaLevel): string => (l.note ? `${l.label} · ${l.note}` : l.label);

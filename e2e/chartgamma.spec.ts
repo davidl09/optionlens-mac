@@ -50,7 +50,7 @@ test("Gamma exposure draws GEX by strike beside the price axis, with a tooltip; 
   // each wall labelled with its zone (status too unless away); the flips' transition zone shaded
   await expect(page.locator(".gamma-summary")).toHaveText("Gamma levels: Call wall 250 · resistance · above: long gamma (damped moves), "
     + "Put wall 215 · support · below: short gamma (faster moves), Flip 226.10; Flip zone 226.10 – 228.40");
-  await expect(page.locator(".gamma-note")).toContainText("Call wall 250 · resistance · above: long gamma (damped moves) · Put wall 215 · support · below: short gamma (faster moves) · Flip 226.10 · flip zone 226.10 – 228.40 (shaded)");
+  await expect(page.locator(".gamma-note")).toContainText("Call wall 250 · Put wall 215 · Flip 226.10 · flip zone 226.10 – 228.40 (shaded)");
   expect(asked).toHaveLength(1);                                                   // one request feeds both
   await chip(page, "Gamma exposure").click();
   await expect(page.locator(".gex-summary")).toHaveCount(0);

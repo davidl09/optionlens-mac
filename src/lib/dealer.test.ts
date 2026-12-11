@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { MacroEvent, SignalStat } from "../api/types";
 import {
   bandOnStrikes, bandRangeText, charmToCloseText, collectingText, distanceText, eventTimeText, flipBand, flipsText, flipZoneText, flowText,
-  cashoutBasisText, gammaLevels, holdRateText, scorecardRow, sortScorecard, impliedMoveText, ivScenarioRows, levelTag, levelText, macroEventText, modelShiftText, nextMacroEvents, oiAgeText,
+  cashoutBasisText, gammaLevels, holdRateText, scorecardRow, sortScorecard, impliedMoveText, ivScenarioRows, levelText, macroEventText, modelShiftText, nextMacroEvents, oiAgeText,
   strengthText, untilText, WALL_STATUS, wallNote, zoneShort,
 } from "./dealer";
 
@@ -108,16 +108,15 @@ describe("chart levels", () => {
     const levels = gammaLevels({ call_wall: wall(745), put_wall: wall(732.5), flip: 738.2,
       walls_detail: { call: detail("away", "long_gamma"), put: detail("testing", "short_gamma"), strike_step: 1, bars: 0 } });
     expect(levels).toEqual([
-      { kind: "call", price: 745, label: "Call wall 745", note: "resistance · above: long gamma (damped moves)", status: null },
-      { kind: "put", price: 732.5, label: "Put wall 732.5", note: "testing · support · below: short gamma (faster moves)", status: "testing" },
+      { kind: "call", price: 745, label: "Call wall 745", note: "resistance · above: long gamma (damped moves)" },
+      { kind: "put", price: 732.5, label: "Put wall 732.5", note: "testing · support · below: short gamma (faster moves)" },
       { kind: "flip", price: 738.2, label: "Flip 738.20", note: null },
     ]);
-    expect(levels.map(levelTag)).toEqual(["Call wall 745", "Put wall 732.5 · testing", "Flip 738.20"]);   // the chart's label column
     expect(levels.map(levelText)).toEqual([
       "Call wall 745 · resistance · above: long gamma (damped moves)", "Put wall 732.5 · testing · support · below: short gamma (faster moves)", "Flip 738.20",
     ]);
     expect(gammaLevels({ call_wall: null, put_wall: wall(735), flip: null, walls_detail: { call: null, put: null, strike_step: 1, bars: 0 } }))
-      .toEqual([{ kind: "put", price: 735, label: "Put wall 735", note: null, status: null }]);
+      .toEqual([{ kind: "put", price: 735, label: "Put wall 735", note: null }]);
   });
 });
 

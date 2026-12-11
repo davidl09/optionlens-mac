@@ -7,14 +7,14 @@ import { useCallback, useEffect, useMemo, useRef } from "react";
 import type { Bar } from "../../api/types";
 import { chartWindow, type ChartWindow, zoomIndices } from "../../lib/chartWindow";
 import { fmt } from "../../lib/format";
-import { flipZoneText, type GammaLevel, levelTag, levelText } from "../../lib/dealer";
+import { flipZoneText, type GammaLevel, levelText } from "../../lib/dealer";
 import type { GexPanel } from "../../lib/gex";
 import { sideLayout, type SidePanel } from "../../lib/priceSide";
 import { levelLabels, type ProfileOverlay } from "../../lib/volumeProfile";
 import { useMoney } from "../Money";
 import { EChart, type Palette, usePalette } from "./EChart";
 import { axisStyle, legendStyle, tooltipStyle } from "./common";
-import { type ColumnLabel, gammaLevelsSeries, gexPanelSeries, labelColumnSeries, lastClose, LEVEL_COLORS, profilePanelSeries } from "./priceSide";
+import { gammaEdgeTagsSeries, gammaLevelsSeries, gexPanelSeries, lastClose, profilePanelSeries } from "./priceSide";
 
 export interface ChartMarker { date: string; kind: "E" | "D"; label: string }
 
@@ -151,15 +151,7 @@ export function CandlesVolume({ series, height = 460, live = false, profile = nu
         label: { color: "#fff", fontSize: 10, fontWeight: 600, formatter: m.kind, offset: [0, m.kind === "E" ? 0 : 3] },
       };
     });
-    // the level labels (volume profile POC / VAH / VAL, gamma walls and flip) in their own column beside the candles
-    const levelColor = LEVEL_COLORS(p);
-    const columnLabels: ColumnLabel[] = [
-      ...(profile ? (() => { const t = levelLabels(profile); return [
-        { price: profile.poc, text: t.poc, color: p.accent }, { price: profile.vah, text: t.vah, color: p.fg2 }, { price: profile.val, text: t.val, color: p.fg2 },
-      ]; })() : []),
-      ...levels.map((l) => ({ price: l.price, text: levelTag(l), color: levelColor[l.kind], edge: true })),
-    ];
-    const side = sideLayout([...(columnLabels.length ? ["labels" as SidePanel] : []), ...(profile ? ["profile" as SidePanel] : []), ...(gex ? ["gex" as SidePanel] : [])]);
+    const side = sideLayout([...(profile ? ["profile" as SidePanel] : []), ...(gex ? ["gex" as SidePanel] : [])]);
     const right = 16 + side.reserve;
     return {
       animation: false,
@@ -219,7 +211,7 @@ export function CandlesVolume({ series, height = 460, live = false, profile = nu
         },
         ...(shades.length ? [shadeSeries(shades, p)] : []),
         ...(levels.length || flipBand ? [gammaLevelsSeries(levels, flipBand, p)] : []),
-        ...(columnLabels.length && side.at.labels ? [labelColumnSeries(columnLabels, side.at.labels, lastClose(bars), p)] : []),
+        ...(levels.length ? [gammaEdgeTagsSeries(levels, lastClose(bars), p)] : []),
         ...(profile && side.at.profile ? [profilePanelSeries(profile, side.at.profile, p)] : []),
         ...(gex && side.at.gex ? [gexPanelSeries(gex, side.at.gex, p, money)] : []),
       ],
