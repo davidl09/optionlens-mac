@@ -36,6 +36,9 @@ TOKEN_URL = "https://login.questrade.com/oauth2/token"
 API_HOST_SUFFIX = ".questrade.com"
 EXPIRY_MARGIN_S = 300.0         # refresh this long before the access token's expires_in runs out (room to retry)
 RETRY_AFTER_S = 60.0            # after a transient refresh failure, calls fail fast this long (no login storm)
+PAGE_RETRY_S = 600.0            # after the login answered with a web page (a block or sign-in page): wait this long
+PAGE_DETAIL = ("Questrade's login answered with a web page instead of a token. The app retries every 10 minutes; "
+               "if this lasts, generate a new refresh token in Questrade's API Centre and paste it here.")
 LOGIN_ATTEMPTS = 3              # a refresh tries the login this many times before it counts as failed ...
 LOGIN_BACKOFF_S = (1.0, 3.0)    # ... waiting this long between attempts (Questrade's login has brief hiccups)
 REJECTED = ("Questrade refused the refresh token (it expired, was already used or was revoked). "
@@ -58,6 +61,17 @@ class NotConnected(TokenError):
 
 class _Retry(Exception):
     """A transient login failure that is tried again (TokenManager._refresh)."""
+
+
+def _is_page(r: httpx.Response) -> bool:
+    """A 200 web page (HTML) where a token (JSON) was asked for."""
+    return r.is_success and "html" in r.headers.get("content-type", "").lower()
+
+
+def _title(r: httpx.Response) -> str | None:
+    """A web page's <title> (for the log; a sign-in or block page names itself there)."""
+    m = re.search(r"<title[^>]*>(.*?)</title>", r.text[:20000], re.I | re.S)
+    return " ".join(m.group(1).split())[:100] if m else None
 
 
 def _shape(r: httpx.Response) -> str:
@@ -260,7 +274,7 @@ class TokenManager:
         """One login attempt; a transient failure raises _Retry unless `last`."""
         try:
             r = await self.http().post(TOKEN_URL, data={"grant_type": "refresh_token", "refresh_token": refresh_token},
-                                       headers={"Accept": "application/json"})
+                                       headers={"Accept": "application/json"}, follow_redirects=False)
         except httpx.HTTPError as e:
             self._fail(TokenError(f"Questrade login is unreachable ({type(e).__name__})"), pasted, last)
         if r.status_code in (400, 401, 403):
@@ -270,6 +284,14 @@ class TokenManager:
             self._record("expired", REJECTED)
             log.warning("questrade: the refresh token was refused; a new one must be pasted")
             raise TokenRejected(REJECTED)
+        if r.is_redirect or _is_page(r):
+            # a sign-in, consent or block page, never a token: not retried at once (repeated logins make a block
+            # last), and the next try waits PAGE_RETRY_S
+            where = urlsplit(r.headers.get("location", ""))
+            log.warning("questrade: token request answered with a web page: HTTP %s%s, %d bytes, title %r",
+                        r.status_code, f" to {where.hostname}{where.path}" if r.is_redirect else "", len(r.content),
+                        _title(r))
+            self._fail(TokenError(PAGE_DETAIL), pasted, last=True, wait=PAGE_RETRY_S)
         if not r.is_success:
             self._fail(TokenError(f"Questrade login answered HTTP {r.status_code}"), pasted, last)
         try:
@@ -289,7 +311,7 @@ class TokenManager:
         log.info("questrade: access token refreshed (valid %.0f min)", (access.expires_at - self.clock()) / 60)
         return access
 
-    def _fail(self, err: TokenError, pasted: bool, last: bool = True) -> NoReturn:
+    def _fail(self, err: TokenError, pasted: bool, last: bool = True, wait: float = RETRY_AFTER_S) -> NoReturn:
         """A transient refresh failure: retried (_Retry) unless `last`; then a pasted token is not stored, a stored one
         is kept. While the access token in use still works, nothing is wrong yet (state unchanged; the next call
         retries after RETRY_AFTER_S); once it has run out, state error."""
@@ -297,7 +319,7 @@ class TokenManager:
             log.info("questrade: token refresh attempt failed (%s); retrying", err)
             raise _Retry()
         if not pasted:
-            self._retry_at = self.clock() + RETRY_AFTER_S
+            self._retry_at = self.clock() + wait
             a = self._access
             if a is None or a.expires_at <= self.clock():
                 self._record("error", str(err))

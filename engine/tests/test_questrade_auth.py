@@ -205,3 +205,27 @@ async def test_tokens_are_never_logged(tmp_path, caplog):
         await tm.access()
     for secret in ("pasted-token", "rotated-", "access-"):
         assert secret not in caplog.text
+
+
+async def test_a_web_page_instead_of_a_token_backs_off_without_retrying(tmp_path):
+    """Questrade's login answering with an HTML page (or a redirect to one): one attempt, not followed, then a
+    PAGE_RETRY_S wait with a detail that says what to do."""
+    fake, clock = FakeQuestrade(), Clock()
+    tm = manager(tmp_path, fake, clock)
+    await tm.connect("pasted-token")
+    tm.invalidate(await tm.access())
+    page = httpx.Response(200, text="<html><title>Access Denied</title></html>", headers={"content-type": "text/html"})
+    fake.queue["/oauth2/token"] = [page, page]
+    with pytest.raises(auth.TokenError, match="web page"):
+        await tm.access()
+    assert len(fake.queue["/oauth2/token"]) == 1 and tm.status()["state"] == "error"   # one attempt, no retry
+    clock.t += auth.RETRY_AFTER_S
+    with pytest.raises(auth.TokenError):
+        await tm.access()                                                          # still waiting: no login
+    assert len(fake.queue["/oauth2/token"]) == 1
+    fake.queue["/oauth2/token"] = [httpx.Response(302, headers={"location": "https://login.questrade.com/Signin?x=1"})]
+    clock.t += auth.PAGE_RETRY_S
+    with pytest.raises(auth.TokenError, match="web page"):                       # a redirect is not followed
+        await tm.access()
+    clock.t += auth.PAGE_RETRY_S
+    assert (await tm.access()).token.startswith("access-") and tm.status()["state"] == "connected"
