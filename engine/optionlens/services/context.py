@@ -492,22 +492,33 @@ def count(v: Any) -> int | None:
     return None if f is None else int(f)
 
 
+_NUM_FIELDS = ("bid", "ask", "last", "change", "delta", "gamma", "theta", "vega", "rho", "theo", "quote_underlying")
+
+
+def _counts(a: np.ndarray) -> list[int | None]:
+    """count() of each element, vectorized."""
+    return [None if x is None else int(x) for x in _finite_list(a)]
+
+
 def _contracts(symbol: str, cols: dict[str, np.ndarray], expiries: list[date]) -> list[OptionContract]:
-    nan = [None] * len(expiries)
-    g = {f: cols[f].tolist() if f in cols else nan for f in _SRC_FIELDS if f not in ("expiry",)}
-    out = []
-    for i in range(len(expiries)):
-        iv = g["iv"][i]
-        out.append(OptionContract(
-            osi=g["osi"][i], symbol=symbol, expiry=expiries[i], strike=float(g["strike"][i]), right=g["right"][i],
-            bid=num(g["bid"][i]), ask=num(g["ask"][i]), last=num(g["last"][i]), change=num(g["change"][i]),
-            volume=count(g["volume"][i]), oi=count(g["oi"][i]),
-            iv=num(iv) if iv and iv == iv and iv > 0 else None,
-            delta=num(g["delta"][i]), gamma=num(g["gamma"][i]), theta=num(g["theta"][i]),
-            vega=num(g["vega"][i]), rho=num(g["rho"][i]), theo=num(g["theo"][i]),
-            last_ts=as_utc(g["last_ts"][i]), iv_source=g["iv_source"][i], greeks_source=g["greeks_source"][i],
-            quote_ts=as_utc(g["quote_ts"][i]), quote_underlying=num(g["quote_underlying"][i])))
-    return out
+    n = len(expiries)
+    nan = [None] * n
+    g = {f: cols[f].tolist() if f in cols else nan for f in ("osi", "strike", "right", "last_ts", "iv_source",
+                                                           "greeks_source", "quote_ts")}
+    # num() / count() of the numeric columns in one pass each (a chain is ~10k contracts × 12 numbers)
+    g |= {f: _finite_list(cols[f]) if f in cols else nan for f in _NUM_FIELDS}
+    g |= {f: _counts(cols[f]) if f in cols else nan for f in ("volume", "oi")}
+    iv = np.asarray(cols["iv"], dtype=float) if "iv" in cols else np.full(n, np.nan)
+    with np.errstate(invalid="ignore"):
+        g["iv"] = np.where(np.isfinite(iv) & (iv > 0), iv, None).tolist()
+    return [OptionContract(
+        osi=g["osi"][i], symbol=symbol, expiry=expiries[i], strike=float(g["strike"][i]), right=g["right"][i],
+        bid=g["bid"][i], ask=g["ask"][i], last=g["last"][i], change=g["change"][i],
+        volume=g["volume"][i], oi=g["oi"][i], iv=g["iv"][i],
+        delta=g["delta"][i], gamma=g["gamma"][i], theta=g["theta"][i],
+        vega=g["vega"][i], rho=g["rho"][i], theo=g["theo"][i],
+        last_ts=as_utc(g["last_ts"][i]), iv_source=g["iv_source"][i], greeks_source=g["greeks_source"][i],
+        quote_ts=as_utc(g["quote_ts"][i]), quote_underlying=g["quote_underlying"][i]) for i in range(n)]
 
 
 
@@ -531,7 +542,7 @@ def _arrays(symbol: str, cols: dict[str, np.ndarray], *, r: float, asof: datetim
         last=cols["last"], volume=col("volume"), oi=col("oi"), iv=col("iv"), delta=col("delta"),
         gamma=col("gamma"), theta=col("theta"), vega=col("vega"), spot=spot,
         asof=asof or as_utc(cols["ts"].max()),
-        symbol=symbol, osi=cols["osi"], src=_contracts(symbol, cols, expiries) if with_src else None,
+        symbol=symbol, osi=cols["osi"], src=(lambda: _contracts(symbol, cols, expiries)) if with_src else None,
         r=r, q=q, hv30=hv30, iv_rank=iv_rank, next_earnings=next_event.date if next_event else None,
         next_reaction=expected_reaction_day(next_event) if next_event else None, iv_source=cols.get("iv_source"),
         last_ts=cols.get("last_ts"), quote_ts=cols.get("quote_ts"), quote_underlying=cols.get("quote_underlying"))
@@ -643,11 +654,17 @@ class _EodDay:
         mid = np.where(both, (bid + ask) / 2.0, last)
         with np.errstate(divide="ignore", invalid="ignore"):
             spread = np.where(both, (ask - bid) / mid, np.nan)
-        self.quotes = {(e, r, s): (num(m), num(sp)) for e, r, s, m, sp in zip(exp, rt, k, mid, spread)}
+        self.quotes = {(e, r, s): (m, sp) for e, r, s, m, sp in zip(exp, rt, k, _finite_list(mid), _finite_list(spread))}
         self.expiries = sorted(set(exp))
         self.strikes: dict[tuple[date, str], list[float]] = {}
         for e, r, s in zip(exp, rt, k):
             self.strikes.setdefault((e, r), []).append(s)
+
+
+def _finite_list(a: np.ndarray) -> list[float | None]:
+    """num() of each element, vectorized (a month of option_eod is ~100k values)."""
+    a = np.asarray(a, dtype=float)
+    return np.where(np.isfinite(a), a, None).tolist()
 
 
 class _SymbolEod:

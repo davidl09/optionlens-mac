@@ -13,7 +13,7 @@ from __future__ import annotations
 import math
 
 import numpy as np
-from scipy.special import ndtr
+from .special import ndtr
 
 IV_LOW, IV_HIGH = 1e-4, 5.0
 _SQRT_2PI = math.sqrt(2.0 * math.pi)
@@ -50,8 +50,33 @@ def _out(x):
     return float(x) if np.ndim(x) == 0 else x
 
 
+def _ncdf(x: float) -> float:
+    return 0.5 * math.erfc(-x / math.sqrt(2.0))
+
+
+_SCALAR = (int, float)
+
+
+def _price_scalar(S: float, K: float, T: float, r: float, q: float, sigma: float, call: bool) -> float:
+    """price() of one contract with plain floats (numpy's per-call overhead dominates a scalar: ~25× slower)."""
+    if T > 0 and sigma > 0 and S > 0 and K > 0:
+        sqrtT = math.sqrt(T)
+        d1 = (math.log(S / K) + (r - q + 0.5 * sigma * sigma) * T) / (sigma * sqrtT)
+        d2 = d1 - sigma * sqrtT
+        dfq, dfr = math.exp(-q * T), math.exp(-r * T)
+        if call:
+            return S * dfq * _ncdf(d1) - K * dfr * _ncdf(d2)
+        return K * dfr * _ncdf(-d2) - S * dfq * _ncdf(-d1)
+    if T > 0:
+        dfq, dfr = math.exp(-q * T), math.exp(-r * T)
+        return max(S * dfq - K * dfr, 0.0) if call else max(K * dfr - S * dfq, 0.0)
+    return max(S - K, 0.0) if call else max(K - S, 0.0)
+
+
 def price(S, K, T, r, q, sigma, right):
     """BSM option price."""
+    if isinstance(right, str) and all(isinstance(x, _SCALAR) for x in (S, K, T, r, q, sigma)):
+        return _price_scalar(float(S), float(K), float(T), float(r), float(q), float(sigma), right.upper() == "C")
     c = is_call(right)
     S, K, T, r, q, sigma, live, d1, d2, _ = _prep(S, K, T, r, q, sigma)
     Tp = np.maximum(T, 0.0)
@@ -97,7 +122,14 @@ def greeks(S, K, T, r, q, sigma, right) -> dict:
 
 
 def delta(S, K, T, r, q, sigma, right):
-    return greeks(S, K, T, r, q, sigma, right)["delta"]
+    """Delta per $1 (greeks()["delta"] without the other greeks); expired / no vol: the in-the-money indicator."""
+    c = is_call(right)
+    S, K, T, r, q, sigma, live, d1, _, _ = _prep(S, K, T, r, q, sigma)
+    dfq = np.exp(-q * np.where(live, T, 1.0))
+    n1 = ndtr(d1)
+    d = dfq * np.where(c, n1, n1 - 1.0)
+    dead = np.where(np.where(c, S > K, S < K), np.where(c, 1.0, -1.0), 0.0)
+    return _out(np.where(live, d, dead))
 
 
 def gamma(S, K, T, r, q, sigma):
@@ -159,21 +191,24 @@ def implied_vol_array(option_price, S, K, T, r, q, right, lo: float = IV_LOW, hi
     good = (lower < p) & (p < upper) & (fa <= 0) & (fb >= 0)
     x = np.where(fa == 0, a, np.where(fb == 0, b, 0.5 * (a + b)))
     done = ~good | (fa == 0) | (fb == 0)
+    act = np.flatnonzero(~done)   # each iteration works on the contracts not yet converged only
     for _ in range(iters):
-        if done.all():
+        if not act.size:
             break
-        fx = f(x)
-        a = np.where(fx < 0, x, a)
-        b = np.where(fx > 0, x, b)
-        sq = np.sqrt(T)
-        d1 = (np.log(S / K) + (r - q + 0.5 * x * x) * T) / (x * sq)
-        vega = S * dfq * _pdf(d1) * sq
+        Sa, Ka, Ta, ra, qa, pa, xa = S[act], K[act], T[act], r[act], q[act], p[act], x[act]
+        fx = np.asarray(price(Sa, Ka, Ta, ra, qa, xa, c[act])) - pa
+        aa = np.where(fx < 0, xa, a[act])
+        ba = np.where(fx > 0, xa, b[act])
+        a[act], b[act] = aa, ba
+        sq = np.sqrt(Ta)
+        d1 = (np.log(Sa / Ka) + (ra - qa + 0.5 * xa * xa) * Ta) / (xa * sq)
+        vega = Sa * dfq[act] * _pdf(d1) * sq
         with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
-            nx = x - fx / vega
-        nx = np.where(np.isfinite(nx) & (nx > a) & (nx < b), nx, 0.5 * (a + b))
-        conv = (np.abs(fx) <= 1e-12 * np.maximum(1.0, p)) | (b - a <= 1e-12)
-        x = np.where(done | conv, x, nx)
-        done = done | conv
+            nx = xa - fx / vega
+        nx = np.where(np.isfinite(nx) & (nx > aa) & (nx < ba), nx, 0.5 * (aa + ba))
+        conv = (np.abs(fx) <= 1e-12 * np.maximum(1.0, pa)) | (ba - aa <= 1e-12)
+        x[act] = np.where(conv, xa, nx)
+        act = act[~conv]
     res = np.where(good, x, np.nan)
     out[ok] = res
     return out if out.ndim else float(out)

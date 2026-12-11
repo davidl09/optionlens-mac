@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -13,6 +14,7 @@ from starlette.middleware.cors import CORSMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from .. import db, live
+from ..analytics import special
 from ..config import Settings, get_settings
 from ..jobs import scheduler
 from ..jobs.ondemand import UnknownSymbol
@@ -55,6 +57,8 @@ async def lifespan(app: FastAPI):
     if scheduler_enabled():
         await scheduler.start()
     await live.start()
+    # SciPy off the start path (analytics/special.py): imported in the background while the app's window loads
+    threading.Thread(target=special.warm, name="warm-scipy", daemon=True).start()
     try:
         yield
     finally:

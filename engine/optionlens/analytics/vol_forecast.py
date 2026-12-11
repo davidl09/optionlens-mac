@@ -43,7 +43,7 @@ from functools import cached_property
 from typing import Sequence
 
 import numpy as np
-from scipy.optimize import nnls
+from .special import nnls
 
 HAR_BLEND, VRP_IV, REVERSION, HV30 = "har_blend", "vrp_iv", "reversion", "hv30"
 METHODS = (HAR_BLEND, VRP_IV, REVERSION, HV30)

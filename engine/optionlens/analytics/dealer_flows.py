@@ -69,8 +69,9 @@ def charm_path(spot: float, strike, t, iv, r: float, q: float, is_call, weight, 
     held. A contract whose expiry is reached on the way is at its intrinsic delta from then on."""
     t = _f(t)
     elapsed = np.unique(np.append(np.arange(0.0, max(horizon, 0.0), step), max(horizon, 0.0)))
-    deltas = np.array([_dealer_delta(spot, strike, np.maximum(t - e, 0.0), iv, r, q, is_call, weight).sum()
-                       for e in elapsed])
+    # every step at once: (steps × contracts)
+    deltas = _dealer_delta(spot, strike, np.maximum(np.atleast_1d(t)[None, :] - elapsed[:, None], 0.0), iv, r, q, is_call,
+                           weight).reshape(len(elapsed), -1).sum(axis=1)
     return elapsed, -(deltas - deltas[0]) * spot
 
 

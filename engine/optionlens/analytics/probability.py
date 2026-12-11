@@ -12,7 +12,7 @@ from __future__ import annotations
 
 
 import numpy as np
-from scipy.special import ndtr
+from .special import ndtr
 
 GRID_POINTS = 2001
 GRID_WIDTH = 6.0

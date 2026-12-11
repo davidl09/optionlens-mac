@@ -126,9 +126,30 @@ def gamma_grid(spots, strike, t, iv, r: float, q: float) -> np.ndarray:
     tl, vl = np.where(live, t, 1.0), np.where(live, v, 1.0)
     b = vl * np.sqrt(tl)
     a = (r - q + 0.5 * vl * vl) * tl - np.log(np.where(live, k, 1.0))
-    d1 = (np.log(s)[:, None] + a[None, :]) / b[None, :]
-    g = np.exp(-0.5 * d1 * d1) * (np.where(live, np.exp(-q * tl), 0.0) / (b * np.sqrt(2 * np.pi)))[None, :]
-    return g / s[:, None]
+    # in place on one (m × n) buffer: x = d1/√2, then φ(d1)·e^(-qT)/(σ√T)/s (a grid this size is memory-bound)
+    x = np.log(s)[:, None] + a[None, :]
+    x *= (np.sqrt(0.5) / b)[None, :]
+    np.square(x, out=x)
+    np.negative(x, out=x)
+    np.exp(x, out=x)
+    x *= (np.where(live, np.exp(-q * tl), 0.0) / (b * np.sqrt(2 * np.pi)))[None, :]
+    x /= s[:, None]
+    return x
+
+
+NEGLIGIBLE_D1 = 12.0      # φ(12) ≈ 2e-32: a contract this many σ from every grid spot adds no gamma there
+
+
+def _reaches(spots, strike, t, iv, r: float, q: float) -> np.ndarray:
+    """Per contract: has gamma anywhere on ``spots`` (|d1| < NEGLIGIBLE_D1 at the grid spot nearest its strike, with
+    its drift's room), so a far strike's all-but-zero column is left out of the grid."""
+    s = np.asarray(spots, dtype=float)
+    k, t, v = (np.asarray(x, dtype=float) for x in (strike, t, iv))
+    with np.errstate(divide="ignore", invalid="ignore"):
+        b = v * np.sqrt(t)
+        near = np.clip(k, s.min(), s.max())
+        d1 = (np.abs(np.log(near / k)) - np.abs((r - q + 0.5 * v * v) * t)) / b
+    return ~(d1 >= NEGLIGIBLE_D1)
 
 
 def profile(spots, grid, weight) -> np.ndarray:
@@ -154,8 +175,8 @@ class Profiles:
 
     @classmethod
     def of(cls, ca: ChainArrays) -> "Profiles":
-        rows = np.isfinite(ca.iv) & (ca.iv > 0) & (ca.t > 0)
         grid = flip_grid(ca.spot)
+        rows = np.isfinite(ca.iv) & (ca.iv > 0) & (ca.t > 0) & _reaches(grid, ca.strike, ca.t, ca.iv, ca.r, ca.q)
         return cls(grid, rows, gamma_grid(grid, ca.strike[rows], ca.t[rows], ca.iv[rows], ca.r, ca.q))
 
     def net(self, weight) -> np.ndarray:

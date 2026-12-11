@@ -8,15 +8,63 @@ is calendar days from the as-of date (New York) to expiry.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, fields, replace
 from datetime import date, datetime
-from typing import Any, Iterable, Sequence
+from typing import Any, Callable, Iterable, Iterator, Sequence
 
 import numpy as np
 
 from . import bs, iv_rule, markets
 from .calendar import NY, year_fraction_to_expiry
 from .vol_forecast import VolForecast
+
+
+def _finite_list(a: np.ndarray) -> list[float | None]:
+    """Each element as a float, None where not finite."""
+    a = np.asarray(a, dtype=float)
+    return np.where(np.isfinite(a), a, None).tolist()
+
+
+class LazyRows:
+    """A chain's source contract rows (ChainArrays.src), built on first access: most requests read only the arrays,
+    and building ~10k row objects is most of a chain load. Indexing, slicing and iteration as the built object array
+    (a race builds them twice, the same rows)."""
+
+    __slots__ = ("_build", "_rows")
+
+    def __init__(self, build: Callable[[], np.ndarray]):
+        self._build: Callable[[], np.ndarray] | None = build
+        self._rows: np.ndarray | None = None
+
+    def rows(self) -> np.ndarray:
+        if self._rows is None:
+            build = self._build
+            if build is not None:
+                self._rows = build()
+                self._build = None
+        return self._rows  # type: ignore[return-value]
+
+    def __getitem__(self, i: Any) -> Any:
+        return self.rows()[i]
+
+    def __iter__(self) -> Iterator[Any]:
+        return iter(self.rows())
+
+    def __len__(self) -> int:
+        return len(self.rows())
+
+
+_FIELD_NAMES: dict[type, tuple[str, ...]] = {}
+
+
+def _with(c: Any, **changes: Any) -> Any:
+    """dataclasses.replace for a dataclass whose fields are all init fields, without its per-call introspection (a
+    chain rebuilds ~10k rows)."""
+    cls = type(c)
+    names = _FIELD_NAMES.get(cls)
+    if names is None:
+        names = _FIELD_NAMES[cls] = tuple(f.name for f in fields(cls))
+    return cls(*[changes[k] if k in changes else getattr(c, k) for k in names])
 
 
 @dataclass(frozen=True, eq=False)
@@ -47,7 +95,7 @@ class ChainArrays:
     t: np.ndarray                   # years to expiry
     dte: np.ndarray                 # int calendar days
     osi: np.ndarray                 # object: OSI codes (None when not supplied)
-    src: np.ndarray                 # object: the source contract rows (None when not supplied)
+    src: "np.ndarray | LazyRows"     # object: the source contract rows (None when not supplied; LazyRows)
     next_reaction: date | None = None   # expected reaction session of the next earnings (timing-aware)
     iv_computed: np.ndarray | None = None   # bool: the row's IV was solved from its price (iv_rule); None = none
     iv_spot: np.ndarray | None = None       # the underlying price the row's IV was solved at (its quote's time)
@@ -140,9 +188,6 @@ class ChainArrays:
         given_iv = col(iv)[order]
         labels = np.array([None] * n if iv_source is None else list(iv_source), dtype=object)[order] if n else \
             np.zeros(0, dtype=object)
-        src_a = np.empty(n, dtype=object)
-        if src is not None:
-            src_a[:] = list(src)
         osi_a = np.empty(n, dtype=object)
         if osi is not None:
             osi_a[:] = list(osi)
@@ -184,18 +229,26 @@ class ChainArrays:
         greeks = {x: np.where(has_src_greeks, given_g[x], np.where(live, np.asarray(g[x], dtype=float), np.nan))
                   for x in given_g}
         out_labels = np.where(rule_label == "source", labels, rule_label) if n else labels
-        src_a = src_a[order]
-        if src is not None:
+        def rows() -> np.ndarray:
+            """The source rows in chain order with the rule's IV, greeks and labels (built on first use: LazyRows)."""
+            src_a = np.empty(n, dtype=object)
+            src_a[:] = list(src() if callable(src) else src)
+            src_a = src_a[order]
+            # the per-row values as Python lists once (finite floats, else None), then each row rebuilt with them
+            has_iv = np.isfinite(rule_iv).tolist()
+            iv_l = _finite_list(rule_iv)
+            g_l = {x: _finite_list(greeks[x]) for x in greeks}
+            src_g, live_l, lab_l, why_l = has_src_greeks.tolist(), live.tolist(), list(out_labels), list(reason)
             for i in range(n):
                 c = src_a[i]
                 if c is None or not hasattr(c, "iv_reason"):
                     continue
-                gs = (getattr(c, "greeks_source", None) or iv_rule.COMPUTED if has_src_greeks[i] else
-                      iv_rule.COMPUTED if live[i] else None)
-                src_a[i] = replace(c, iv=float(rule_iv[i]) if np.isfinite(rule_iv[i]) else None,
-                                   iv_source=out_labels[i] if np.isfinite(rule_iv[i]) else None,
-                                   iv_reason=reason[i], greeks_source=gs,
-                                   **{x: float(greeks[x][i]) if np.isfinite(greeks[x][i]) else None for x in greeks})
+                gs = (getattr(c, "greeks_source", None) or iv_rule.COMPUTED if src_g[i] else
+                      iv_rule.COMPUTED if live_l[i] else None)
+                src_a[i] = _with(c, iv=iv_l[i], iv_source=lab_l[i] if has_iv[i] else None, iv_reason=why_l[i],
+                                 greeks_source=gs, **{x: g_l[x][i] for x in g_l})
+            return src_a
+        src_rows = LazyRows(rows) if src is not None else np.empty(n, dtype=object)
         return cls(
             symbol=symbol, spot=float(spot), asof=asof, r=float(r), q=float(q), hv30=hv30,
             iv_rank=iv_rank, next_earnings=next_earnings, expiries=expiries, exp_idx=ei,
@@ -204,7 +257,7 @@ class ChainArrays:
             volume=vol_o, oi=np.nan_to_num(col(oi)[order]),
             iv=rule_iv, delta=greeks["delta"], gamma=greeks["gamma"], theta=greeks["theta"], vega=greeks["vega"],
             t=exp_t[ei] if n else np.zeros(0), dte=exp_dte[ei] if n else np.zeros(0, int),
-            osi=osi_a[order], src=src_a, next_reaction=next_reaction,
+            osi=osi_a[order], src=src_rows, next_reaction=next_reaction,
             iv_computed=from_price, iv_spot=S_q, iv_t=T_q, iv_reason=reason,
         )
 
