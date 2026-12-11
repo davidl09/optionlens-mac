@@ -1,0 +1,52 @@
+name: macOS zip
+
+# One macOS build (ci.yml calls it once per CPU): the zip as users get it, tested inside the .app and after
+# extraction, uploaded as the artifact OptionLens-mac-<arch>.
+on:
+  workflow_call:
+    inputs:
+      arch:
+        required: true
+        type: string
+      runner:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: macOS zip (${{ inputs.arch }})
+    runs-on: ${{ inputs.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: astral-sh/setup-uv@v6
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - name: Tag matches the app version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: test "${GITHUB_REF_NAME#v}" = "$(node -p 'require("./package.json").version')"
+      - name: Bundle Python + engine for ${{ inputs.arch }}
+        run: ./scripts/bundle-engine.sh
+      - name: Build OptionLens.app
+        run: npm run dist:mac -- --${{ inputs.arch }}
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      - name: Verify the app — signature, minimum macOS, bundled engine starts from inside the .app
+        run: ./scripts/verify-mac-app.sh "$(ls -d release/mac*/OptionLens.app | head -n 1)"
+      - name: Zip the app (ditto)
+        run: echo "ZIP=$(./scripts/zip-mac-app.sh ${{ inputs.arch }})" >> "$GITHUB_ENV"
+      - name: Verify the zip — extract with ditto, same checks on the extracted app
+        run: ./scripts/verify-mac-zip.sh "$ZIP"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OptionLens-mac-${{ inputs.arch }}
+          path: ${{ env.ZIP }}
+          if-no-files-found: error
+

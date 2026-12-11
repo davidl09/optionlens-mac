@@ -93,7 +93,12 @@ export class Updater {
     }
     this.checkedAt = this.d.now().toISOString();
     this.release = r;
-    if (r.draft || r.prerelease || !isUpdate(r.version, this.d.currentVersion)) {
+    // a release whose build for this system is not attached yet (CI publishes the Apple Silicon zip first and
+    // attaches the other builds as they finish) is not offered until it is
+    const name = this.d.assetName(r.version);
+    const pending = name !== null && !r.assets.some((a) => a.name === name);
+    if (r.draft || r.prerelease || !isUpdate(r.version, this.d.currentVersion) || pending) {
+      if (pending && isUpdate(r.version, this.d.currentVersion)) this.d.log.info(`update ${r.version}: ${name} not attached yet`);
       this.staged = null;
       this.set("up-to-date", { blocked: null });
       return;

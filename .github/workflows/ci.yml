@@ -127,7 +127,6 @@ jobs:
   windows:
     name: Windows x64 — setup.exe + zip, bundled engine, installed app
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
-    needs: [app, engine, packaged, shell]
     runs-on: windows-latest
     defaults:
       run:
@@ -140,7 +139,6 @@ jobs:
           cache: npm
       - uses: astral-sh/setup-uv@v6
       - run: npm ci
-      - run: npm run typecheck
       - name: Unit tests that exercise Windows (PowerShell update helper, file locks, platform module)
         run: |
           npx vitest run electron/main/updater/windows-helper.test.ts electron/main/fs-retry.test.ts electron/main/import-data.test.ts electron/main/db-backup.test.ts
@@ -199,54 +197,46 @@ jobs:
             ${{ env.ZIP }}
           if-no-files-found: error
 
-  mac:
-    name: macOS zip (${{ matrix.arch }})
+  # Packaging starts with the tests instead of after them; the release jobs wait for every test.
+  mac_arm64:
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
-    needs: [app, engine, packaged, shell]
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: arm64
-            runner: macos-latest
-          - arch: x64
-            runner: macos-15-intel
-    runs-on: ${{ matrix.runner }}
+    uses: ./.github/workflows/mac-build.yml
+    with: { arch: arm64, runner: macos-latest }
+
+  mac_x64:
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    uses: ./.github/workflows/mac-build.yml
+    with: { arch: x64, runner: macos-15-intel }
+
+  release_mac:
+    # The Apple Silicon zip first (the fastest build): the release is published with it as soon as it and every
+    # test pass; the updater offers a release to other systems once their build is attached (updater.ts).
+    name: Publish the release with the Apple Silicon zip
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [app, engine, shell, packaged, mac_arm64]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/download-artifact@v4
         with:
-          node-version: 22
-          cache: npm
-      - uses: astral-sh/setup-uv@v6
-      - run: npm ci
-      - run: npm run typecheck
-      - run: npm test
-      - name: Tag matches the app version
-        if: startsWith(github.ref, 'refs/tags/v')
-        run: test "${GITHUB_REF_NAME#v}" = "$(node -p 'require("./package.json").version')"
-      - name: Bundle Python + engine for ${{ matrix.arch }}
-        run: ./scripts/bundle-engine.sh
-      - name: Build OptionLens.app
-        run: npm run dist:mac -- --${{ matrix.arch }}
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: "false"
-      - name: Verify the app — signature, minimum macOS, bundled engine starts from inside the .app
-        run: ./scripts/verify-mac-app.sh "$(ls -d release/mac*/OptionLens.app | head -n 1)"
-      - name: Zip the app (ditto)
-        run: echo "ZIP=$(./scripts/zip-mac-app.sh ${{ matrix.arch }})" >> "$GITHUB_ENV"
-      - name: Verify the zip — extract with ditto, same checks on the extracted app
-        run: ./scripts/verify-mac-zip.sh "$ZIP"
-      - uses: actions/upload-artifact@v4
+          name: OptionLens-mac-arm64
+          path: assets
+      - name: The Apple Silicon zip (name as electron/main/updater/asset.ts expects)
+        run: |
+          ls -l assets
+          test -s "assets/OptionLens-${GITHUB_REF_NAME#v}-arm64.zip"
+          test "$(ls assets | wc -l)" -eq 1
+      - uses: softprops/action-gh-release@v2
         with:
-          name: OptionLens-mac-${{ matrix.arch }}
-          path: ${{ env.ZIP }}
-          if-no-files-found: error
+          files: assets/*
+          fail_on_unmatched_files: true
+          generate_release_notes: true
 
   release:
-    name: Attach every OS's assets to the GitHub Release
+    name: Attach the other builds to the release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [mac, windows, packaged]
+    needs: [release_mac, mac_x64, windows, packaged]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -256,16 +246,16 @@ jobs:
           pattern: OptionLens-*
           merge-multiple: true
           path: assets
-      - name: Exactly the five release assets (names as electron/main/updater/asset.ts expects)
+      - name: The four other release assets (names as electron/main/updater/asset.ts expects)
         run: |
           V="${GITHUB_REF_NAME#v}"
+          rm -f "assets/OptionLens-$V-arm64.zip"   # published by release_mac
           ls -l assets
-          for f in "OptionLens-$V-arm64.zip" "OptionLens-$V-x64.zip" "OptionLens-$V-win-x64.zip" "OptionLens-$V-win-x64-setup.exe" "OptionLens-$V-linux-x64.AppImage"; do
+          for f in "OptionLens-$V-x64.zip" "OptionLens-$V-win-x64.zip" "OptionLens-$V-win-x64-setup.exe" "OptionLens-$V-linux-x64.AppImage"; do
             test -s "assets/$f" || { echo "missing $f" >&2; exit 1; }
           done
-          test "$(ls assets | wc -l)" -eq 5
+          test "$(ls assets | wc -l)" -eq 4
       - uses: softprops/action-gh-release@v2
         with:
           files: assets/*
           fail_on_unmatched_files: true
-          generate_release_notes: true

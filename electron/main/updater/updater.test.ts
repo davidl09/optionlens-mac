@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { UpdateSettings, UpdateStatus } from "../../shared/api";
 import { silentLogger } from "../log";
-import { releaseJson, REPO } from "./fixtures.test-helper";
+import { asset, releaseJson, REPO } from "./fixtures.test-helper";
 import { EMPTY_RECORD, type UpdateRecord } from "./record";
 import { parseRelease, type Release } from "./release";
 import { Updater, type UpdaterDeps } from "./updater";
@@ -45,6 +45,14 @@ describe("updater", () => {
       expect(h.d.download).not.toHaveBeenCalled();
       expect(h.d.notify).not.toHaveBeenCalled();
     }
+  });
+
+  it("a release without this system's build yet (attached later by CI) is not offered until it is", async () => {
+    const h = harness({ latest: parseRelease(releaseJson({ assets: [asset("OptionLens-0.1.3-x64.zip")] }), REPO), settings: { auto: true } });
+    await h.u.check();
+    expect(h.u.status()).toMatchObject({ phase: "up-to-date" });
+    expect(h.d.download).not.toHaveBeenCalled();
+    expect(h.d.notify).not.toHaveBeenCalled();
   });
 
   it("manual mode: tells the user once per version, then downloads, verifies, stages and installs on request", async () => {
@@ -114,9 +122,9 @@ describe("updater", () => {
     await failed.u.check();
     expect(failed.u.status()).toMatchObject({ phase: "error", error: expect.stringMatching(/rate limit/) });
 
-    const noDigest = harness({ latest: parseRelease(releaseJson({ assets: [] }), REPO) });
+    const noDigest = harness({ latest: parseRelease(releaseJson({ assets: [asset("OptionLens-0.1.3-arm64.zip", { digest: null })] }), REPO) });
     await noDigest.u.check();
-    expect(await noDigest.u.installNow()).toMatchObject({ ok: false, error: expect.stringMatching(/has no OptionLens-0.1.3-arm64.zip/) });
+    expect(await noDigest.u.installNow()).toMatchObject({ ok: false, error: expect.stringMatching(/no SHA-256 digest/) });
 
     const bad = harness();
     bad.d.download.mockRejectedValueOnce(new Error("The download's SHA-256 (x) does not match the release (y); it was deleted."));
