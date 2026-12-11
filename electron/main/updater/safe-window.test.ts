@@ -27,9 +27,10 @@ describe("safe-window policy", () => {
     expect(installBlocker(ctx({ now: at("2026-11-18T21:20:00Z") }), false)).toMatch(/16:15–16:50/);
   });
 
-  it("Restart now skips the idle rule but not the import or the close", () => {
+  it("Restart now skips the idle rule and the closing collection, not an import", () => {
     expect(installBlocker(ctx({ idleSeconds: 0, windowFocused: true }), true)).toBeNull();
     expect(installBlocker(ctx({ importing: true }), true)).toMatch(/import/);
-    expect(installBlocker(ctx({ now: at("2026-11-18T21:20:00Z") }), true)).toMatch(/closing data/);
+    expect(installBlocker(ctx({ now: at("2026-11-18T21:20:00Z") }), true)).toBeNull();   // the user's call
+    expect(installBlocker(ctx({ now: at("2026-11-18T21:20:00Z") }), false)).toMatch(/closing data/);   // automatic: waits
   });
 });
