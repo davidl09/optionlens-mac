@@ -59,31 +59,42 @@ export interface EChartProps {
   keepZoom?: boolean;
   /** The zoom (the first dataZoom's start / end, in %) after each option change and each zoom or pan. */
   onZoom?: (zoom: { start: number; end: number }) => void;
+  /** Zoom to these category indices (first, last) on each option change instead of keeping the user's zoom. */
+  zoomTo?: readonly [number, number] | null;
+  /** The user zoomed or panned (not a zoom this component applied). */
+  onUserZoom?: () => void;
 }
 
 type ZoomOption = { dataZoom?: { start?: number; end?: number }[] } | undefined;
 const zoomOf = (c: echarts.ECharts) => (c.getOption() as ZoomOption)?.dataZoom?.[0];
 const zoomAt = (c: echarts.ECharts) => ({ start: zoomOf(c)?.start ?? 0, end: zoomOf(c)?.end ?? 100 });
 
-export function EChart({ option, height = 260, onClick, ariaLabel, keepZoom = false, onZoom }: EChartProps) {
+export function EChart({ option, height = 260, onClick, ariaLabel, keepZoom = false, onZoom, zoomTo = null, onUserZoom }: EChartProps) {
   const el = useRef<HTMLDivElement>(null);
   const chart = useRef<echarts.ECharts | null>(null);
   const clickRef = useRef(onClick);
   clickRef.current = onClick;
   const zoomRef = useRef(onZoom);
   zoomRef.current = onZoom;
+  const userZoomRef = useRef(onUserZoom);
+  userZoomRef.current = onUserZoom;
+  const applying = useRef(false);   // a dataZoom this component dispatches (its datazoom event is not the user's)
 
   useEffect(() => {
     if (!el.current) return undefined;
     const c = echarts.init(el.current, undefined, { renderer: "canvas" });
     chart.current = c;
     c.on("click", (p) => clickRef.current?.(p as ChartClick));
-    c.on("datazoom", () => zoomRef.current?.(zoomAt(c)));
+    c.on("datazoom", () => {
+      if (!applying.current) userZoomRef.current?.();
+      zoomRef.current?.(zoomAt(c));
+    });
     const ro = new ResizeObserver(() => c.resize());
     ro.observe(el.current);
     return () => { ro.disconnect(); c.dispose(); chart.current = null; };
   }, []);
 
+  const [from, to] = zoomTo ?? [];
   useEffect(() => {
     const c = chart.current;
     if (!c) return;
@@ -91,11 +102,15 @@ export function EChart({ option, height = 260, onClick, ariaLabel, keepZoom = fa
     // rendered at once: with lazyUpdate the replaced series' old elements stay under the pointer until the next frame,
     // and a mousemove there reads data that no longer exists (ECharts: "getRawIndex" of undefined)
     c.setOption(option, { notMerge: true });
-    if (zoom && zoom.start !== undefined && zoom.end !== undefined && (zoom.start > 0 || zoom.end < 100)) {
+    applying.current = true;
+    if (from !== undefined && to !== undefined) {
+      c.dispatchAction({ type: "dataZoom", startValue: from, endValue: to });
+    } else if (zoom && zoom.start !== undefined && zoom.end !== undefined && (zoom.start > 0 || zoom.end < 100)) {
       c.dispatchAction({ type: "dataZoom", start: zoom.start, end: zoom.end });
     }
+    applying.current = false;
     zoomRef.current?.(zoomAt(c));
-  }, [option, keepZoom]);
+  }, [option, keepZoom, from, to]);
 
   return <div ref={el} className="echart" style={{ height }} role="img" aria-label={ariaLabel} />;
 }

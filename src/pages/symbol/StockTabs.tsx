@@ -24,7 +24,7 @@ import { offHours, SESSION_LABEL, sessionBands, sessionsShown } from "../../lib/
 import { loadPref, savePref } from "../../lib/storage";
 import { levelLabels, profileOverlay, type ProfileOverlay } from "../../lib/volumeProfile";
 import { useTabQuery, useTabState } from "../../state/tabState";
-import { type ChartWindow, sameWindow } from "../../lib/chartWindow";
+import { type ChartWindow, optionsHoursIndices, sameWindow } from "../../lib/chartWindow";
 import { flipBand, flipZoneText, gammaLevels } from "../../lib/dealer";
 import { gexFilterParts, gexPanel, gexSettings } from "../../lib/gex";
 import { noChainCode } from "./ChainRefresh";
@@ -155,7 +155,7 @@ function intradaySeries(bars: IntradayBar[], range: IntradayBars["range"], smas:
   };
 }
 
-function IntradayBody({ sym, d, smas, vwap, fill, overlays }: { sym: string; d: IntradayBars; smas: SmaLength[]; vwap: boolean; fill: IntradayResult | "fetching" | null; overlays: PriceOverlays }) {
+function IntradayBody({ sym, d, smas, vwap, fill, overlays, hours }: { sym: string; d: IntradayBars; smas: SmaLength[]; vwap: boolean; fill: IntradayResult | "fetching" | null; overlays: PriceOverlays; hours: OptionsHours }) {
   const live = useLiveCandle(sym, d.bars, INTERVAL_MS[d.interval]);
   const shown = live.bars;
   const liveBuilt = (d.lag_s ?? 0) > LAG_NOTE_S && (d.sources.includes("live") || shown.length > d.bars.length);
@@ -165,13 +165,14 @@ function IntradayBody({ sym, d, smas, vwap, fill, overlays }: { sym: string; d: 
     return layoutGaps(shown, d.gaps ?? [], ms, (g) => gapText(g, d, ms));
   }, [shown, d]);
   const series = useMemo(() => intradaySeries(shown, d.range, smas, vwap ? { label: vwapLabel(d), values: vwapValues(shown, liveVwap, d.trade_date_end) } : null, layout), [shown, d, smas, vwap, liveVwap, layout]);
+  const pinned = useMemo(() => (hours.on ? optionsHoursIndices(series.times) : null), [hours.on, series.times]);
   const short = smas.filter((n) => shown.length < n);
   const off = sessionsShown(shown);
   const bridge = fill === "fetching" ? "Fetching the missing bars from IBKR…"
     : fill && fill.status !== "fetched" ? `IBKR: ${fill.message}` : null;
   return (
     <>
-      {d.bars.length > 0 ? <CandlesVolume series={series} live {...overlays} key={`${d.range}|${d.interval}`} />
+      {d.bars.length > 0 ? <CandlesVolume series={series} live {...overlays} pinned={pinned} onUnpin={hours.off} key={`${d.range}|${d.interval}`} />
         : <EmptyNotice>{bridge ?? `No ${d.interval} bars stored for ${sym} in this range yet${d.problem ? ` (${d.problem})` : ""}. They come from Questrade (Settings → Data sources) or, in the desktop app, from the IBKR bridge.`}</EmptyNotice>}
       <div className="legend-note small muted">
         Times in New York (ET) · {off.length ? <span className="session-note">every session: {off.map((k) => SESSION_LABEL[k].toLowerCase()).join(", ")} shaded</span> : "regular hours (no bars outside them)"} · {off.includes("overnight") ? "closed hours and weekend gaps collapsed" : "overnight and weekend gaps collapsed"}
@@ -191,13 +192,16 @@ function IntradayBody({ sym, d, smas, vwap, fill, overlays }: { sym: string; d: 
 /** How often the intraday bars are reloaded while live quotes flow and the window is visible. */
 const BARS_RELOAD_MS = 60_000;
 
-function IntradayChart({ sym, view, smas, vwap, overlays }: {
-  sym: string; view: Extract<ChartView, { kind: "intraday" }>; smas: SmaLength[]; vwap: boolean; overlays: PriceOverlays;
+/** The 1D chart held on today's options hours (09:30–16:00 ET), following new bars; off once the user zooms. */
+interface OptionsHours { on: boolean; off: () => void }
+
+function IntradayChart({ sym, view, smas, vwap, overlays, hours }: {
+  sym: string; view: Extract<ChartView, { kind: "intraday" }>; smas: SmaLength[]; vwap: boolean; overlays: PriceOverlays; hours: OptionsHours;
 }) {
   const st = useApi(() => api.intradayBars(sym, view.interval, view.range), [sym, view.interval, view.range]);
   const fill = useBridgeFill(sym, st.data, st.reload);
   useLiveInterval(st.reload, BARS_RELOAD_MS);   // settled source bars replace the live-built ones
-  return <Async state={st}>{(d) => <IntradayBody sym={sym} d={d} smas={smas} vwap={vwap} fill={fill} overlays={overlays} />}</Async>;
+  return <Async state={st}>{(d) => <IntradayBody sym={sym} d={d} smas={smas} vwap={vwap} fill={fill} overlays={overlays} hours={hours} />}</Async>;
 }
 
 /** The volume profile of the range shown, or of its `window` in view (while `on`): reloaded with the bars' cadence,
@@ -272,6 +276,8 @@ export function ChartTab() {
   const [vwapOn, setVwapOn] = useTabState("vwap", true);
   const [gexOn, setGexOn] = useTabState("gex", false);
   const [levelsOn, setLevelsOn] = useTabState("gammaLevels", false);
+  const [hoursOn, setHoursOn] = useTabState("optionsHours", false);
+  const hours = useMemo<OptionsHours>(() => ({ on: hoursOn, off: () => setHoursOn(false) }), [hoursOn, setHoursOn]);
   const [profileOn, setProfileOn] = useState(() => loadPref(PROFILE_PREF) === "1");
   const toggleProfile = () => setProfileOn((on) => { savePref(PROFILE_PREF, on ? "0" : "1"); return !on; });
   const offered = RANGE_INTERVALS[view.range];
@@ -309,6 +315,11 @@ export function ChartTab() {
               <input type="checkbox" checked={vwapOn} onChange={() => setVwapOn((on) => !on)} />VWAP
             </label>
           )}
+          {view.kind === "intraday" && view.range === "1d" && (
+            <label className={`chip ${hoursOn ? "on" : ""}`} title="Zoom to the options trading hours (09:30–16:00 ET) of the latest trading day and stay there as new bars arrive. Zooming or panning the chart turns it off.">
+              <input type="checkbox" checked={hoursOn} onChange={() => setHoursOn((on) => !on)} />Options hours
+            </label>
+          )}
           <label className={`chip ${profileOn ? "on" : ""}`} title="Traded volume at each price over the part of the range in view, in a panel beside the price axis: point of control (POC, most volume) and the value area (VAH–VAL, 70% of the volume)">
             <input type="checkbox" checked={profileOn} onChange={toggleProfile} />Volume profile
           </label>
@@ -322,7 +333,7 @@ export function ChartTab() {
       </div>
     }>
       {view.kind === "daily" ? <DailyChart sym={sym} range={view.range} smas={smas} overlays={overlays} />
-        : <IntradayChart sym={sym} view={view} smas={smas} vwap={vwapOn} overlays={overlays} />}
+        : <IntradayChart sym={sym} view={view} smas={smas} vwap={vwapOn} overlays={overlays} hours={hours} />}
       {profileOn && <ProfileNote {...prof} overlay={overlay} />}
       {(gexOn || levelsOn) && <GammaNote sym={sym} {...gamma} />}
     </Card>

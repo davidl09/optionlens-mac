@@ -136,3 +136,29 @@ test("screenshots: 1D and 5D with the profile, dark and light", async ({ page })
   await page.waitForTimeout(300);
   await page.locator(".card", { has: page.locator(".echart") }).first().screenshot({ path: `${dir}/vp-5D-zoomed-light.png` });
 });
+
+test("Options hours holds the 1D chart on 09:30 onward; zooming by hand turns it off", async ({ page }) => {
+  const live = await setup(page);
+  live.serve(sse("status", STATUS.closed));
+  const asked: string[] = [];
+  page.on("request", (r) => { if (r.url().includes("/volume-profile")) asked.push(new URL(r.url()).search); });
+  const hours = page.locator("label.chip", { hasText: "Options hours" });
+  await page.goto("/s/AAPL/chart?range=5d");
+  await expect(page.locator(".chart-summary")).toBeAttached();
+  await expect(hours).toHaveCount(0);                                            // 1D only
+  await page.goto("/s/AAPL/chart?range=1d");
+  await chip(page).click();
+  await expect.poll(() => asked.length).toBe(1);
+  await hours.click();
+  await expect(hours).toHaveClass(/\bon\b/);
+  await expect.poll(() => asked.length).toBe(2);
+  const q = new URLSearchParams(asked[1]);
+  expect(new Date(q.get("start")!).toISOString()).toMatch(/T14:30:00/);           // 09:30 EST
+  expect(q.get("end")).toBeNull();                                               // through the newest bar
+
+  const box = (await page.locator(".echart canvas").first().boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height * 0.3);
+  for (let i = 0; i < 4; i++) await page.mouse.wheel(0, -200);
+  await expect(hours).not.toHaveClass(/\bon\b/);
+  expect(live.errors).toEqual([]);
+});

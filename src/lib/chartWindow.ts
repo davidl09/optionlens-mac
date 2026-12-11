@@ -1,5 +1,6 @@
 // The part of the price chart in view (its zoom / pan window) as a time window, for what is computed over the bars
 // in view (the volume profile: GET /volume-profile?start=&end=). Pure.
+import { nyParts } from "./chartRange";
 
 /** Bars starting from `start` to `end` (inclusive; a time or a date as the chart's categories have them). An open side
  * (null) is the range's own edge, so a window reaching the newest bar keeps taking new bars as they arrive. */
@@ -23,3 +24,23 @@ export function zoomIndices(count: number, startPct: number, endPct: number): [n
 
 export const sameWindow = (a: ChartWindow | null, b: ChartWindow | null) =>
   a === b || (a !== null && b !== null && a.start === b.start && a.end === b.end);
+
+/** US options trading hours, New York minutes of the day: 09:30–16:00. */
+export const OPTIONS_OPEN_MIN = 9 * 60 + 30;
+export const OPTIONS_CLOSE_MIN = 16 * 60;
+
+/** The category indices (first, last) of the newest trade date's options hours (09:30–16:00 ET) in `times`, so far:
+ * the window grows with each new bar until the close. null when no category falls in those hours. */
+export function optionsHoursIndices(times: readonly string[]): [number, number] | null {
+  const at = times.map((ts) => {
+    const p = nyParts(Date.parse(ts));
+    const min = p.hour * 60 + p.minute;
+    return { day: `${p.month}-${p.day}`, open: min >= OPTIONS_OPEN_MIN && min < OPTIONS_CLOSE_MIN };
+  });
+  let to = at.length - 1;
+  while (to >= 0 && !at[to].open) to--;
+  if (to < 0) return null;
+  let from = to;
+  while (from > 0 && at[from - 1].open && at[from - 1].day === at[to].day) from--;
+  return [from, to];
+}

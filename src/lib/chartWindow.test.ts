@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chartWindow, sameWindow, zoomIndices } from "./chartWindow";
+import { chartWindow, optionsHoursIndices, sameWindow, zoomIndices } from "./chartWindow";
 
 const T = ["09:30", "09:31", "09:32", "09:33", "09:34"];
 
@@ -28,5 +28,18 @@ describe("the chart's window in view", () => {
     expect(sameWindow({ start: "a", end: null }, { start: "a", end: null })).toBe(true);
     expect(sameWindow({ start: "a", end: null }, null)).toBe(false);
     expect(sameWindow({ start: "a", end: null }, { start: "a", end: "b" })).toBe(false);
+  });
+});
+
+describe("optionsHoursIndices", () => {
+  // EST (UTC−5): 09:30 ET is 14:30Z
+  const t = (d: string, hm: string) => new Date(`2026-12-${d}T${hm}:00-05:00`).toISOString();
+  it("holds the latest day's 09:30–16:00 so far, past the after-hours bars", () => {
+    const times = [t("10", "15:59"), t("10", "16:00"), t("11", "04:00"), t("11", "09:29"), t("11", "09:30"), t("11", "12:00"), t("11", "15:59"), t("11", "16:00"), t("11", "17:00")];
+    expect(optionsHoursIndices(times)).toEqual([4, 6]);
+  });
+  it("grows with the session and is null before any regular bar", () => {
+    expect(optionsHoursIndices([t("11", "08:00"), t("11", "09:30"), t("11", "09:31")])).toEqual([1, 2]);
+    expect(optionsHoursIndices([t("11", "04:00"), t("11", "08:00")])).toBeNull();
   });
 });
