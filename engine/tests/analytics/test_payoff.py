@@ -25,13 +25,27 @@ def test_straddle_breakevens_and_unlimited_profit():
     ev = 100 * (prob.expected_call(100, 100, T, 0.3, R) + prob.expected_put(100, 100, T, 0.3, R)) - 550
     assert out["ev_iv"] == pytest.approx(ev, abs=0.05)
     assert len(out["prices"]) == 121 and len(out["pnl_expiry"]) == 121 and len(out["table"]) == 15
-    # default range: ±max(20%, 3σ√T)
+    # default range: ±max(2%, 3σ√T, 1.5× the farthest strike's distance)
     half = max(0.20, 3 * 0.3 * np.sqrt(T))
     assert half > 0.2
     assert out["prices"][0] == pytest.approx(100 * (1 - half)) and out["prices"][-1] == pytest.approx(100 * (1 + half))
     short = payoff.calculate([Leg("option", 1, "C", 100, date(2026, 1, 9), 1.0, 0.2)], 100.0, NOW, R, Q)
-    assert short["prices"][0] == pytest.approx(80.0) and short["prices"][-1] == pytest.approx(120.0)
+    half_short = 3 * 0.2 * np.sqrt(year_fraction_to_expiry(date(2026, 1, 9), NOW))       # ≈ ±6%: sized to the position
+    assert short["prices"][0] == pytest.approx(100 * (1 - half_short)) and short["prices"][-1] == pytest.approx(100 * (1 + half_short))
     assert out["pnl_today"] == out["pnl_eval"]
+
+
+def test_default_range_fits_a_0dte_butterfly_and_keeps_far_strikes_in_view():
+    """A 0DTE iron butterfly around 710: a few dollars around its strikes (±2% floor), not ±20%; a far strike widens it."""
+    now = datetime(2026, 12, 11, 13, 40, tzinfo=NY)
+    exp = date(2026, 12, 11)
+    fly = [Leg("option", 1, "C", 712, exp, 0.32, 0.234), Leg("option", -1, "C", 710, exp, 0.94, 0.225),
+           Leg("option", -1, "P", 710, exp, 1.40, 0.279), Leg("option", 1, "P", 708, exp, 0.61, 0.282)]
+    lo, hi = payoff.default_range(fly, 709.82, now, 0.0, None)
+    assert (lo, hi) == (pytest.approx(709.82 * 0.98), pytest.approx(709.82 * 1.02))
+    far = payoff.default_range([*fly, Leg("option", 1, "P", 650, exp, 0.01, 0.6)], 709.82, now, 0.0, None)
+    assert far[0] < 650 < 709.82 < far[1]
+    assert payoff.default_range([], 100.0, now, 0.0, 0.3) == (pytest.approx(80.0), pytest.approx(120.0))   # stock only
 
 
 def test_synthetic_long_against_a_short_call_has_a_capped_loss():

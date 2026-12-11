@@ -44,6 +44,26 @@ def _sigma_at(l: Leg, at: datetime | None, shift: float, vol: LegVol | None) -> 
     return float(leg_sigma(l, at, shift, vol))
 
 
+MIN_HALF = 0.02           # options: the default range is at least spot ± 2%
+STOCK_HALF = 0.20         # stock only: spot ± 20%
+STRIKE_MARGIN = 1.5       # the range reaches 1.5× the farthest strike's distance from spot
+
+
+def default_range(opts: Sequence[Leg], spot: float, now: datetime, iv_shift: float, hv30: float | None) -> tuple[float, float]:
+    """The P/L chart's default price range, sized to the position: spot ± the largest of 3σ√T to the last expiry, 1.5×
+    the farthest strike's distance and 2% (a 0DTE butterfly gets a few dollars around its strikes, not ±20%); stock
+    only: ±20%."""
+    if not opts:
+        half = STOCK_HALF
+    else:
+        ivs = [l.iv + iv_shift for l in opts if l.iv is not None]
+        sig = float(np.mean(ivs)) if ivs else (hv30 or 0.0)
+        T = year_fraction_to_expiry(max(l.expiry for l in opts), now)
+        reach = max(abs(l.strike / spot - 1.0) for l in opts) * STRIKE_MARGIN
+        half = max(MIN_HALF, 3.0 * sig * math.sqrt(T), reach)
+    return max(spot * (1.0 - half), spot * 0.01), spot * (1.0 + half)
+
+
 def _breakevens(x: np.ndarray, y: np.ndarray) -> list[float]:
     out = []
     pos = y > 0
@@ -68,14 +88,8 @@ def calculate(legs: Sequence[Leg], spot: float, now: datetime, r: float, q: floa
     first_exp = min((l.expiry for l in opts), default=None)
     exp_at = close_dt(first_exp) if first_exp else None
 
-    # default range: spot ± max(20%, 3σ√T to the last expiry)
     if price_range is None:
-        ivs = [l.iv + iv_shift for l in opts if l.iv is not None]
-        sig = float(np.mean(ivs)) if ivs else (hv30 or 0.0)
-        last = max((l.expiry for l in opts), default=None)
-        T = year_fraction_to_expiry(last, now) if last else 0.0
-        half = max(0.20, 3.0 * sig * math.sqrt(T))
-        price_range = (max(spot * (1.0 - half), spot * 0.01), spot * (1.0 + half))
+        price_range = default_range(opts, spot, now, iv_shift, hv30)
     lo, hi = price_range
     prices = np.linspace(lo, hi, max(int(points), 2))
 
