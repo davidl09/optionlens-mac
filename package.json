@@ -6,7 +6,7 @@
   "author": "OptionLens",
   "license": "UNLICENSED",
   "private": true,
-  "version": "0.1.68",
+  "version": "0.1.69",
   "type": "module",
   "main": "dist-electron/main.cjs",
   "scripts": {
