@@ -30,8 +30,8 @@ function GexHeader({ g, settings }: { g: Gex; settings: GexSettings }) {
   return (
     <span className="gex-header" data-testid="gex-header">
       <span className="gex-filters">{gexFilterParts(settings, g.selected_expiries).join(" · ")} ({n} {n === 1 ? "expiry" : "expiries"})</span>
-      <span className={`badge ${g.oi_age_hours > OI_STALE_HOURS ? "warn" : "neutral"}`} data-testid="oi-age"
-        title={`Open interest is published once a day, after the close it is from (${fmtDateTime(g.oi_asof)}); today's trades are not in it`}>
+      <span className={`badge ${g.oi_stale || g.oi_age_hours > OI_STALE_HOURS ? "warn" : "neutral"}`} data-testid="oi-age"
+        title={g.oi_warning ?? `Open interest is published once a day, after the close it is from (${fmtDateTime(g.oi_asof)}); today's trades are not in it`}>
         {oiAgeText(g.oi_asof, g.oi_age_hours, g.evaluated_at)}
       </span>
       <span title="Every figure uses each contract's time to its expiry close from this moment, at the spot shown">evaluated {fmtDateTime(g.evaluated_at)} at <MoneyText value={g.spot} /></span>

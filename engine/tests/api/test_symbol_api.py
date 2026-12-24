@@ -278,6 +278,9 @@ def test_gex_dealer_positioning_fields(client, gex_now):
     lo, hi = g["transition_zone"]
     assert lo == min(f for f in g["flips"].values() if f is not None) and hi >= lo
     assert g["oi_asof"].startswith("2026-11-18T16:00:00") and g["oi_age_hours"] == pytest.approx(23)
+    wg = g["without_gamma"]                                # the fixture's contracts without IV or gamma
+    assert wg["itm"] + wg["otm"] == g["contracts_without_gamma"] and 0 <= wg["oi_share"] < 1
+    assert g["oi_stale"] is False and g["oi_warning"].startswith("Open interest is from the 2026-11-18 close")
     band = g["oi_band"]
     assert band["volume_counted"] is True and band["flip_range"][0] <= g["flip"] <= band["flip_range"][1]
     assert all(r["call_oi_low"] <= r["call_oi"] <= r["call_oi_high"] for r in g["strikes"])

@@ -30,16 +30,25 @@ export function underlyingCandidates(symbol: string): TwsContract[] {
 export function optionContractsRequest(symbol: string, und: TwsContract, e: ExpiryPick): TwsContract {
   const l = listingOf(symbol);
   return {
-    symbol: und.symbol, secType: "OPT", exchange: l.optionExchange, currency: l.currency,
+    symbol: und.symbol, secType: "OPT", exchange: e.exchange ?? l.optionExchange, currency: l.currency,
     lastTradeDateOrContractMonth: e.expiry, tradingClass: e.tradingClass, multiplier: e.multiplier,
   };
 }
 
-/** The option parameters of `symbol`'s option exchange (SMART for OPRA, CDE for the Montréal Exchange), else all: the other exchanges repeat them. */
+/**
+ * The option parameters of `symbol`'s option exchange (SMART for OPRA, CDE for the Montréal Exchange), else all: the
+ * other exchanges repeat them. A cash index's trading classes can be split across exchanges (SPX on SMART, the SPXW
+ * dailies and weeklies on CBOE only): for an index, a class its option exchange does not list is taken from the first
+ * other exchange that does, so the near expiries are not lost.
+ */
 export function optionRows(params: OptionParams[], symbol: string): OptionParams[] {
   const exchange = listingOf(symbol).optionExchange;
   const rows = params.filter((p) => p.exchange === exchange);
-  return rows.length ? rows : params;
+  if (!rows.length) return params;
+  if (!INDEX_EXCHANGE[symbol.toUpperCase()]) return rows;
+  const classes = new Set(rows.map((p) => p.tradingClass));
+  const extra = params.filter((p) => p.exchange !== exchange && !classes.has(p.tradingClass) && classes.add(p.tradingClass));
+  return [...rows, ...extra];
 }
 
 /**
@@ -59,7 +68,8 @@ export const withMonthlies = (shape: ChainShape, monthlies: readonly string[] | 
 /** One expiry (YYYY-MM-DD) fetched on demand, strikes within ±`moneyness` (the engine's band for it). */
 export const oneExpiry = (expiry: string, moneyness: number): ChainShape => ({ expiries: 1, moneyness, expiry });
 
-export interface ExpiryPick { expiry: string; tradingClass: string; multiplier: string }
+/** `exchange`: set when the class came from another exchange than the listing's option exchange (optionRows). */
+export interface ExpiryPick { expiry: string; tradingClass: string; multiplier: string; exchange?: string }
 
 const ymd = (iso: string) => iso.replaceAll("-", "");
 
@@ -72,14 +82,14 @@ export function chooseExpiries<T extends { expiry: string }>(sorted: T[], shape:
 
 /** Every expiry (YYYYMMDD) of the rows of `symbol`'s option exchange (optionRows) on or after `now`'s New York date, ascending. */
 function openExpiries(params: OptionParams[], symbol: string, now: Date): Map<string, ExpiryPick> {
-  const standard = listingOf(symbol).optionClass;
+  const { optionClass: standard, optionExchange } = listingOf(symbol);
   const todayKey = nyYmd(now);
   const best = new Map<string, ExpiryPick>();
   for (const p of optionRows(params, symbol)) {
     for (const e of p.expirations) {
       if (!/^\d{8}$/.test(e) || e < todayKey) continue;
       const cur = best.get(e);
-      if (!cur || (p.tradingClass === standard && cur.tradingClass !== standard)) best.set(e, { expiry: e, tradingClass: p.tradingClass, multiplier: p.multiplier });
+      if (!cur || (p.tradingClass === standard && cur.tradingClass !== standard)) best.set(e, { expiry: e, tradingClass: p.tradingClass, multiplier: p.multiplier, ...(p.exchange !== optionExchange ? { exchange: p.exchange } : {}) });
     }
   }
   return new Map([...best.entries()].sort(([a], [b]) => a.localeCompare(b)));

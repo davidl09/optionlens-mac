@@ -7,6 +7,9 @@ dealers are long gamma and hedge against moves (dampening); < 0: they hedge with
 is the spot level where the chain's total net GEX, recomputed with each contract's Black-Scholes gamma at that spot
 (its IV and time to expiry), crosses zero.
 
+Contracts with OI but neither a source gamma nor an IV to compute one (no usable quote) are left out and counted
+(`contracts_without_gamma`, located by `without_gamma`); no contract is left out for its moneyness.
+
 Dealer sign models (`SIGN_MODELS`; +1 = dealers long the contract, −1 = short, 0 = not attributed):
 - naive: calls +1, puts −1 (customers sell calls, buy puts: the classic GEX convention).
 - otm_customer: customers BUY out-of-the-money options on both sides (lottery calls, protective puts), so dealers
@@ -265,4 +268,17 @@ def exposure(ca: ChainArrays, expiries: Sequence[date], strike_range: float | No
         "flip": flip, "flip_pct": None if flip is None else flip / spot - 1, "flip_reason": reason,
         "spot_above_flip": None if flip is None else spot > flip,
         "contracts": int(rows.sum()), "contracts_without_gamma": int((on & ~np.isfinite(g)).sum()),
+        "without_gamma": without_gamma(ca, on & ~np.isfinite(g), oi_[on].sum(), oi_),
     }
+
+
+def without_gamma(ca: ChainArrays, miss: np.ndarray, oi_total: float, oi) -> dict:
+    """Where the contracts left out of GEX are (``miss``: OI > 0 but neither a source gamma nor an IV to compute one,
+    i.e. no usable quote; nothing is excluded for moneyness): their share of the selected OI, how many are in / out
+    of the money, how many lie within ±5% of spot, and the nearest one's distance (fraction of spot)."""
+    k, c = ca.strike[miss], ca.is_call[miss]
+    dist = np.abs(k / ca.spot - 1)
+    itm = np.where(c, k < ca.spot, k > ca.spot)
+    return {"oi_share": float(oi[miss].sum() / oi_total) if oi_total > 0 else 0.0,
+            "itm": int(itm.sum()), "otm": int((~itm).sum()), "within_5pct": int((dist <= 0.05).sum()),
+            "nearest_pct": float(dist.min()) if dist.size else None}

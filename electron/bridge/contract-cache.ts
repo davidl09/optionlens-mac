@@ -13,7 +13,7 @@ export const SAVED_MAX_AGE_MS = 7 * 86_400_000;
 
 export interface ContractStore { read(symbol: string): unknown; write(symbol: string, v: unknown): void }
 
-interface SavedExpiry { tradingClass: string; multiplier: string; fetchedAt: string; contracts: [number, number, "C" | "P"][] }
+interface SavedExpiry { tradingClass: string; multiplier: string; exchange?: string; fetchedAt: string; contracts: [number, number, "C" | "P"][] }
 interface Entry { v: 1; symbol: string; secType: SecType; conId: number; paramsAt: string | null; params: OptionParams[]; expiries: Record<string, SavedExpiry> }
 
 /** A usable saved contract list: the underlying's conId and the unexpired expiries' contracts, oldest list first. */
@@ -89,7 +89,7 @@ export class ContractCache {
     for (const { pick, contracts } of delivered) {
       const rows = contracts.flatMap((c): [number, number, "C" | "P"][] =>
         c.conId && c.strike !== undefined && (c.right === "C" || c.right === "P") && c.lastTradeDateOrContractMonth === pick.expiry ? [[c.conId, c.strike, c.right]] : []);
-      if (rows.length) entry.expiries[pick.expiry] = { tradingClass: pick.tradingClass, multiplier: pick.multiplier, fetchedAt: at, contracts: rows };
+      if (rows.length) entry.expiries[pick.expiry] = { tradingClass: pick.tradingClass, multiplier: pick.multiplier, ...(pick.exchange ? { exchange: pick.exchange } : {}), fetchedAt: at, contracts: rows };
     }
     this.params.set(symbol, { conId, paramsAt: entry.paramsAt, params: entry.params });
     try { this.store?.write(symbol, entry); } catch { /* not saved: the next resolution tries again */ }
@@ -109,9 +109,9 @@ export class ContractCache {
       .filter(([exp, x]) => usable(exp, x, now))
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([expiry, x]) => ({
-        pick: { expiry, tradingClass: x.tradingClass, multiplier: x.multiplier }, fetchedAt: x.fetchedAt,
+        pick: { expiry, tradingClass: x.tradingClass, multiplier: x.multiplier, ...(x.exchange ? { exchange: x.exchange } : {}) }, fetchedAt: x.fetchedAt,
         contracts: x.contracts.map(([conId, strike, right]): TwsContract => ({
-          symbol: l.ticker, secType: "OPT", exchange: l.optionExchange, currency: l.currency, conId, lastTradeDateOrContractMonth: expiry, strike, right,
+          symbol: l.ticker, secType: "OPT", exchange: x.exchange ?? l.optionExchange, currency: l.currency, conId, lastTradeDateOrContractMonth: expiry, strike, right,
           tradingClass: x.tradingClass, multiplier: x.multiplier,
         })),
       }));

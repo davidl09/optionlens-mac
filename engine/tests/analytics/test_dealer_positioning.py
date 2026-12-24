@@ -70,6 +70,17 @@ def test_oi_asof_is_the_previous_close():
     assert oi_estimate.oi_asof(at(2026, 11, 30, 12), NYSE) == at(2026, 11, 27, 13)    # early close
 
 
+def test_oi_warning_says_when_levels_will_move():
+    tue, wed = at(2026, 12, 8, 16), at(2026, 12, 9, 16)
+    # a chain fetched before OCC's update, read after it: the newer OI is out
+    w = oi_estimate.warning(tue, wed, {"flip": [7396, 7396]})
+    assert w.startswith("Open interest is from the 2026-12-08 close, but the 2026-12-09 close's is already published")
+    # current OI, today's volume moves the flip and one wall
+    w = oi_estimate.warning(wed, wed, {"flip": [7396, 7449.5], "call wall": [7500, 7500], "put wall": [7300, 7350]})
+    assert "flip 7,396.00–7,449.50, put wall 7,300.00–7,350.00" in w and "call wall" not in w
+    assert oi_estimate.warning(wed, wed, {"flip": [7396, 7396], "call wall": None}) is None
+
+
 def test_volume_counts_only_after_the_oi_date():
     f = at(2026, 12, 9, 11)
     assert oi_estimate.volume_is_new(f, oi_estimate.oi_asof(f, NYSE), NYSE)

@@ -413,6 +413,8 @@ export interface Gex {
   call_wall: GexWall | null; put_wall: GexWall | null;
   flip: number | null; flip_pct: number | null; flip_reason: string | null; spot_above_flip: boolean | null;
   contracts: number; contracts_without_gamma: number;
+  /** Where the contracts left out (OI, no gamma and no IV: no usable quote) are. nearest_pct: fraction of spot. */
+  without_gamma: { oi_share: number; itm: number; otm: number; within_5pct: number; nearest_pct: number | null };
   vanna: { total: number };            // dealer $-delta change per 1 vol-point IV drop
   charm: { total_per_hour: number };   // dealer $-delta change per calendar hour
   flows: GexFlows;
@@ -421,6 +423,10 @@ export interface Gex {
   transition_zone: [number, number] | null;   // [lowest, highest] of the flips
   oi_asof: ISODateTime;      // the regular close the open interest is from
   oi_age_hours: number;
+  /** The stored chain's OI is older than the latest published (levels move at the next chain fetch). */
+  oi_stale: boolean;
+  /** One sentence on how far the levels can be trusted given the OI's age (null: current, no level in a range). */
+  oi_warning: string | null;
   /** Levels with every contract's OI at the low / high end of its intraday band. volume_counted false: the chain's
    * volume is already in its OI (band = OI). *_range: [min, max] over low, reported and high OI. */
   oi_band: { volume_counted: boolean; low: GexLevels; high: GexLevels;

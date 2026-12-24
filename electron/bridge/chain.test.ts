@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assembleChain, assembleContract, isoDate, isQuoted, listedExpiries, oneExpiry, pickExpiries, selectContracts, underlyingContract, withMonthlies } from "./chain";
+import { assembleChain, assembleContract, isoDate, isQuoted, listedExpiries, oneExpiry, optionContractsRequest, pickExpiries, selectContracts, underlyingContract, withMonthlies } from "./chain";
 import { bestPrice, TICK, TickAccumulator } from "./ticks";
 import type { TwsContract } from "./tws";
 
@@ -83,6 +83,26 @@ describe("chain planning", () => {
     ];
     const picks = pickExpiries(params, "SPX", new Date("2026-11-20T15:00:00Z"), { expiries: 3, moneyness: 0.25 });
     expect(picks.map((p) => `${p.expiry}/${p.tradingClass}`)).toEqual(["20261120/SPXW", "20261123/SPXW", "20261218/SPX"]);
+  });
+
+  it("keeps an index's daily/weekly class that IBKR lists only off the option exchange (SPXW on CBOE alone)", () => {
+    const params = [
+      { exchange: "SMART", tradingClass: "SPX", multiplier: "100", expirations: ["20261218", "20270115"], strikes: [] },
+      { exchange: "CBOE", tradingClass: "SPX", multiplier: "100", expirations: ["20261218", "20270115"], strikes: [] },
+      { exchange: "CBOE", tradingClass: "SPXW", multiplier: "100", expirations: ["20261120", "20261123", "20261218"], strikes: [] },
+    ];
+    const now = new Date("2026-11-20T15:00:00Z");
+    const picks = pickExpiries(params, "SPX", now, { expiries: 3, moneyness: 0.25 });
+    expect(picks.map((p) => `${p.expiry}/${p.tradingClass}`)).toEqual(["20261120/SPXW", "20261123/SPXW", "20261218/SPX"]);
+    expect(picks.map((p) => p.exchange)).toEqual(["CBOE", "CBOE", undefined]);   // asked where IBKR lists the class
+    expect(optionContractsRequest("SPX", underlyingContract("SPX"), picks[0]).exchange).toBe("CBOE");
+    expect(listedExpiries(params, "SPX", now)).toEqual(["2026-11-20", "2026-11-23", "2026-12-18", "2027-01-15"]);
+    // a stock's other exchanges only repeat its classes: SMART alone
+    const stock = [
+      { exchange: "SMART", tradingClass: "AAPL", multiplier: "100", expirations: ["20261218"], strikes: [] },
+      { exchange: "AMEX", tradingClass: "AAPL1", multiplier: "100", expirations: ["20261120"], strikes: [] },
+    ];
+    expect(listedExpiries(stock, "AAPL", now)).toEqual(["2026-12-18"]);
   });
 
   it("adds the listed standard monthlies to the first N (the engine's dates: Juneteenth moves June 2027's to Thursday) or picks one expiry", () => {

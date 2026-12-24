@@ -52,7 +52,7 @@ from ...fileio import read_json, write_json_atomic
 from ...models import Bar, ChainSnapshot, Dividend, ExtendedQuote, Fundamentals, IntradayBar
 from ...net import FetchError
 from ..chain_source import NotListed
-from ..osi import format_osi
+from ..osi import PM_ROOTS, format_osi
 from .auth import TokenError, TokenManager, TokenStore
 from .client import QuestradeClient
 from .errors import NOT_IN_PACKAGE, QuestradeError
@@ -174,6 +174,7 @@ class QuestradeSource:
         self._info: dict[str, tuple[date, SymbolInfo]] = {}
         self._option_ids: dict[str, tuple[date, dict[str, tuple[int, Listed]]]] = {}
         self._probed: dict[str, date] = {}   # symbol -> the New York day its other listings were last tried
+        self._pm_ids: dict[str, tuple[date, int | None]] = {}   # index -> (New York day, its PM root's listing id)
         self.uncovered = Uncovered()
         self.last_delayed: bool | None = None
         self.verification: dict | None = None   # result of the check after a token was saved (verify)
@@ -310,7 +311,10 @@ class QuestradeSource:
         cached = self._option_ids.get(symbol)
         if cached and cached[0] == today:
             return cached[1]
-        _, listed = listed_contracts(await self.api.get(f"symbols/{await self.symbol_id(symbol)}/options"), symbol)
+        expiries, listed = listed_contracts(await self.api.get(f"symbols/{await self.symbol_id(symbol)}/options"),
+                                            symbol)
+        _, pm_days, pm_listed = await self._pm_extra(symbol, today)
+        listed = {**{i: c for i, c in listed.items() if c.expiry not in pm_days}, **pm_listed}
         ids = {format_osi(symbol, c.expiry, c.right, c.strike): (qid, c) for qid, c in listed.items()}
         self._option_ids[symbol] = (today, ids)
         return ids
@@ -320,6 +324,45 @@ class QuestradeSource:
         if not info.has_options:
             return {}, {}
         return listed_contracts(await self.api.get(f"symbols/{sid}/options"), symbol)
+
+    async def _pm_listing(self, symbol: str, today: date) -> int | None:
+        """The symbolId of the listing of `symbol`'s PM root (SPX -> SPXW, osi.PM_ROOTS) that lists options, searched
+        once per New York day (None: Questrade has none). Raises QuestradeError."""
+        cached = self._pm_ids.get(symbol)
+        if cached and cached[0] == today:
+            return cached[1]
+        root = PM_ROOTS[symbol]
+        found = listings(await self.api.get("symbols/search", {"prefix": root}), root)
+        sid = None
+        for c in found:
+            if symbol_info(await self.api.get(f"symbols/{c.symbol_id}")).has_options:
+                sid = c.symbol_id
+                break
+        self._pm_ids[symbol] = (today, sid)
+        log.info("questrade %s: %s listing %s", symbol, root,
+                 f"symbolId {sid}" if sid is not None else
+                 f"not found (searched: {', '.join(c.describe() for c in found) or 'no results'})")
+        return sid
+
+    async def _pm_extra(self, symbol: str, today: date) -> tuple[int | None, dict[date, str], dict[int, Listed]]:
+        """For an index with a PM root (SPX, NDX, RUT): (the PM root's own listing id, its expiries {day:
+        expiryDate}, their contracts). Questrade may list the SPXW dailies and weeklies apart from SPX's monthlies;
+        without them the chain would hold monthlies only. A day both listings have is taken from the PM listing (as
+        listed_contracts keeps the PM root of one listing). (None, {}, {}) for other symbols, when there is no such
+        listing or Questrade refuses it (logged)."""
+        if symbol not in PM_ROOTS:
+            return None, {}, {}
+        try:
+            sid = await self._pm_listing(symbol, today)
+            if sid is None:
+                return None, {}, {}
+            pm_exp, pm_listed = listed_contracts(await self.api.get(f"symbols/{sid}/options"), symbol)
+        except QuestradeError as e:
+            if e.kind != "other":
+                raise
+            log.info("questrade %s: %s listing refused: %s", symbol, PM_ROOTS[symbol], e.reason)
+            return None, {}, {}
+        return sid, pm_exp, pm_listed
 
     async def _optioned_listing(self, symbol: str, sid: int, today: date) -> tuple[int, SymbolInfo, tuple]:
         """(symbolId, info, (expiries, listed)) of the listing of `symbol` the chain comes from: the cached one, or,
@@ -391,12 +434,17 @@ class QuestradeSource:
         if not spot:
             raise FetchError(f"questrade:markets/quotes/{sid}", None, f"no price for {symbol}")
         lo, hi = spot * (1 - moneyness), spot * (1 + moneyness)
-        open_expiries = sorted(d for d in expiries if d >= today)
+        pm_sid, pm_days, pm_listed = await self._pm_extra(symbol, today)
+        open_expiries = sorted(d for d in {*expiries, *pm_days} if d >= today)
         picks = set(choose(open_expiries))
-        contracts = [c for c in listed.values() if c.expiry in picks and lo <= c.strike <= hi]
-        filters = option_filters(sid, [expiries[d] for d in sorted(picks)], lo, hi)
+        raw = {**expiries, **pm_days}
+        main = [c for c in listed.values() if c.expiry not in pm_days]
+        contracts = [c for c in (*main, *pm_listed.values()) if c.expiry in picks and lo <= c.strike <= hi]
+        filters = option_filters(sid, [expiries[d] for d in sorted(picks) if d not in pm_days], lo, hi)
+        if pm_sid is not None:   # the PM listing's expiries are filtered under its own underlyingId
+            filters += option_filters(pm_sid, [pm_days[d] for d in sorted(picks) if d in pm_days], lo, hi)
         oq, refused = await self._option_filters(symbol, filters)
-        contracts = [c for c in contracts if expiries[c.expiry] not in refused]
+        contracts = [c for c in contracts if raw[c.expiry] not in refused]
         snap = dataclasses.replace(snapshot(quote, contracts, oq, fetched), listed_expiries=tuple(open_expiries))
         self.last_delayed = snap.delayed
         return snap

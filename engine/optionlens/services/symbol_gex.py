@@ -304,6 +304,10 @@ def exposure(symbol: str, expiries: str = "all", range_: str = "15", spot: float
     av = _levels(out)
     nv = av if sign_model == "naive" else _levels(gex.exposure(ca, chosen, None, walls, "naive", profiles=prof))
 
+    band = {"volume_counted": new_vol, "low": lv, "high": hv,
+            **{f"{k}_range": _span(lv[k], av[k], hv[k]) for k in ("flip", "call_wall", "put_wall")}}
+    latest_oi = oi_estimate.oi_asof(now, cal)
+
     close, horizon, elapsed, cum = _charm_to_close(ca, sel, now)
     keep = sorted({*range(0, len(elapsed), PATH_EVERY), len(elapsed) - 1})
     detail = _walls_detail(out, ca, sel, prof, session_bars(ca.symbol, now), now)
@@ -324,10 +328,11 @@ def exposure(symbol: str, expiries: str = "all", range_: str = "15", spot: float
         },
         "flips": flips, "transition_zone": gex.transition_zone(flips.values()),
         "oi_asof": oi_at, "oi_age_hours": (now - oi_at).total_seconds() / 3600,
-        "oi_band": {"volume_counted": new_vol, "low": lv, "high": hv,
-                    "flip_range": _span(lv["flip"], av["flip"], hv["flip"]),
-                    "call_wall_range": _span(lv["call_wall"], av["call_wall"], hv["call_wall"]),
-                    "put_wall_range": _span(lv["put_wall"], av["put_wall"], hv["put_wall"])},
+        "oi_stale": oi_at < latest_oi,
+        "oi_warning": oi_estimate.warning(oi_at, latest_oi, {"flip": band["flip_range"],
+                                                             "call wall": band["call_wall_range"],
+                                                             "put wall": band["put_wall_range"]}),
+        "oi_band": band,
         "model_shift": {k: _diff(av[k], nv[k]) for k in ("flip", "call_wall", "put_wall")},
         "flow_coverage": _flow_coverage(ca, sel) if sign_model == "flow" else None,
         "walls_detail": detail,
