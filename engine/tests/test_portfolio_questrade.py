@@ -103,7 +103,11 @@ async def test_snapshot_reads_accounts_positions_balances_only_with_get(qt):
     assert fake.path_count("/v1/symbols") == 1
 
 
-async def test_missing_account_permission_does_not_flag_the_token(qt):
+async def test_missing_account_permission_does_not_flag_the_token(qt, monkeypatch):
+    from datetime import datetime
+    from optionlens.analytics.calendar import NY
+    from optionlens.sources.questrade import source as source_mod
+    monkeypatch.setattr(source_mod, "now_ny", lambda: datetime(2026, 11, 19, 10, 0, tzinfo=NY))   # the fake's expiries
     fake, src, accounts = qt
     await src.tokens.connect("pasted-token")
     fake.account_scope_denied = True

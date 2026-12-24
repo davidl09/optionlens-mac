@@ -30,7 +30,7 @@ def test_provided_option_price_drives_cost_pnl_and_ev(client):
     assert b["max_loss"] == pytest.approx(2 * 100 * 7.5)
 
 
-def test_provided_iv_is_used_not_the_contract_iv(client):
+def test_provided_iv_is_used_not_the_contract_iv(client, fixture_session):
     lo = calc(client, [{**CALL, "qty": 1, "price": 5.0, "iv": 0.2}])
     hi = calc(client, [{**CALL, "qty": 1, "price": 5.0, "iv": 0.6}])
     assert lo["legs"][0]["iv"] == 0.2 and hi["legs"][0]["iv"] == 0.6
@@ -53,7 +53,7 @@ def test_provided_spot_and_stock_price(client):
     assert r2["legs"][0]["price"] == 330.0 and r2["cost"] == pytest.approx(33_000)
 
 
-def test_spot_moves_probabilities_not_prices(client):
+def test_spot_moves_probabilities_not_prices(client, fixture_session):
     legs = [{**CALL, "qty": 1, "price": 5.0, "iv": 0.3}]
     lo, hi = calc(client, legs, spot=320.0), calc(client, legs, spot=380.0)
     assert lo["cost"] == hi["cost"] == pytest.approx(500)

@@ -17,7 +17,7 @@ def _chain_row(client, strike, right="calls"):
     return c, next(r for r in c[right] if r["strike"] == strike)
 
 
-def test_long_call_max_loss_and_breakeven(client):
+def test_long_call_max_loss_and_breakeven(client, fixture_session):
     _, row = _chain_row(client, 350)
     r = post(client, "/api/calc/strategy",
              {"symbol": "AAPL", "legs": [{"kind": "option", "right": "C", "strike": 350, "expiry": EXP, "qty": 1}]})

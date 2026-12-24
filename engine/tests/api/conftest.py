@@ -86,3 +86,19 @@ def client(tmp_path_factory):
     context.invalidate()
     mp.undo()
     config.get_settings.cache_clear()
+
+
+SESSION_NOW = datetime(2026, 11, 19, 15, 0, tzinfo=timezone(timedelta(hours=-5)))   # 15:00 ET on the fixture day
+
+
+@pytest.fixture
+def fixture_session(monkeypatch):
+    """Pin every engine module's New York clock (now_ny) to the fixture chain's session, so tests that read its
+    contracts as live do not age out once the fixture's expiries pass."""
+    import sys
+    from optionlens.analytics import calendar
+    real = calendar.now_ny
+    for name, mod in list(sys.modules.items()):
+        if name.startswith("optionlens") and getattr(mod, "now_ny", None) is real:
+            monkeypatch.setattr(mod, "now_ny", lambda: SESSION_NOW.astimezone(calendar.NY))
+    return SESSION_NOW

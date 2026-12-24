@@ -446,7 +446,7 @@ def test_ingest_option_bars_reconstruct_archive(client):
                                                         "bars": [{**bars[0], "close": None}]}).status_code == 422
 
 
-def test_large_volume_contracts_without_greeks_show_unknown_not_zero(client):
+def test_large_volume_contracts_without_greeks_show_unknown_not_zero(client, fixture_session):
     """A delayed chain without model computations nor a price to compute them from: IV, delta and delta volume are
     null, never 0."""
     body = _chain(delayed=True)

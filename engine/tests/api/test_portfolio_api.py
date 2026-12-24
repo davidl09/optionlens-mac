@@ -24,7 +24,7 @@ from optionlens.sources.questrade.source import QuestradeSource
 from ..questrade_fake import FakeQuestrade
 from .tsschema import load_types, mismatches
 
-OSI = "AAPL261218C00350000"
+OSI = "AAPL290119C00350000"   # a LEAPS of the fixture chain: it stays unexpired
 IBKR_ACCOUNT = "U1234567"
 QT_ACCOUNT = "26598145"
 
@@ -35,7 +35,7 @@ def ibkr_body(**kw) -> dict:
                 {"account": IBKR_ACCOUNT, "sec_type": "STK", "symbol": "AAPL", "currency": "USD", "qty": 100,
                  "avg_cost": 300.0, "con_id": 265598},
                 {"account": IBKR_ACCOUNT, "sec_type": "OPT", "symbol": "AAPL", "currency": "USD", "qty": -1,
-                 "avg_cost": 850.0, "multiplier": 100, "expiry": "2026-12-18", "strike": 350, "right": "C",
+                 "avg_cost": 850.0, "multiplier": 100, "expiry": "2029-01-19", "strike": 350, "right": "C",
                  "trading_class": "AAPL"},
                 {"account": IBKR_ACCOUNT, "sec_type": "STK", "symbol": "ZERO", "currency": "USD", "qty": 0,
                  "avg_cost": 1.0}],
@@ -157,7 +157,7 @@ def test_live_values_reprice_positions(client, monkeypatch):
     client.post("/api/ingest/positions", json=ibkr_body())
     hub = live.instance()
     hub.publish("questrade", {"AAPL": {"price": 400.0, "prev_close": 390.0}},
-                {OSI: {"bid": 50.0, "ask": 52.0, "iv": 0.25, "underlying": "AAPL", "delay_min": 0.0}}, persist=False)
+                {OSI: {"bid": 110.0, "ask": 112.0, "iv": 0.25, "underlying": "AAPL", "delay_min": 0.0}}, persist=False)
     try:
         p = client.get("/api/portfolio").json()
         stock, opt = find(p, "AAPL"), find(p, OSI)
@@ -166,8 +166,8 @@ def test_live_values_reprice_positions(client, monkeypatch):
         # the IV rule: the live quote's own IV, solved from its mid at the live underlying (never the feed's 0.25)
         rule = hub._latest_o[OSI]
         assert rule["iv_source"] == "computed_mid" and rule["quote_underlying"] == 400.0 and rule["iv"] != 0.25
-        assert (opt["price"], opt["price_source"], opt["iv"], opt["spot"]) == (51.0, "live", rule["iv"], 400.0)
-        assert opt["unrealized_pnl"] == pytest.approx(-(51.0 - 8.5) * 100)
+        assert (opt["price"], opt["price_source"], opt["iv"], opt["spot"]) == (111.0, "live", rule["iv"], 400.0)
+        assert opt["unrealized_pnl"] == pytest.approx(-(111.0 - 8.5) * 100)
         assert OSI in p["live"]["contracts"] and {"AAPL", "SPY"} <= set(p["live"]["symbols"])
     finally:
         hub._latest_q.pop("AAPL", None)
@@ -181,7 +181,7 @@ def test_risk_graph(client):
     g = r.json()
     assert g["underlying"] == "AAPL" and len(g["legs"]) == 2 and g["skipped"] == []
     assert g["cost"] == pytest.approx(100 * 300.0 - 1 * 100 * 8.5)                # each leg at its cost basis
-    assert len(g["pnl_expiry"]) == len(g["pnl_today"]) == len(g["prices"]) and g["expiry_used"] == "2026-12-18"
+    assert len(g["pnl_expiry"]) == len(g["pnl_today"]) == len(g["prices"]) and g["expiry_used"] == "2029-01-19"
     assert client.get("/api/portfolio/risk?underlying=MSFT").status_code == 404
 
 

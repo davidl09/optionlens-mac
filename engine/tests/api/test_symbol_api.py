@@ -29,7 +29,7 @@ def test_summary_values(client):
     assert s["support"] == sorted(s["support"], reverse=True) and all(x < s["quote"]["price"] for x in s["support"])
 
 
-def test_index_prefix_and_case_are_normalized(client):
+def test_index_prefix_and_case_are_normalized(client, fixture_session):
     assert get(client, "/api/symbol/aapl/bars?range=1m")[-1]["date"] == "2026-11-19"   # live bar from the quote
     assert get(client, "/api/symbol/%5EAAPL/summary")["symbol"] == "AAPL"
 
