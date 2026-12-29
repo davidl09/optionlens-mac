@@ -11,6 +11,7 @@ from ..analytics import chainmetrics as cm
 from ..analytics import optbacktest, stats, strategies
 from ..analytics.chain import ChainArrays, option_row
 from ..analytics.markets import calendar_for
+from ..analytics.roots import pm_code
 from ..jobs._util import after_session
 from ..repo import metrics as metrics_repo
 from ..repo import options as options_repo
@@ -55,22 +56,34 @@ def nearest_expiry(ca: ChainArrays) -> date:
 
 
 def expiry_infos(ca: ChainArrays) -> list[dict]:
-    """ExpiryInfo of the stored expiries."""
-    return ctx.derived(ca, "expiry_infos", cm.expiry_infos)
+    """ExpiryInfo of the stored expiries (volume and OI of every root: ctx.all_roots)."""
+    return ctx.derived(ca, "expiry_infos", lambda c: _with_all_roots(cm.expiry_infos(c), ctx.all_roots(c)))
+
+
+def _with_all_roots(infos: list[dict], full: ChainArrays) -> list[dict]:
+    """`infos` with the volume and OI counts of `full` (an index's AM and PM contracts together)."""
+    out = []
+    for e in infos:
+        on = full.exp_idx == full.expiries.index(e["expiry"])
+        c, p = on & full.is_call, on & ~full.is_call
+        out.append({**e, "call_volume": int(full.volume[c].sum()), "put_volume": int(full.volume[p].sum()),
+                    "call_oi": int(full.oi[c].sum()), "put_oi": int(full.oi[p].sum())})
+    return out
 
 
 UNSTORED = {"atm_iv": None, "atm_iv_computed": False, "straddle": None, "call_volume": None, "put_volume": None,
             "call_oi": None, "put_oi": None}
 
 
-def expiry_list(ca: ChainArrays) -> list[dict]:
+def expiry_list(ca: ChainArrays, full: ChainArrays | None = None) -> list[dict]:
     """ExpiryInfo of every expiry the chain sources list for the symbol, ascending (docs/INTEGRATION.md §6
     "Expiries"): the stored ones (`stored` true, `fetched_at` and `source` of that expiry's chain) and the listed ones
-    without a stored chain (`stored` false, null figures; picking one fetches it: POST /refresh?expiry=)."""
+    without a stored chain (`stored` false, null figures; picking one fetches it: POST /refresh?expiry=). `full`: the
+    contracts to count volume and OI on, when `ca` is not a chain ctx.all_roots knows."""
     sources = options_repo.expiry_sources(ca.symbol)
     have = [{**e, "stored": True, "fetched_at": sources.get(e["expiry"], {}).get("fetched_at"),
              **({"source": src} if (src := sources.get(e["expiry"], {}).get("source")) else {})}
-            for e in expiry_infos(ca)]
+            for e in (expiry_infos(ca) if full is None else _with_all_roots(cm.expiry_infos(ca), full))]
     stored = {e["expiry"] for e in have}
     cal = calendar_for(ca.symbol)
     rest = [{"expiry": d, "dte": (d - ca.asof_date).days, "is_monthly": cal.is_monthly_expiry(d), **UNSTORED,
@@ -81,9 +94,18 @@ def expiry_list(ca: ChainArrays) -> list[dict]:
 
 def _prior_oi(ca: ChainArrays) -> tuple[date | None, dict[str, int] | None]:
     """(the symbol's own latest EOD date before the chain, its {osi: oi}); (None, None) without one,
-    so no OI change is shown (never the full OI as 'change')."""
+    so no OI change is shown (never the full OI as 'change'). An archive from before AM index contracts had their own
+    code: theirs is read from the PM code where that was the AM contract, else their change is unknown and shown as 0."""
     d = options_repo.prior_eod_date(ca.asof_date, ca.symbol)
-    return (d, options_repo.prior_oi(ca.asof_date, ca.symbol)) if d else (None, None)
+    if d is None:
+        return None, None
+    prior = options_repo.prior_oi(ca.asof_date, ca.symbol)
+    if not any(pm_code(o) for o in prior):
+        old = ctx.old_codes(ca)
+        for o, oi in zip(ca.osi, ca.oi):
+            if o and pm_code(o):
+                prior[o] = prior.get(old.get(o, ""), int(oi))
+    return d, prior
 
 
 # ----------------------------------------------------------------------------- chain
@@ -127,13 +149,14 @@ def _flow_history(symbol: str) -> list[dict]:
 
 
 def activity(symbol: str, expiry: str | None = None) -> dict:
-    ca = require_chain(symbol)
+    priced = require_chain(symbol)
+    ca = ctx.all_roots(priced)
     exp = parse_expiry(ca, expiry, None, allow_all=True)
     _, prior = _prior_oi(ca)
     t = cm.flow_totals(ca)
     return {
         "symbol": ca.symbol, "asof": ca.asof, "expiry": exp,
-        "by_expiry": expiry_infos(ca),
+        "by_expiry": expiry_infos(priced),
         "by_strike": cm.by_strike(ca, exp, prior),
         "top_contracts": cm.top_contracts(ca, 20),
         "totals": {"call_volume": t["call_volume"], "put_volume": t["put_volume"], "call_oi": t["call_oi"],
@@ -147,13 +170,14 @@ def activity(symbol: str, expiry: str | None = None) -> dict:
 
 
 def open_interest(symbol: str, expiry: str | None = None) -> dict:
-    ca = require_chain(symbol)
+    priced = require_chain(symbol)
+    ca = ctx.all_roots(priced)
     exp = parse_expiry(ca, expiry, nearest_expiry(ca), allow_all=True)
     prior_date, prior = _prior_oi(ca)
     changes = cm.oi_changes(ca, prior, 20, exp) if prior is not None else {"top_increases": [], "top_decreases": []}
     return {
         "symbol": ca.symbol, "expiry": exp, "prior_date": prior_date,
-        "expiries": expiry_list(ca),
+        "expiries": expiry_list(priced),
         "by_strike": cm.by_strike(ca, exp, prior),
         "max_pain": ctx.derived(ca, "max_pain", cm.max_pain_all),
         **changes,
@@ -180,6 +204,7 @@ def contract(symbol: str, osi: str) -> dict:
     ca = ctx.load_chain_arrays(sym, ensure_fresh=False)
     latest = None
     if ca is not None:
+        ca = ctx.all_roots(ca)
         hit = np.nonzero(ca.osi == osi)[0]
         latest = option_row(ca.src[hit[0]], ca.spot) if len(hit) else None
     h = options_repo.eod_for_osi(osi)

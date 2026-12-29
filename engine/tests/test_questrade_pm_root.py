@@ -12,7 +12,7 @@ from optionlens.sources.questrade.source import QuestradeSource
 
 SPX, SPXW = 10, 20
 MONTHLIES = ("2026-12-18", "2027-01-15")
-DAILIES = ("2026-12-01", "2026-12-02", "2026-12-18")     # 12-18 is also an SPX (AM) monthly: SPXW's PM one wins
+DAILIES = ("2026-12-01", "2026-12-02", "2026-12-18")     # 12-18 is also an SPX (AM) monthly: both are kept
 STRIKES = (5800, 6000, 6200)
 
 
@@ -74,19 +74,20 @@ async def test_spx_chain_takes_the_dailies_from_the_spxw_listing(src):
     by_day = {}
     for c in snap.contracts:
         by_day.setdefault(c.expiry, set()).add(c.osi[:4])
-    assert by_day == {date(2026, 12, 1): {"SPXW"}, date(2026, 12, 2): {"SPXW"}, date(2026, 12, 18): {"SPXW"}}
+    assert by_day == {date(2026, 12, 1): {"SPXW"}, date(2026, 12, 2): {"SPXW"}, date(2026, 12, 18): {"SPXW", "SPX2"}}
     assert all(c.bid == 10 and c.oi == 50 for c in snap.contracts)
     # one request; expiries SPXW.IN lists are filtered under its id
     (body,) = api.posts
     assert [(f["underlyingId"], f["expiryDate"][:10]) for f in body["filters"]] == [
-        (SPXW, "2026-12-01"), (SPXW, "2026-12-02"), (SPXW, "2026-12-18")]
+        (SPX, "2026-12-18"), (SPXW, "2026-12-01"), (SPXW, "2026-12-02"), (SPXW, "2026-12-18")]
     src.expiries = 4      # the January monthly only SPX.IN lists: under SPX.IN's id, in the same request
     await src.fetch_chain("SPX")
     assert [(f["underlyingId"], f["expiryDate"][:10]) for f in api.posts[-1]["filters"]] == [
-        (SPX, "2027-01-15"), (SPXW, "2026-12-01"), (SPXW, "2026-12-02"), (SPXW, "2026-12-18")]
+        (SPX, "2026-12-18"), (SPX, "2027-01-15"), (SPXW, "2026-12-01"), (SPXW, "2026-12-02"), (SPXW, "2026-12-18")]
     ids = await src.option_ids("SPX")
-    assert ids["SPXW261218C06000000"][0] == 2_000_202      # the shared day's id is SPXW.IN's
-    assert {o[:10] for o in ids} >= {"SPXW261201", "SPXW261202", "SPXW261218", "SPXW270115"}
+    assert ids["SPXW261218C06000000"][0] == 2_000_202      # the shared day has both contracts' ids
+    assert ids["SPX261218C06000000"][0] == 1_000_002
+    assert ids["SPX270115C06000000"] == ids["SPXW270115C06000000"]     # AM only: the PM code (IBKR's) finds it too
 
 
 async def test_without_a_pm_listing_the_main_one_alone(src):
@@ -94,3 +95,10 @@ async def test_without_a_pm_listing_the_main_one_alone(src):
     snap = await src.fetch_chain("SPX")
     assert snap.listed_expiries == (date(2026, 12, 18), date(2027, 1, 15))
     assert {c.expiry for c in snap.contracts} == {date(2026, 12, 18), date(2027, 1, 15)}
+
+
+async def test_a_refused_listing_leaves_the_other_ones_contracts_of_a_shared_day(src):
+    src.api = StubApi()
+    src.uncovered.add((SPX, "2026-12-18T00:00:00.000000-05:00"), "SPX monthly")
+    snap = await src.fetch_chain("SPX")
+    assert {c.osi[:4] for c in snap.contracts if c.expiry == date(2026, 12, 18)} == {"SPXW"}

@@ -15,6 +15,7 @@ from ..analytics import computed_iv, expiries, markets
 from ..analytics import dividends as divs_a
 from ..analytics.calendar import NY, OPEN, TradingCalendar, last_completed_session, now_ny
 from ..analytics.chain import ChainArrays
+from ..analytics.roots import pm_only
 from ..jobs import bridge_plan, catchup, chains, hooks, optionable
 from ..jobs._util import eod_deadline, session_close, session_date
 from ..jobs.marketdata import VIX_FAMILY
@@ -94,7 +95,8 @@ def complete_chain(snap: ChainSnapshot, source: str) -> ChainSnapshot:
     contracts = computed_iv.borrow_source_iv(snap.contracts, options_repo.latest_source_iv(quote.symbol, session_start),
                                              source)
     r = ctx.rate_for(quote.symbol, day)
-    q = ctx.dividend_yield(quote.symbol, spot, ChainArrays.from_contracts(contracts, spot, asof, symbol=quote.symbol))
+    q = ctx.dividend_yield(quote.symbol, spot, ChainArrays.from_contracts(pm_only(contracts), spot, asof,
+                                                                           symbol=quote.symbol))
     done = computed_iv.fill_iv_greeks(contracts, spot=spot, asof=asof, r=r, q=q, source=source,
                                       underlying_at=lambda at: underlying_at(quote.symbol, at))
     return dataclasses.replace(snap, contracts=tuple(done))

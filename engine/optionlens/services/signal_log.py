@@ -147,12 +147,12 @@ def log_slot(symbol: str, slot: datetime) -> str:
     levels: list[dict] = []
     ca0 = ctx.load_chain_arrays(symbol, ensure_fresh=False) if kind == "regular" else None
     if ca0 is not None and slot - CHAIN_MAX_AGE <= ca0.asof:
-        ca = symbol_gex.at_spot(ca0, bar["spot"], slot)
+        ca, priced = symbol_gex.both_at_spot(ca0, bar["spot"], slot)
         levels = _levels(ca, slot, symbol_gex.session_bars(symbol, slot), status=True)
-        row.update(_chain_fields(ca, slot, levels[0]["strike_step"]))
+        row.update(_chain_fields(priced, slot, levels[0]["strike_step"]))
         day = sessions.trade_date(slot - timedelta(seconds=1), market)
         if ca0.asof >= datetime.combine(day, OPEN, NY) and not gex_log.has_basis(day, symbol):
-            _store_basis(ca0, day)
+            _store_basis(ctx.all_roots(ca0), day)
     for lv in levels:
         lv.pop("strike_step")
     gex_log.write_slot(row, levels)
@@ -173,14 +173,14 @@ def backfill_symbol(symbol: str, today: date) -> int:
         if ca0 is None or not ca0.spot or not np.isfinite(ca0.spot):
             continue
         at = close_dt(day)
-        ca = symbol_gex.at_spot(ca0, ca0.spot, at)
+        ca, priced = symbol_gex.both_at_spot(ca0, ca0.spot, at)
         levels = _levels(ca, at, [], status=False) if (ca.oi > 0).any() else []
         row = {"symbol": symbol, "ts": at, "origin": BACKFILL, "session": "close", "spot": float(ca.spot),
                "open": None, "high": None, "low": None, "close": None, "bars": 0,
                "logged_at": datetime.now(timezone.utc), "chain_asof": None, "oi_age_hours": None,
                "strike_step": None, "atm_iv": None}
         if levels:
-            row.update(_chain_fields(ca, at, levels[0]["strike_step"]))
+            row.update(_chain_fields(priced, at, levels[0]["strike_step"]))
         for lv in levels:
             lv.pop("strike_step")
         gex_log.write_slot(row, levels)

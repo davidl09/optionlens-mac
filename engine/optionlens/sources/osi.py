@@ -10,6 +10,7 @@ import re
 from datetime import date
 
 from ..analytics.markets import is_canadian, ticker
+from ..analytics.roots import PM_ROOTS
 from ..models import Right
 
 # OSI roots carrying standard 100-share / index-multiplier contracts. Everything else a venue lists in a
@@ -18,8 +19,6 @@ INDEX_ROOTS = {
     "SPX": frozenset({"SPX", "SPXW"}), "NDX": frozenset({"NDX", "NDXP"}), "RUT": frozenset({"RUT", "RUTW"}),
     "VIX": frozenset({"VIX", "VIXW"}),
 }
-# PM-settled roots of index weeklies: an option given only as (symbol, expiry, right, strike) gets this root.
-PM_ROOTS = {"SPX": "SPXW", "NDX": "NDXP", "RUT": "RUTW"}
 _OSI = re.compile(r"^([A-Z0-9.]+?)(\d{2})(\d{2})(\d{2})([CP])(\d{8})$")
 
 

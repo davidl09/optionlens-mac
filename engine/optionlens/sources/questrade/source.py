@@ -311,11 +311,12 @@ class QuestradeSource:
         cached = self._option_ids.get(symbol)
         if cached and cached[0] == today:
             return cached[1]
-        expiries, listed = listed_contracts(await self.api.get(f"symbols/{await self.symbol_id(symbol)}/options"),
-                                            symbol)
-        _, pm_days, pm_listed = await self._pm_extra(symbol, today)
-        listed = {**{i: c for i, c in listed.items() if c.expiry not in pm_days}, **pm_listed}
-        ids = {format_osi(symbol, c.expiry, c.right, c.strike): (qid, c) for qid, c in listed.items()}
+        _, listed = listed_contracts(await self.api.get(f"symbols/{await self.symbol_id(symbol)}/options"), symbol)
+        _, _, pm_listed = await self._pm_extra(symbol, today)
+        listed = {**listed, **pm_listed}
+        ids = {c.osi(symbol): (qid, c) for qid, c in listed.items()}
+        for qid, c in listed.items():   # an AM contract a chain coded with the PM root (IBKR's), where no PM one is listed
+            ids.setdefault(format_osi(symbol, c.expiry, c.right, c.strike), (qid, c))
         self._option_ids[symbol] = (today, ids)
         return ids
 
@@ -347,9 +348,9 @@ class QuestradeSource:
     async def _pm_extra(self, symbol: str, today: date) -> tuple[int | None, dict[date, str], dict[int, Listed]]:
         """For an index with a PM root (SPX, NDX, RUT): (the PM root's own listing id, its expiries {day:
         expiryDate}, their contracts). Questrade may list the SPXW dailies and weeklies apart from SPX's monthlies;
-        without them the chain would hold monthlies only. A day both listings have is taken from the PM listing (as
-        listed_contracts keeps the PM root of one listing). (None, {}, {}) for other symbols, when there is no such
-        listing or Questrade refuses it (logged)."""
+        without them the chain would hold monthlies only. A day both listings have keeps the contracts of both (AM and
+        PM settlement: analytics/roots.py). (None, {}, {}) for other symbols, when there is no such listing or
+        Questrade refuses it (logged)."""
         if symbol not in PM_ROOTS:
             return None, {}, {}
         try:
@@ -437,21 +438,24 @@ class QuestradeSource:
         pm_sid, pm_days, pm_listed = await self._pm_extra(symbol, today)
         open_expiries = sorted(d for d in {*expiries, *pm_days} if d >= today)
         picks = set(choose(open_expiries))
-        raw = {**expiries, **pm_days}
-        main = [c for c in listed.values() if c.expiry not in pm_days]
-        contracts = [c for c in (*main, *pm_listed.values()) if c.expiry in picks and lo <= c.strike <= hi]
-        filters = option_filters(sid, [expiries[d] for d in sorted(picks) if d not in pm_days], lo, hi)
-        if pm_sid is not None:   # the PM listing's expiries are filtered under its own underlyingId
+        # each listing's expiries are asked for under its own underlyingId (a day both have: once each)
+        own = {**{i: (sid, expiries[c.expiry]) for i, c in listed.items()},
+               **{i: (pm_sid, pm_days[c.expiry]) for i, c in pm_listed.items()}}
+        contracts = [c for c in {**listed, **pm_listed}.values() if c.expiry in picks and lo <= c.strike <= hi]
+        filters = option_filters(sid, [expiries[d] for d in sorted(picks) if d in expiries], lo, hi)
+        if pm_sid is not None:
             filters += option_filters(pm_sid, [pm_days[d] for d in sorted(picks) if d in pm_days], lo, hi)
         oq, refused = await self._option_filters(symbol, filters)
-        contracts = [c for c in contracts if raw[c.expiry] not in refused]
+        contracts = [c for c in contracts if own[c.symbol_id] not in refused]
         snap = dataclasses.replace(snapshot(quote, contracts, oq, fetched), listed_expiries=tuple(open_expiries))
         self.last_delayed = snap.delayed
         return snap
 
-    async def _option_filters(self, symbol: str, filters: list[dict]) -> tuple[dict[int, dict], set[str]]:
+    async def _option_filters(self, symbol: str, filters: list[dict]
+                              ) -> tuple[dict[int, dict], set[tuple[int, str]]]:
         """POST markets/quotes/options of `filters` (one per expiry) in one request: ({option id: quote}, the
-        expiryDates refused as not in the market data package, isolated per filter; remembered for the day). Raises
+        (underlyingId, expiryDate) refused as not in the market data package, isolated per filter; remembered for the
+        day). Raises
         QuestradeError (1022 too when every filter is refused: no option of `symbol` can be quoted)."""
         def key(f: dict) -> tuple[int, str]:
             return f["underlyingId"], f["expiryDate"]
@@ -467,7 +471,7 @@ class QuestradeSource:
         oq: dict[int, dict] = {}
         for a in answers:
             oq.update(option_quotes(a))
-        return oq, {f["expiryDate"] for f in filters if key(f) in self.uncovered}
+        return oq, {key(f) for f in filters if key(f) in self.uncovered}
 
     async def fetch_candles(self, symbol: str, interval: str, start: datetime, end: datetime) -> list[IntradayBar]:
         """Candles of `symbol` starting in [start, end] (every hour Questrade has), ascending. One request per

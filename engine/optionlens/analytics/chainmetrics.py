@@ -14,6 +14,7 @@ import numpy as np
 from . import vol
 from .markets import calendar_for
 from .chain import ChainArrays, option_row
+from .roots import pm_only
 
 ATM_BAND = 0.025
 METRIC_KEYS = (
@@ -122,11 +123,16 @@ def _nearest_dte_index(dtes: list[int], target: int) -> int | None:
 
 
 def compute_chain_metrics(chain, now: datetime) -> dict:
-    """metrics_daily option columns for one ChainSnapshot (keys = METRIC_KEYS)."""
+    """metrics_daily option columns for one ChainSnapshot (keys = METRIC_KEYS): IVs and straddles from an index day's PM
+    contracts alone where it has them, volume / OI / premium totals from every contract (analytics/roots.py)."""
     if not chain.quote.price or chain.quote.price <= 0:
         return {k: (chain.quote.iv30 if k == "iv30_cboe" else None) for k in METRIC_KEYS}
-    ca = ChainArrays.from_snapshot(chain, now)
-    return metrics_from_arrays(ca, iv30_cboe=chain.quote.iv30)
+    every = ChainArrays.from_snapshot(chain, now)
+    priced = pm_only(chain.contracts)
+    if len(priced) == len(every):
+        return metrics_from_arrays(every, iv30_cboe=chain.quote.iv30)
+    ca = ChainArrays.from_contracts(priced, chain.quote.price, now, symbol=chain.quote.symbol)
+    return {**metrics_from_arrays(ca, iv30_cboe=chain.quote.iv30), **flow_totals(every)}
 
 
 def iv_metric_layer(term: list[dict]) -> tuple[list[dict], bool | None]:

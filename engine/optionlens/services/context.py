@@ -28,6 +28,7 @@ from ..analytics import stats as stats_a
 from ..analytics import markets, sessions, vol
 from ..analytics.calendar import now_ny
 from ..analytics.chain import ChainArrays
+from ..analytics.roots import PM_ROOTS, PREFERRED, pm_code, root_of
 from ..analytics.stats import bar_arrays_from_columns
 from ..analytics.calendar import close_dt
 from ..analytics.dividends import (PARITY_BAND, PARITY_DTE, TRAILING_COVERAGE_DAYS, covers_trailing_year,
@@ -50,7 +51,6 @@ from ..repo import vol_history as vol_history_repo
 from . import vol_forecast as vol_forecast_svc
 
 INDEX_DEFAULT_Q = {"SPX": 0.013, "XSP": 0.013}   # other indices: 0 (SPEC §6)
-PM_ROOTS = frozenset({"SPXW", "NDXP", "RUTW", "VIXW"})  # preferred when an AM root lists the same contract
 CHAIN_CACHE_SIZE = 32
 
 
@@ -451,10 +451,6 @@ def next_earnings_date(symbol: str) -> date | None:
 
 
 # ============================================================================ chain arrays
-def _root(osi: str) -> str:
-    return osi[:-15]
-
-
 def dedupe_roots(cols: dict[str, np.ndarray], extra_key: str | None = None) -> dict[str, np.ndarray]:
     """One root per expiry (per ``extra_key`` value too, e.g. EOD date): where a PM-settled weekly
     root (SPXW, NDXP, RUTW) lists an expiry, rows of the AM root (SPX, NDX, RUT) for that expiry are
@@ -463,7 +459,7 @@ def dedupe_roots(cols: dict[str, np.ndarray], extra_key: str | None = None) -> d
     osi = cols["osi"]
     if len(osi) == 0:
         return cols
-    is_pm = np.array([_root(o) in PM_ROOTS for o in osi])
+    is_pm = np.array([root_of(o) in PREFERRED for o in osi])
     if not is_pm.any() or is_pm.all():
         return cols
     group = cols["expiry"].astype("datetime64[D]").astype(np.int64)
@@ -525,10 +521,11 @@ def _contracts(symbol: str, cols: dict[str, np.ndarray], expiries: list[date]) -
 def _arrays(symbol: str, cols: dict[str, np.ndarray], *, r: float, asof: datetime | None = None, q: float = 0.0,
             hv30: float | None = None,
             iv_rank: float | None = None, next_event: EarningsEvent | None = None,
-            with_src: bool = False) -> ChainArrays | None:
+            with_src: bool = False, every_root: bool = False) -> ChainArrays | None:
     """ChainArrays from option_latest / option_eod columns (+ underlying; as-of = max ts unless
-    given); None without a usable spot."""
-    cols = dedupe_roots(cols)
+    given), one root per expiry unless `every_root`; None without a usable spot."""
+    if not every_root:
+        cols = dedupe_roots(cols)
     if len(cols["osi"]) == 0:
         return None
     spot = float(cols["underlying"][0])
@@ -561,6 +558,33 @@ def derived(ca: ChainArrays, key: str, fn: Callable[[ChainArrays], Any]) -> Any:
     with _chain_lock:
         d[key] = v
     return v
+
+
+_every_root: "weakref.WeakKeyDictionary[ChainArrays, ChainArrays]" = weakref.WeakKeyDictionary()
+
+
+def all_roots(ca: ChainArrays) -> ChainArrays:
+    """`ca` (of load_chain_arrays / eod_chain_arrays) with the AM-settled contracts dedupe_roots left out: what open
+    interest, volume and dealer gamma are counted on. `ca` itself when nothing was left out. Not for prices or IVs per
+    expiry (analytics/roots.py)."""
+    return _every_root.get(ca, ca)
+
+
+def _keep_all_roots(ca: ChainArrays, cols: dict[str, np.ndarray], **kw) -> None:
+    """Remember the chain of every root of `cols` for all_roots(ca) when dedupe_roots dropped some."""
+    if len(ca) != len(cols["osi"]):
+        full = _arrays(ca.symbol, cols, r=ca.r, q=ca.q, hv30=ca.hv30, iv_rank=ca.iv_rank, every_root=True, **kw)
+        if full is not None:
+            _every_root[ca] = replace(full, vol_forecast=ca.vol_forecast)
+
+
+def old_codes(ca: ChainArrays) -> dict[str, str]:
+    """{AM contract: its PM code} of the expiries `ca` (all_roots) has no PM contract of. Until 0.1.70 an AM contract
+    was stored under the PM root, so on these days rows stored under the PM code are the AM contract's."""
+    if ca.symbol not in PM_ROOTS:
+        return {}
+    pm_days = {int(i) for i, o in zip(ca.exp_idx, ca.osi) if o and root_of(o) in PREFERRED}
+    return {o: code for i, o in zip(ca.exp_idx, ca.osi) if o and int(i) not in pm_days and (code := pm_code(o))}
 
 
 _chains: OrderedDict[str, tuple[datetime, ChainArrays]] = OrderedDict()
@@ -600,6 +624,7 @@ def load_chain_arrays(symbol: str, *, ensure_fresh: bool = True) -> ChainArrays 
         ca = _arrays(sym, cols, r=r, q=q, hv30=ca.hv30, iv_rank=ca.iv_rank, next_event=next_earnings_map().get(sym),
                      with_src=True)
     ca = replace(ca, vol_forecast=vol_forecast_svc.forecast_for(sym))
+    _keep_all_roots(ca, cols, next_event=next_earnings_map().get(sym), with_src=True)
     with _chain_lock:
         _chains[sym] = (fetched, ca)
         while len(_chains) > CHAIN_CACHE_SIZE:
@@ -613,7 +638,10 @@ def eod_chain_arrays(symbol: str, day: date) -> ChainArrays | None:
     cols = options_repo.eod_for_date(day, [sym])
     if not len(cols["osi"]):
         return None
-    return _arrays(sym, cols, r=rate_for(sym, day), asof=close_dt(day))
+    ca = _arrays(sym, cols, r=rate_for(sym, day), asof=close_dt(day))
+    if ca is not None:
+        _keep_all_roots(ca, cols, asof=close_dt(day))
+    return ca
 
 
 def load_universe_chain_arrays(symbols: Sequence[str] | None = None, right: str | None = None,

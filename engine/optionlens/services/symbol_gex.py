@@ -6,7 +6,8 @@ earnings) over the stored current chain.
 
 One clock: every figure is evaluated at `now` (the request time; tests pin `now_ny`) with each contract's years to
 the 16:00 ET close of its expiry from then (`at_spot`), at the live `spot` the page passes, else the chain's spot.
-Expiries that closed before now are left out.
+Expiries that closed before now are left out. An index's AM- and PM-settled contracts of one day both count
+(ctx.all_roots), the AM ones until they settle at that day's open; ATM IVs come from the PM ones.
 """
 from __future__ import annotations
 
@@ -21,12 +22,14 @@ from ..analytics import walls as wl
 from ..analytics.calendar import NY, OPEN, TradingCalendar, close_dt, now_ny
 from ..analytics.chain import ChainArrays
 from ..analytics.markets import calendar_for, market_of
+from ..analytics.roots import PM_ROOTS, am_settled
 from ..analytics.vol import atm_iv_by_expiry
 from ..models import normalize_symbol
 from ..repo import gex_log
 from ..repo import flow as flow_repo
 from ..repo import options as options_repo
 from ..repo import symbols as symbols_repo
+from . import context as ctx
 from . import intraday as intraday_svc
 from . import signal_score
 from .errors import BadRequest
@@ -48,18 +51,31 @@ VANNA_LOGGED = (-5, 5)                            # the logged vanna flows: IV c
 def at_spot(ca: ChainArrays, spot: float, now: datetime) -> ChainArrays:
     """The chain re-read at ``spot`` and ``now``: every contract's years to its expiry's 16:00 ET close from now (0 once
     closed) and its gamma from Black-Scholes at that spot with its IV (the stored gammas belong to the chain's spot and
-    fetch time; near expiry both matter). A contract without an IV keeps its stored gamma."""
+    fetch time; near expiry both matter). A contract without an IV keeps its stored gamma. AM-settled index contracts
+    that have settled hold no position any more: no OI, no volume."""
     t = np.array([iv_rule.years_to_expiry(e, now) for e in ca.expiries], dtype=float)
     has_iv = np.isfinite(ca.iv) & (ca.iv > 0)
     buy, sell = _flow(ca, now)
+    gone = _settled(ca, now)
     return replace(ca, spot=float(spot), t=t[ca.exp_idx], gamma=np.where(has_iv, np.nan, ca.gamma),
-                   flow_buy=buy, flow_sell=sell)
+                   oi=np.where(gone, 0.0, ca.oi), volume=np.where(gone, 0.0, ca.volume), flow_buy=buy, flow_sell=sell)
+
+
+def _settled(ca: ChainArrays, at: datetime) -> np.ndarray:
+    """Per chain row: an AM-settled index contract that has settled by `at`."""
+    if ca.symbol not in PM_ROOTS:
+        return np.zeros(len(ca), dtype=bool)
+    return np.array([am_settled(o, ca.expiries[i], at) for o, i in zip(ca.osi, ca.exp_idx)], dtype=bool)
 
 
 def _flow(ca: ChainArrays, now: datetime) -> tuple[np.ndarray, np.ndarray]:
     """(customer buys, sells) per chain row over flow.FLOW_WINDOW_DAYS (repo/flow.py; NaN: none recorded)."""
     since = now.astimezone(NY).date() - timedelta(days=flow.FLOW_WINDOW_DAYS)
     got = flow_repo.window(ca.symbol, since)
+    for o, old in ctx.old_codes(ca).items() if got else ():     # flow recorded before AM contracts had their own code
+        if old in got:
+            b, s = got.get(o, (0.0, 0.0))
+            got[o] = (b + got[old][0], s + got[old][1])
     pairs = [got.get(o, (np.nan, np.nan)) for o in ca.osi]
     a = np.array(pairs, dtype=float).reshape(len(pairs), 2)
     return a[:, 0], a[:, 1]
@@ -76,9 +92,16 @@ def _validate(range_: str = "15", walls: str = "sides", sign_model: str = "naive
         raise BadRequest("spot must be positive")
 
 
-def _load(symbol: str, spot: float | None, now: datetime) -> ChainArrays:
+def _load(symbol: str, spot: float | None, now: datetime) -> tuple[ChainArrays, ChainArrays]:
     ca = require_chain(symbol)
-    return at_spot(ca, ca.spot if spot is None else spot, now)
+    return both_at_spot(ca, ca.spot if spot is None else spot, now)
+
+
+def both_at_spot(ca: ChainArrays, spot: float, now: datetime) -> tuple[ChainArrays, ChainArrays]:
+    """at_spot of (every contract, the ones per-expiry prices and IVs are read from) of a stored chain `ca`: the same
+    object unless an index lists AM and PM contracts of one day (ctx.all_roots)."""
+    priced, full = at_spot(ca, spot, now), ctx.all_roots(ca)
+    return priced if full is ca else at_spot(full, spot, now), priced
 
 
 def _alive(ca: ChainArrays, now: datetime) -> list[date]:
@@ -172,12 +195,13 @@ def _walls_detail(out: dict, ca: ChainArrays, sel: _Selection, prof: gex.Profile
             "bars": len(bars)}
 
 
-def _event(ca: ChainArrays, now: datetime, alive: list[date], m: np.ndarray, weight: np.ndarray) -> dict | None:
+def _event(ca: ChainArrays, priced: ChainArrays, now: datetime, alive: list[date], m: np.ndarray,
+           weight: np.ndarray) -> dict | None:
     """The next scheduled vol event inside the chain's unexpired expiries: a macro one (index / ETF) or earnings."""
     if not alive:
         return None
     row = symbols_repo.get_symbol(ca.symbol)
-    term = atm_iv_by_expiry(ca)
+    term = atm_iv_by_expiry(priced)
     if row and row.get("kind") in MACRO_KINDS:
         ev = macro_events.next_after(now, close_dt(alive[-1]))
         if ev is None:
@@ -185,7 +209,7 @@ def _event(ca: ChainArrays, now: datetime, alive: list[date], m: np.ndarray, wei
         head = {"kind": ev.kind, "name": ev.name, "at": ev.at, "source": ev.source, "confirmed": ev.confirmed}
         est, why = event_vol.estimate(term, ev.day, ev.at, label=ev.kind.upper())
     else:
-        reaction, est, why = event_vol.chain_event(ca, now)
+        reaction, est, why = event_vol.chain_event(priced, now)
         if reaction is None or event_vol.event_instant(reaction) > close_dt(alive[-1]):
             return None
         head = {"kind": "earnings", "name": "Earnings reaction", "at": event_vol.event_instant(reaction),
@@ -274,7 +298,7 @@ def exposure(symbol: str, expiries: str = "all", range_: str = "15", spot: float
     chain's); ``walls``: sides | largest; ``sign_model``: gex.SIGN_MODELS."""
     _validate(range_, walls, sign_model, spot)
     now = now_ny()
-    ca = _load(symbol, spot, now)
+    ca, priced = _load(symbol, spot, now)
     s = ca.spot
     chosen = _expiry_set(ca, expiries, now)
     prof = gex.Profiles.of(ca)
@@ -317,7 +341,7 @@ def exposure(symbol: str, expiries: str = "all", range_: str = "15", spot: float
             detail[side]["hold_rate"] = signal_score.hold_rate(ca.symbol, detail[side]["strength_bucket"], sign_model, hf)
     return {
         "symbol": ca.symbol, "asof": ca.asof, "evaluated_at": now, "expiries_filter": expiries, "range": range_,
-        "expiries": expiry_list(ca), "selected_expiries": chosen, "walls": walls, "sign_model": sign_model, **out,
+        "expiries": expiry_list(priced, ca), "selected_expiries": chosen, "walls": walls, "sign_model": sign_model, **out,
         "vanna": {"total": float(vanna_c.sum())},
         "charm": {"total_per_hour": float(charm_c.sum())},
         "flows": {
@@ -336,7 +360,7 @@ def exposure(symbol: str, expiries: str = "all", range_: str = "15", spot: float
         "model_shift": {k: _diff(av[k], nv[k]) for k in ("flip", "call_wall", "put_wall")},
         "flow_coverage": _flow_coverage(ca, sel) if sign_model == "flow" else None,
         "walls_detail": detail,
-        "event": _event(ca, now, _alive(ca, now), sel.m, sel.weight),
+        "event": _event(ca, priced, now, _alive(ca, now), sel.m, sel.weight),
     }
 
 
@@ -358,7 +382,7 @@ def cashout(symbol: str, expiries: str = "all", n: int = 10, spot: float | None 
     if not 1 <= n <= CASHOUT_MAX:
         raise BadRequest(f"n must be 1-{CASHOUT_MAX}")
     now = now_ny()
-    ca = _load(symbol, spot, now)
+    ca, _ = _load(symbol, spot, now)
     s = ca.spot
     chosen = _expiry_set(ca, expiries, now)
     rows = _in(ca, chosen) & (ca.volume > 0)
@@ -406,7 +430,7 @@ def clock(symbol: str, expiries: str = "near", spot: float | None = None, sign_m
     clock; the flip per time row (on the price axis, null without a crossing there)."""
     _validate(sign_model=sign_model, spot=spot)
     now = now_ny()
-    ca = _load(symbol, spot, now)
+    ca, _ = _load(symbol, spot, now)
     s = ca.spot
     chosen = _expiry_set(ca, expiries, now)
     close = session_close(now, calendar_for(ca.symbol))
@@ -417,7 +441,7 @@ def clock(symbol: str, expiries: str = "near", spot: float | None = None, sign_m
         t0 += CLOCK_STEP_TIME
     n = int(round(CLOCK_RANGE / CLOCK_STEP))
     prices = s * (1 + CLOCK_STEP * np.arange(-n, n + 1))
-    m = _in(ca, chosen) & (ca.oi > 0) & _modelled(ca)
+    m = _in(ca, chosen) & (ca.oi > 0) & _modelled(ca) & ~_settled(ca, times[0] if times else now)
     sign = gex.signs(ca, s, sign_model)
     grid = gex.gamma_clock(prices, [_years(now, x) for x in times], ca.strike[m], ca.t[m], ca.iv[m],
                            (sign * ca.oi)[m], ca.r, ca.q) if times else np.zeros((0, len(prices)))

@@ -21,7 +21,8 @@ Values: prices <= 0 are "no price" (None); a 0 bid counts only against a real as
 kept as reported (None when absent, never invented); `volatility` is in percent (sample: 52.374257) and becomes
 a fraction; without a volatility the greeks (model outputs of it) are None. `delay` (> 0 / true) marks delayed
 data. Contracts of non-standard roots (adjusted deliverables) or multipliers other than 100 are dropped; for
-SPX / NDX / RUT an expiry listed under both the AM and the PM root keeps the PM root (osi.format_osi).
+SPX / NDX / RUT an expiry listed under both the AM and the PM root keeps both, each under its own root (`Listed.osi`;
+analytics/roots.py).
 """
 from __future__ import annotations
 
@@ -35,7 +36,7 @@ from ...analytics import markets
 from ...analytics.calendar import NY
 from ...models import (Bar, ChainSnapshot, Dividend, ExtendedQuote, Fundamentals, IntradayBar, OptionContract, Quote,
                        Right, normalize_symbol)
-from ..osi import PM_ROOTS, format_osi, standard_roots
+from ..osi import PM_ROOTS, format_osi, osi_code, standard_roots
 
 STANDARD_MULTIPLIER = 100
 
@@ -217,15 +218,21 @@ class Listed:
     expiry: date
     strike: float
     right: Right
+    root: str | None = None     # the venue's root, for an index with AM and PM roots (else None)
+
+    def osi(self, symbol: str) -> str:
+        """The contract's OSI code: its own root (SPX or SPXW), else the symbol's (osi.format_osi)."""
+        if self.root is None:
+            return format_osi(symbol, self.expiry, self.right, self.strike)
+        return osi_code(self.root, self.expiry, self.right, self.strike)
 
 
 def listed_contracts(payload: Mapping, symbol: str) -> tuple[dict[date, str], dict[int, Listed]]:
     """GET v1/symbols/:id/options -> ({expiry: expiryDate as Questrade wrote it}, {option symbolId: Listed}) of the
     standard contracts (see module doc)."""
     roots = standard_roots(symbol)
-    pm = PM_ROOTS.get(symbol)
     expiries: dict[date, str] = {}
-    per_root: dict[tuple[date, str], list[Listed]] = {}
+    out: dict[int, Listed] = {}
     for e in first_of(payload, "optionChain", "options", "symbols") or []:
         raw = e["expiryDate"]
         day = datetime.fromisoformat(raw).date()
@@ -234,17 +241,12 @@ def listed_contracts(payload: Mapping, symbol: str) -> tuple[dict[date, str], di
             if root not in roots or chain.get("multiplier", STANDARD_MULTIPLIER) != STANDARD_MULTIPLIER:
                 continue
             expiries.setdefault(day, raw)
-            rows = per_root.setdefault((day, root), [])
+            own = root if symbol in PM_ROOTS else None
             for k in chain.get("chainPerStrikePrice") or []:
                 strike = float(k["strikePrice"])
                 for right, key in (("C", "callSymbolId"), ("P", "putSymbolId")):
                     if k.get(key) is not None:
-                        rows.append(Listed(int(k[key]), day, strike, right))  # type: ignore[arg-type]
-    out: dict[int, Listed] = {}
-    for (day, root), rows in per_root.items():
-        if pm and root != pm and (day, pm) in per_root:
-            continue    # AM-settled duplicate of a PM expiry: one OSI per (expiry, strike, right)
-        out.update({c.symbol_id: c for c in rows})
+                        out[int(k[key])] = Listed(int(k[key]), day, strike, right, own)  # type: ignore[arg-type]
     return expiries, out
 
 
@@ -299,7 +301,7 @@ def contract(symbol: str, c: Listed, q: Mapping | None) -> OptionContract:
     iv = float(vol) / 100.0 if vol is not None and float(vol) > 0 else None
     greek = (lambda k: _num(q.get(k))) if iv is not None else (lambda k: None)
     return OptionContract(
-        osi=format_osi(symbol, c.expiry, c.right, c.strike), symbol=symbol, expiry=c.expiry, strike=c.strike,
+        osi=c.osi(symbol), symbol=symbol, expiry=c.expiry, strike=c.strike,
         right=c.right, bid=bid, ask=ask, last=_price(q.get("lastTradePrice")), change=None,
         volume=_count(q.get("volume")), oi=_count(q.get("openInterest")), iv=iv,
         delta=greek("delta"), gamma=greek("gamma"), theta=greek("theta"), vega=greek("vega"), rho=greek("rho"),
@@ -309,7 +311,7 @@ def contract(symbol: str, c: Listed, q: Mapping | None) -> OptionContract:
 def snapshot(quote: Quote, listed: Iterable[Listed], quotes: Mapping[int, Mapping], fetched_at: datetime) -> ChainSnapshot:
     """The chain of the `listed` contracts (every one, unquoted ones with null fields); delayed when the underlying
     quote or any option quote is."""
-    rows = sorted(listed, key=lambda c: (c.expiry, c.strike, c.right))
+    rows = sorted(listed, key=lambda c: (c.expiry, c.strike, c.right, c.root or ""))
     delayed = bool(quote.delayed) or any(is_delayed(q) for q in quotes.values())
 
     def quoted(c: Listed) -> OptionContract:

@@ -322,9 +322,10 @@ interest updates once a day (intraday 0DTE flow is not in it), and only the stor
 The page is a dealer-positioning view; every figure is evaluated at one moment (shown with the live spot in the header,
 next to the filters and the open interest's age, e.g. "OI: yesterday's close, 18 h old"):
 
-- **Sign model** (Naive / OTM buyers / Covered calls): who is assumed long or short each contract. Naive: customers
+- **Sign model** (Naive / OTM buyers / Covered calls / Measured flow): who is assumed long or short each contract. Naive: customers
   long puts, short calls. OTM buyers: customers buy out-of-the-money options on both sides. Covered calls: customers
-  write calls above the money and buy puts. A non-naive model states its shift ("vs naive: flip −2.80 · call wall +5").
+  write calls above the money and buy puts. Measured flow: dealers opposite each contract's customer trades of the last
+  two weeks where clearly one-sided, else naive. Details and which to use: docs/gamma-sign-models.md. A non-naive model states its shift ("vs naive: flip −2.80 · call wall +5").
 - **Flip band**: the flip of 0–1 DTE, this week's and all expiries (e.g. 727.70 / 730.50 / 734.70); the range between
   the lowest and the highest is the **transition zone**, shaded on the GEX chart (with the selected flip as a line) and
   on the price chart's gamma levels. The flip's range with today's volume counted into the open interest is beside it.

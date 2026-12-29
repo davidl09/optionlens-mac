@@ -356,7 +356,8 @@ Unchanged from the API contract in optionlens-mac `src/api/types.ts` (same paths
   - *One clock.* Every figure is evaluated at `evaluated_at` = now, each contract with its years to the 16:00 ET close
     of its expiry from then (a 0DTE contract: its minutes to the close; calendar time / 365 as everywhere), at `spot`
     (else the chain's). Expiries that closed before now are left out of every set. GEX, vanna, charm, the flip and the
-    clock use the same `t`.
+    clock use the same `t`. An index's AM- and PM-settled contracts of one day (SPX, SPXW) both count, the AM ones until
+    09:30 ET on their expiry day; so do the open interest and activity views. Prices and IVs per expiry: the PM ones.
   - *Units and signs.* $ in the symbol's currency. GEX: $ per 1% move (gamma × OI × 100 × spot² × 0.01 × dealer
     sign). Vanna exposure (`net_vanna`, `vanna.total`): change of dealers' $-delta for a 1 vol-point IV DROP =
     dDelta/dσ × (−0.01) × OI × 100 × spot × sign. Charm exposure (`net_charm`, `charm.total_per_hour`): change of
@@ -372,13 +373,18 @@ Unchanged from the API contract in optionlens-mac `src/api/types.ts` (same paths
     customers buy OTM options on both sides: OTM (calls with strike ≥ spot, puts ≤ spot) −1, ITM +1 (by parity an ITM
     call is the OTM put plus stock; ITM OI is mostly old OTM positions); `covered_call` customers write calls above the
     money and buy puts: calls ≥ spot +1, calls below spot 0 (unattributed), puts −1 — it differs from naive only on
-    ITM calls. Walls are the largest |GEX| strike on each side whatever the sign. `model_shift` = the active model's
+    ITM calls; `flow` is measured: opposite each contract's customer buys / sells of the last 14 days where at least 50
+    contracts were classified and the net is ≥ 20% of them, else naive (`flow_coverage` = the share of OI measured).
+    Assumptions, signing rules, why the models diverge and which to use intraday: docs/gamma-sign-models.md. Walls are
+    the largest |GEX| strike on each side whatever the sign. `model_shift` = the active model's
     flip / call wall / put wall minus naive's (0 for naive; null where either has none).
   - *Flip band.* `flips {near, week, all, selected}` (each set's flip, ±20% search, null without a crossing) and
     `transition_zone` = [lowest, highest] of them (null without any).
   - *Open interest.* `oi_asof`: the regular close the OI is from — OCC publishes each close's OI by ~07:00 ET next
     morning, so a chain fetched on day d at/after 07:00 has the previous trading day's (before 07:00: the one before;
-    a weekend fetch: Friday's) — and `oi_age_hours` to now. Per contract the intraday band is [max(0, OI − volume),
+    a weekend fetch: Friday's) — and `oi_age_hours` to now. `oi_stale`: newer OI than the stored chain's is already
+    published (fetch again); a high age alone is not stale (after a holiday weekend the latest OI is > 100 h old).
+    `oi_warning`: one sentence (stale, or the ranges today's volume puts the levels in), else null. Per contract the intraday band is [max(0, OI − volume),
     OI + volume] around the reported OI (`*_oi_low` / `*_oi_high` per strike), with the chain's volume only when its
     session is after the OI date (`oi_band.volume_counted`). `oi_band.low` / `high`: total net GEX, flip and walls with
     every contract at the low / high end; `*_range`: [min, max] over low, reported and high.
@@ -869,6 +875,10 @@ weekends, no chain), `SymbolSummary.quote` and the universe tables (`price`, `vo
 latest daily bar: its close, OHLC and volume and the change vs the previous close, with `source` the bars'
 source (`"nasdaq"`, `"ibkr"` for the cash indices) and `ts` that session's close.
 
+The cash indices' daily bars are IBKR's pushes and the EOD job's closing quotes. The daily `prices_backfill` job fills the
+sessions of the last year that have no bar, or one without a usable open, high, low or close, from Questrade's daily
+candles when Questrade is connected (jobs/prices.py `repair_indices`); every other stored bar is kept.
+
 Coverage: without Questrade there is no free, licensed source of full option chains for the whole universe that
 this user can use (CBOE's website feed is blocked and not licensed for collection; Alpaca does not serve Canadian
 residents): chains then come from the bridge for the chain universe only. With Questrade connected (§8) the engine
@@ -1097,7 +1107,8 @@ index's options are asked for by the index listing's own id (SPX.IN's chain, quo
 underlying `SPX.IN`). Then `markets/quotes?ids=`, `symbols/:id/options`, and one `markets/quotes/options`
 POST with one filter per expiry (first `QUESTRADE_EXPIRIES` on/after today, strikes within ±`QUESTRADE_MONEYNESS`
 of the price): 3 calls per chain (plus 2 per symbol per day). Mapping: OSI from root/expiry/right/strike (standard
-roots and 100 multiplier only; SPX/NDX/RUT keep the PM root where an expiry has both); every listed contract in the
+roots and 100 multiplier only; an SPX/NDX/RUT day listed under both the AM and the PM root, in one listing or in the
+index's and its PM root's own, keeps both contracts under their own roots: analytics/roots.py); every listed contract in the
 band is stored, unquoted ones with null fields; prices ≤ 0 are no price, a 0 bid counts only against a real ask;
 volume / OI as reported (null when absent); `volatility` / 100; greeks null without a volatility; `delayed` when the
 underlying's or any option's `delay` is set. A closing snapshot takes the underlying's `lastTradePriceTrHrs`. Rows

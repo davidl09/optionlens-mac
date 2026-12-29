@@ -93,7 +93,8 @@ def test_roots_multipliers_and_pm_index_roots():
             {"optionRoot": r, "multiplier": m, "chainPerStrikePrice": [
                 {"strikePrice": 6000, "callSymbolId": i, "putSymbolId": i + 1}]} for r, m, i in roots]}]}
     _, listed = mapping.listed_contracts(chain(("SPX", 100, 10), ("SPXW", 100, 20)), "SPX")
-    assert set(listed) == {20, 21}                                      # PM root kept, one OSI per contract
+    assert set(listed) == {10, 11, 20, 21}                              # two contracts, each under its own root
+    assert mapping.contract("SPX", listed[10], None).osi == "SPX261218C06000000"
     assert mapping.contract("SPX", listed[20], None).osi == "SPXW261218C06000000"
     _, listed = mapping.listed_contracts(chain(("SPX", 100, 10)), "SPX")
     assert set(listed) == {10, 11}
