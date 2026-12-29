@@ -37,8 +37,8 @@ def test_intraday_profile_from_bars_the_bridge_pushed(client):
     # the window's trade date: its end's (the window starts at the overnight session, 21:00 ET the day before)
     today = trade_date(datetime.fromisoformat(body["missing"][0]["end"]))
     day = today
-    if datetime.fromisoformat(body["missing"][0]["end"]).astimezone(NY).time() < time(10, 30):
-        day = prev_trading_day(day)                    # (before 10:30 ET: the bars are pushed for the day before)
+    if datetime.fromisoformat(body["missing"][0]["end"]) < datetime.combine(day, time(10, 30), NY):
+        day = prev_trading_day(day)     # (the trade date's 10:30 ET is still ahead, also from 20:00 ET the evening before)
     while is_early_close(day):
         day = prev_trading_day(day)
     # 60 one-minute bars 09:30..10:29 ET: 59 at 50-51 and one high-volume bar at 55

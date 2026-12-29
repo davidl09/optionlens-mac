@@ -11,11 +11,13 @@ import pytest
 from fastapi.testclient import TestClient
 
 from optionlens import live
+from optionlens.analytics import sessions
 from optionlens.api.app import create_app
 from optionlens.config import get_settings
 from optionlens.mcp import catalog
 from optionlens.mcp.connection import Engine, EngineError
 from optionlens.mcp.server import OptionLensTools
+from optionlens.repo import bars as bars_repo
 from optionlens.services import mcp_access, portfolio
 from optionlens.sources import chain_source
 from optionlens.sources.questrade.errors import ACCOUNT_ACCESS
@@ -162,7 +164,10 @@ def test_live_values_reprice_positions(client, monkeypatch):
         p = client.get("/api/portfolio").json()
         stock, opt = find(p, "AAPL"), find(p, OSI)
         assert (stock["price"], stock["price_source"], stock["market_value"]) == (400.0, "live", 40_000.0)
-        assert stock["day_pnl"] == pytest.approx(1_000.0) and stock["day_pnl_basis"] == "prev_close"
+        # an overnight quote's change is from the last regular close (analytics/overnight.py), not the feed's prev_close
+        overnight = sessions.kind_at(datetime.now(timezone.utc), "US") == "overnight"
+        basis = float(bars_repo.get_bars("AAPL")["close"][-1]) if overnight else 390.0
+        assert stock["day_pnl"] == pytest.approx((400.0 - basis) * 100) and stock["day_pnl_basis"] == "prev_close"
         # the IV rule: the live quote's own IV, solved from its mid at the live underlying (never the feed's 0.25)
         rule = hub._latest_o[OSI]
         assert rule["iv_source"] == "computed_mid" and rule["quote_underlying"] == 400.0 and rule["iv"] != 0.25

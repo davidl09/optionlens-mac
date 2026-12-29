@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from optionlens import config
+from optionlens.analytics import sessions
 from optionlens.jobs import hooks, scheduler
 from optionlens.repo import report_snapshots as snaps_repo
 from optionlens.repo import user as user_repo
@@ -173,7 +174,9 @@ def test_eod_snapshots_digest_and_lookback(api, clean, seeded):
     r = api.get("/api/reports/unusual-option-volume?lookback_days=5").json()
     assert {x["record_date"] for x in r["rows"]} >= {seeded["prev"].isoformat()}
     hist = [x for x in r["rows"] if x["record_date"] == seeded["prev"].isoformat()][0]
-    assert hist["appearances"] >= 1 and hist["close"] and hist["next_close"]
+    assert hist["appearances"] >= 1 and hist["close"]
+    # the next close comes from the stored quote here, which stands for no session's bar when seeded overnight
+    assert (hist["next_close"] is None) == (sessions.kind_at(seeded["now"], "US") == "overnight")
 
 
 def test_morning_digest(clean, seeded):
