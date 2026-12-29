@@ -61,8 +61,10 @@ def seed() -> None:
     signal_log.score(datetime(2026, 11, 25, 12, 0, tzinfo=NY))
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="package")
 def client(tmp_path_factory):
+    # (package, not session: the running app's live hub reads the database in a thread, which must be over before the
+    # tests outside this package close and reopen it)
     data = tmp_path_factory.mktemp("data")
     mp = pytest.MonkeyPatch()
     mp.setenv("OPTIONLENS_DATA_DIR", str(data))
