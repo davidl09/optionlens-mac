@@ -1,8 +1,9 @@
 """Daily price history: 10y backfill (resumable), catch-up of stale symbols, weekly 30-day refresh.
 
 US stocks/ETFs come from Nasdaq, Canadian listings from Questrade's daily candles (Nasdaq does not cover them; skipped
-with an error while Questrade is not connected). Indices have no source here (CBOE is not collected): their bars come
-from the IBKR bridge's pushes and the EOD job's stored quotes.
+with an error while Questrade is not connected). The cash indices' bars come from the IBKR bridge's pushes and the EOD
+job's stored quotes; a session both missed (no closing snapshot: the app was closed or the login failed) is filled from
+Questrade's daily candles (`repair_indices`).
 """
 from __future__ import annotations
 
@@ -21,6 +22,7 @@ from ..repo import symbols as symbols_repo
 from ..net import FetchError
 from ..sources import nasdaq
 from . import universe_ca
+from .bridge_plan import EOD_INDICES
 from ._util import run_bounded
 
 HISTORY_YEARS = 10
@@ -92,7 +94,8 @@ async def backfill_symbol(row: dict, start: date | None = None) -> int:
 
 
 async def prices_backfill(symbols: list[str] | None = None, limit: int | None = None) -> str:
-    """Backfill universe (or given) symbols lacking history, and catch up stale ones."""
+    """Backfill universe (or given) symbols lacking history, and catch up stale ones; without `symbols` also fill the
+    cash indices' missing sessions."""
     def load() -> tuple[list[dict], dict]:
         if symbols:
             rows = [r for r in (symbols_repo.get_symbol(s) for s in symbols) if r]
@@ -115,7 +118,51 @@ async def prices_backfill(symbols: list[str] | None = None, limit: int | None = 
         stored += n
 
     ok, failed = await run_bounded(plan, one, max(1, int(get_settings().nasdaq_rps)), "backfill")
-    return f"{ok}/{len(plan)} symbols, {stored} bars" + (f", failed {[r['symbol'] for r, _ in failed][:20]}" if failed else "")
+    detail = f"{ok}/{len(plan)} symbols, {stored} bars" + (f", failed {[r['symbol'] for r, _ in failed][:20]}" if failed else "")
+    return detail if symbols or limit else f"{detail}; {await repair_indices()}"
+
+
+INDEX_REPAIR_DAYS = 365
+
+
+def incomplete_sessions(symbol: str, sessions: list[date]) -> list[date]:
+    """The `sessions` whose stored bar is missing or has no usable open, high, low or close. Sessions before the
+    symbol's first stored bar are not counted (its history was never fetched)."""
+    if not sessions:
+        return []
+    b = bars_repo.get_bars(symbol, None, sessions[-1])
+    dates = b["date"].astype("datetime64[D]").astype(object).tolist()
+    if not dates:
+        return []
+    ohlc = np.array([np.asarray(b[k], dtype=float) for k in ("open", "high", "low", "close")])
+    whole = {d for d, ok in zip(dates, (np.nan_to_num(ohlc) > 0).all(axis=0)) if ok}
+    return [d for d in sessions if d >= dates[0] and d not in whole]
+
+
+async def repair_indices() -> str:
+    """Fill the cash indices' incomplete sessions of the last INDEX_REPAIR_DAYS from Questrade's daily candles. Only
+    those sessions are written: every other stored bar is kept. Never raises (the source's failure is reported)."""
+    now = now_ny()
+    last = markets.US.calendar.last_completed_session(now)
+    sessions = markets.US.calendar.trading_days(last - timedelta(days=INDEX_REPAIR_DAYS), last)
+    holes = {s: d for s in EOD_INDICES if (d := await asyncio.to_thread(incomplete_sessions, s, sessions))}
+    if not holes:
+        return "indices complete"
+    src = universe_ca.directory()
+    if src is None:
+        return f"indices: {sum(map(len, holes.values()))} incomplete sessions, Questrade is not connected"
+    out = []
+    for sym, days in holes.items():
+        try:
+            got = [b for b in await src.fetch_daily(sym, days[0], days[-1])
+                   if b.date in set(days) and all(v and v > 0 for v in (b.open, b.high, b.low, b.close))]
+        except Exception as e:      # one index's failure must not lose the others or the job's own result
+            out.append(f"{sym} failed ({type(e).__name__}: {e})")
+            continue
+        if got:
+            await asyncio.to_thread(bars_repo.upsert_bars, got)
+        out.append(f"{sym} {len(got)}/{len(days)}")
+    return "indices filled: " + ", ".join(out)
 
 
 def adjusted_since_stored(stored: dict[str, np.ndarray], new: list[Bar]) -> bool:

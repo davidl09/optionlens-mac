@@ -628,7 +628,9 @@ def store_quote_bars(day: date, symbols: list[str] | None, cal: TradingCalendar 
         q = q if qd is not None and qd <= day else None     # never a later session's quote (overnight, next day)
         close = CLOSES.noted(day, sym) or snapshot_close.get(sym) or (q.price if q else None)
         if close:
-            out.append(Bar(sym, day, q.open if q else None, q.high if q else None, q.low if q else None, float(close),
+            # (a feed's 0 is "no price yet", never a price)
+            out.append(Bar(sym, day, (q.open or None) if q else None, (q.high or None) if q else None,
+                           (q.low or None) if q else None, float(close),
                            (q.volume or None) if q else None))
     bars_repo.upsert_bars([b for b in out if b.symbol in universe], replace=False)
     bars_repo.upsert_bars([b for b in out if b.symbol not in universe])

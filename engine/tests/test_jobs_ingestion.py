@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from optionlens.analytics.calendar import NYSE
 from optionlens import db
 from optionlens.analytics.calendar import NY, TSX
 from optionlens.jobs import _util, chains, prices, scheduler
@@ -237,3 +238,56 @@ def test_intraday_rejects_non_positive_interval():
     for bad in (0, -5):
         with pytest.raises(ValueError):
             scheduler.intraday(bad)
+
+
+# ----------------------------------------------------------------------------- index sessions nobody stored
+class _Candles:
+    """A Questrade source with a daily candle for every session (close 100 + day of month) but the ones in `without`."""
+    def __init__(self, without=(), fail=()):
+        self.asked, self.without, self.fail = [], without, fail
+
+    async def fetch_daily(self, symbol, start, end):
+        self.asked.append((symbol, start, end))
+        if symbol in self.fail:
+            raise RuntimeError("not permitted")
+        return [Bar(symbol, d, 99.0, 201.0, 98.0, 100.0 + d.day, 5)
+                for d in NYSE.trading_days(start, end) if d not in self.without]
+
+
+async def test_missing_index_sessions_are_filled_from_questrade_and_other_bars_kept(tmpdb, monkeypatch):
+    monkeypatch.setattr(prices, "now_ny", lambda: ny(2026, 11, 21, 7, 0))
+    days = NYSE.trading_days(date(2026, 11, 9), FRI)
+    gone, zero = date(2026, 11, 12), date(2026, 11, 17)
+    for s in ("SPX", "NDX"):
+        bars_repo.upsert_bars([Bar(s, d, 0.0 if d == zero else 50.0, 52.0, 49.0, 51.0, None) for d in days if d != gone])
+    src = _Candles(fail=("NDX",))
+    monkeypatch.setattr(prices.universe_ca, "directory", lambda: src)
+    detail = await prices.repair_indices()
+    assert "SPX 2/2" in detail and "NDX failed" in detail
+    assert src.asked == [("SPX", gone, zero), ("NDX", gone, zero)]                 # RUT, XSP: no history to repair
+    b = bars_repo.get_bars("SPX")
+    got = dict(zip(b["date"].astype("datetime64[D]").astype(object).tolist(), zip(b["open"].tolist(), b["close"].tolist())))
+    assert sorted(got) == days
+    assert got[gone] == (99.0, 112.0) and got[zero] == (99.0, 117.0)
+    assert all(v == (50.0, 51.0) for d, v in got.items() if d not in (gone, zero))
+    assert prices.incomplete_sessions("SPX", days) == []
+
+
+async def test_index_repair_reports_a_missing_source_and_unfilled_days(tmpdb, monkeypatch):
+    monkeypatch.setattr(prices, "now_ny", lambda: ny(2026, 11, 21, 7, 0))
+    gone = date(2026, 11, 18)
+    bars_repo.upsert_bars([Bar("SPX", d, 50.0, 52.0, 49.0, 51.0, None)
+                           for d in NYSE.trading_days(date(2026, 11, 9), FRI) if d != gone])
+    monkeypatch.setattr(prices.universe_ca, "directory", lambda: None)
+    assert "Questrade is not connected" in await prices.repair_indices()
+    monkeypatch.setattr(prices.universe_ca, "directory", lambda: _Candles(without=(gone,)))
+    assert "SPX 0/1" in await prices.repair_indices()
+
+
+def test_a_feeds_zero_open_is_not_stored_as_a_price(tmpdb, payload):
+    symbols_repo.upsert_symbols([{"symbol": "AAPL", "kind": "stock"}])
+    s = snap_at(payload, ny(2026, 11, 20, 16, 25))
+    options_repo.replace_option_latest(s)
+    quotes_repo.upsert_quotes([dataclasses.replace(s.quote, open=0.0)])
+    (bar,) = chains.store_quote_bars(FRI, None)
+    assert bar.open is None and bar.close > 0
