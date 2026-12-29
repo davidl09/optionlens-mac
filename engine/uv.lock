@@ -586,7 +586,7 @@ wheels = [
 
 [[package]]
 name = "optionlens"
-version = "0.1.70"
+version = "0.1.71"
 source = { editable = "." }
 dependencies = [
     { name = "duckdb" },
