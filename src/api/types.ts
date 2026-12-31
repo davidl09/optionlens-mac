@@ -467,6 +467,26 @@ export interface GexClock {
   net_gex: number[][];
   flips: (number | null)[];    // per time: the flip on the price axis (null: no crossing within ±3%)
 }
+/** GET /api/symbol/{sym}/gex/heatmap: net_gex[i][j] = net GEX of strikes[j] at columns[i], one regular session every 5
+ * minutes, each time at its own price (docs/INTEGRATION.md §5 "Gamma heatmap"). */
+export interface GexHeatmapColumn {
+  at: ISODateTime;                         // the end of the 5-minute slot
+  spot: number | null;                     // the symbol's own price then (null: none stored)
+  source: "logged" | "rebuilt" | null;     // logged: that moment's chain; rebuilt: the day's chain, IVs held; null: empty
+  chain_asof: ISODateTime | null;
+  oi_stale: boolean;                       // the chain's OI is older than the latest published then
+  total_net_gex: number | null;            // every strike, under sign_model
+  total_naive: number | null;
+  total_flow: number | null;               // null: no measured flow
+}
+export interface GexHeatmap {
+  symbol: string; day: ISODate; days: ISODate[]; evaluated_at: ISODateTime;
+  expiries_filter: string; sign_model: GexSignModel; range: GexHeatmapRange;
+  reason: string | null;                   // why nothing is shown
+  strikes: number[]; columns: GexHeatmapColumn[];
+  net_gex: (number | null)[][];
+}
+export type GexHeatmapRange = "1" | "2" | "3";
 /** GET /api/symbol/{sym}/gex/history: logged dealer-positioning snapshots (docs/INTEGRATION.md §5 "Signal log").
  * origin live: the 5-minute signal logger (regular session); backfill: rebuilt from a session's end-of-day archive
  * (one per session, at the close: daily resolution). $ figures as in Gex; flows: + = dealers buy. */

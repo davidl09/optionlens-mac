@@ -326,6 +326,15 @@ CREATE TABLE IF NOT EXISTS gex_levels (
     vanna_total DOUBLE NOT NULL, charm_per_hour DOUBLE NOT NULL, charm_to_close DOUBLE NOT NULL,
     vanna_down5 DOUBLE NOT NULL, vanna_up5 DOUBLE NOT NULL
 );
+-- gex_strikes: per live slot with levels, per expiry set: GEX by strike near the slot's spot (services/gex_heatmap.py).
+-- call_gex / put_gex: unsigned (every sign model but flow follows from strike, side and spot); call_flow / put_flow:
+-- signed by the flow model; totals: net GEX over every strike per gex.SIGN_MODELS (flow NULL without measured flow).
+-- Kept STRIKES_RETENTION_DAYS (jobs/maintenance.py).
+CREATE TABLE IF NOT EXISTS gex_strikes (
+    symbol VARCHAR NOT NULL, ts TIMESTAMP NOT NULL, filter VARCHAR NOT NULL, strikes DOUBLE[] NOT NULL,
+    call_gex FLOAT[] NOT NULL, put_gex FLOAT[] NOT NULL, call_flow FLOAT[] NOT NULL, put_flow FLOAT[] NOT NULL,
+    totals DOUBLE[] NOT NULL
+);
 -- Wall tests judged once a session is over (analytics/wall_events.py): every logged wall (control = false) and its
 -- placebo strikes (control = true) of the snapshot session `day`; outcome 'held' | 'broken' | 'unresolved' |
 -- 'untested'; resolution: the bars judged on ('5m' logged slots, '1m' .. '1h' stored bars, '1d' the daily bar).

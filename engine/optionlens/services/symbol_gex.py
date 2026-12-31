@@ -48,14 +48,15 @@ CASHOUT_MAX = 50
 VANNA_LOGGED = (-5, 5)                            # the logged vanna flows: IV change in vol points
 
 
-def at_spot(ca: ChainArrays, spot: float, now: datetime) -> ChainArrays:
+def at_spot(ca: ChainArrays, spot: float, now: datetime,
+            flow_bs: tuple[np.ndarray, np.ndarray] | None = None) -> ChainArrays:
     """The chain re-read at ``spot`` and ``now``: every contract's years to its expiry's 16:00 ET close from now (0 once
     closed) and its gamma from Black-Scholes at that spot with its IV (the stored gammas belong to the chain's spot and
     fetch time; near expiry both matter). A contract without an IV keeps its stored gamma. AM-settled index contracts
-    that have settled hold no position any more: no OI, no volume."""
+    that have settled hold no position any more: no OI, no volume. ``flow_bs``: customer_flow already read."""
     t = np.array([iv_rule.years_to_expiry(e, now) for e in ca.expiries], dtype=float)
     has_iv = np.isfinite(ca.iv) & (ca.iv > 0)
-    buy, sell = _flow(ca, now)
+    buy, sell = customer_flow(ca, now) if flow_bs is None else flow_bs
     gone = _settled(ca, now)
     return replace(ca, spot=float(spot), t=t[ca.exp_idx], gamma=np.where(has_iv, np.nan, ca.gamma),
                    oi=np.where(gone, 0.0, ca.oi), volume=np.where(gone, 0.0, ca.volume), flow_buy=buy, flow_sell=sell)
@@ -68,10 +69,11 @@ def _settled(ca: ChainArrays, at: datetime) -> np.ndarray:
     return np.array([am_settled(o, ca.expiries[i], at) for o, i in zip(ca.osi, ca.exp_idx)], dtype=bool)
 
 
-def _flow(ca: ChainArrays, now: datetime) -> tuple[np.ndarray, np.ndarray]:
-    """(customer buys, sells) per chain row over flow.FLOW_WINDOW_DAYS (repo/flow.py; NaN: none recorded)."""
+def customer_flow(ca: ChainArrays, now: datetime, before: date | None = None) -> tuple[np.ndarray, np.ndarray]:
+    """(customer buys, sells) per chain row over the flow.FLOW_WINDOW_DAYS to now, or to the day before `before`
+    (repo/flow.py; NaN: none recorded)."""
     since = now.astimezone(NY).date() - timedelta(days=flow.FLOW_WINDOW_DAYS)
-    got = flow_repo.window(ca.symbol, since)
+    got = flow_repo.window(ca.symbol, since, before)
     for o, old in ctx.old_codes(ca).items() if got else ():     # flow recorded before AM contracts had their own code
         if old in got:
             b, s = got.get(o, (0.0, 0.0))
@@ -108,7 +110,7 @@ def _alive(ca: ChainArrays, now: datetime) -> list[date]:
     return [e for e in ca.expiries if close_dt(e) > now]
 
 
-def _expiry_set(ca: ChainArrays, which: str, now: datetime) -> list[date]:
+def expiry_set(ca: ChainArrays, which: str, now: datetime) -> list[date]:
     """The unexpired expiries of an expiry set (gex.select_expiries as of now) or of one listed expiry."""
     alive = _alive(ca, now)
     if which in gex.EXPIRY_SETS:
@@ -117,7 +119,7 @@ def _expiry_set(ca: ChainArrays, which: str, now: datetime) -> list[date]:
     return [d] if d in alive else []
 
 
-def _in(ca: ChainArrays, expiries: list[date]) -> np.ndarray:
+def in_expiries(ca: ChainArrays, expiries: list[date]) -> np.ndarray:
     return np.isin(ca.exp_idx, [ca.expiries.index(e) for e in expiries])
 
 
@@ -242,7 +244,7 @@ class _Selection:
 
 def _select(ca: ChainArrays, chosen: list[date], sign_model: str) -> _Selection:
     sign = gex.signs(ca, ca.spot, sign_model)
-    on = _in(ca, chosen) & (ca.oi > 0)
+    on = in_expiries(ca, chosen) & (ca.oi > 0)
     return _Selection(on, sign, np.where(on, sign * ca.oi, 0.0), on & _modelled(ca))
 
 
@@ -267,7 +269,7 @@ def snapshot(ca: ChainArrays, now: datetime, which: str, sign_model: str, prof: 
     """One expiry set's logged levels (services/signal_log.py), the same figures as exposure() with walls = sides:
     total net GEX, flip, walls with GEX / strength / status (over `bars`, the session's 1m bars so far), vanna and
     charm totals, the charm flow to the close and the vanna flows of a −5 / +5 vol-point IV change. ``ca``: at_spot."""
-    chosen = _expiry_set(ca, which, now)
+    chosen = expiry_set(ca, which, now)
     out = gex.exposure(ca, chosen, 0.0, "sides", sign_model, profiles=prof)
     sel = _select(ca, chosen, sign_model)
     args = _greeks_args(ca, sel)
@@ -300,7 +302,7 @@ def exposure(symbol: str, expiries: str = "all", range_: str = "15", spot: float
     now = now_ny()
     ca, priced = _load(symbol, spot, now)
     s = ca.spot
-    chosen = _expiry_set(ca, expiries, now)
+    chosen = expiry_set(ca, expiries, now)
     prof = gex.Profiles.of(ca)
     out = gex.exposure(ca, chosen, RANGES[range_], walls, sign_model, profiles=prof)
     sel = _select(ca, chosen, sign_model)
@@ -313,7 +315,7 @@ def exposure(symbol: str, expiries: str = "all", range_: str = "15", spot: float
     oi_at = oi_estimate.oi_asof(ca.asof, cal)
     new_vol = oi_estimate.volume_is_new(ca.asof, oi_at, cal)
     lo, hi = oi_estimate.band(ca.oi, ca.volume, new_vol)
-    inb = _in(ca, chosen) & (hi > 0) & np.isfinite(gex.gamma_now(ca))    # the contracts the GEX rows count
+    inb = in_expiries(ca, chosen) & (hi > 0) & np.isfinite(gex.gamma_now(ca))    # the contracts the GEX rows count
     cb = ca.is_call[inb]
     extra = {**_by_strike(K, net_vanna=vanna_c, net_charm=charm_c),
              **_by_strike(ca.strike[inb], call_oi_low=np.where(cb, lo[inb], 0), call_oi_high=np.where(cb, hi[inb], 0),
@@ -321,7 +323,7 @@ def exposure(symbol: str, expiries: str = "all", range_: str = "15", spot: float
     cols = ("net_vanna", "net_charm", "call_oi_low", "call_oi_high", "put_oi_low", "put_oi_high")
     out["strikes"] = [{**r, **{k: extra.get((k, r["strike"]), 0.0) for k in cols}} for r in out["strikes"]]
 
-    flips = {name: prof.flip(s, _select(ca, _expiry_set(ca, name, now), sign_model).weight)[0] for name in FLIP_SETS}
+    flips = {name: prof.flip(s, _select(ca, expiry_set(ca, name, now), sign_model).weight)[0] for name in FLIP_SETS}
     flips["selected"] = out["flip"]
     lv = _levels(gex.exposure(ca, chosen, None, walls, sign_model, oi=lo, profiles=prof))
     hv = _levels(gex.exposure(ca, chosen, None, walls, sign_model, oi=hi, profiles=prof))
@@ -384,8 +386,8 @@ def cashout(symbol: str, expiries: str = "all", n: int = 10, spot: float | None 
     now = now_ny()
     ca, _ = _load(symbol, spot, now)
     s = ca.spot
-    chosen = _expiry_set(ca, expiries, now)
-    rows = _in(ca, chosen) & (ca.volume > 0)
+    chosen = expiry_set(ca, expiries, now)
+    rows = in_expiries(ca, chosen) & (ca.volume > 0)
     cal = calendar_for(ca.symbol)
     price, _, _ = iv_rule.quote_price(ca.bid, ca.ask, ca.last)
     session = iv_rule.session_start(ca.asof, cal).date()
@@ -432,7 +434,7 @@ def clock(symbol: str, expiries: str = "near", spot: float | None = None, sign_m
     now = now_ny()
     ca, _ = _load(symbol, spot, now)
     s = ca.spot
-    chosen = _expiry_set(ca, expiries, now)
+    chosen = expiry_set(ca, expiries, now)
     close = session_close(now, calendar_for(ca.symbol))
     t0 = max(now, datetime.combine(close.date(), OPEN, NY))
     times = []
@@ -441,7 +443,7 @@ def clock(symbol: str, expiries: str = "near", spot: float | None = None, sign_m
         t0 += CLOCK_STEP_TIME
     n = int(round(CLOCK_RANGE / CLOCK_STEP))
     prices = s * (1 + CLOCK_STEP * np.arange(-n, n + 1))
-    m = _in(ca, chosen) & (ca.oi > 0) & _modelled(ca) & ~_settled(ca, times[0] if times else now)
+    m = in_expiries(ca, chosen) & (ca.oi > 0) & _modelled(ca) & ~_settled(ca, times[0] if times else now)
     sign = gex.signs(ca, s, sign_model)
     grid = gex.gamma_clock(prices, [_years(now, x) for x in times], ca.strike[m], ca.t[m], ca.iv[m],
                            (sign * ca.oi)[m], ca.r, ca.q) if times else np.zeros((0, len(prices)))

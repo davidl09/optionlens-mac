@@ -1,7 +1,7 @@
 // Per-symbol fixtures conforming to src/api/types.ts.
 import type {
   Activity, BacktestResult, BacktestTrade, Bar, Chain, ContractHistory, Dividends, Earnings, EarningsStrategyResult, Events, ExpiryInfo,
-  Fundamentals, Gex, GexCashout, GexClock, GexEvent, GexHistory, GexRange, GexSignModel, GexWalls, GexWallDetail, ImpliedMoves, Insiders, IntradayBar, IntradayBars, IntradayInterval, IntradayRange, NewsItem, OpenInterest, OptionRow, PriceAction, Profile, Quote, ReportResult, Seasonality, Skew, IvSurface, SurfaceCell, SurfaceMode, SurfaceRows,
+  Fundamentals, Gex, GexCashout, GexClock, GexEvent, GexHeatmap, GexHistory, GexRange, GexSignModel, GexWalls, GexWallDetail, ImpliedMoves, Insiders, IntradayBar, IntradayBars, IntradayInterval, IntradayRange, NewsItem, OpenInterest, OptionRow, PriceAction, Profile, Quote, ReportResult, Seasonality, Skew, IvSurface, SurfaceCell, SurfaceMode, SurfaceRows,
   IvHvZ, KeyStats, Leg, StraddleInfo, SymbolSummary, TradeIdea, TradeIdeas, VolSeasonality, Volatility, VolumeProfile,
 } from "../../src/api/types";
 import { addDays, between, NOW, pick, reseed, rnd, round, rowsFor, SYMBOLS, TODAY, tradingDays, walk } from "./gen";
@@ -299,6 +299,22 @@ export function gexClock(sym: string, which: string): GexClock {
     symbol: sym, asof: NOW, evaluated_at: NOW, spot: SPOT, expiries_filter: which, selected_expiries: EXPIRY_DATES.slice(0, 1), sign_model: "naive",
     prices, times, until: times[2], flips,
     net_gex: times.map((_, i) => prices.map((p) => round((p - flips[i]) * 4e7 * (1 + i), 0))),
+  };
+}
+
+/** Net GEX by strike through the day (GET /gex/heatmap): 60 times from 09:35, the first 24 rebuilt, 10:35 empty. */
+export function gexHeatmap(sym: string, day: string | null, which: string, model: GexSignModel): GexHeatmap {
+  const strikes = Array.from({ length: 61 }, (_, i) => round(226 + i * 0.2));   // 3599 cells: above ECharts' chunked drawing
+  const columns = Array.from({ length: 60 }, (_, i) => {
+    const spot = round(SPOT + 3 * Math.sin(i / 11)), empty = i === 12;
+    return { at: new Date(Date.parse("2026-11-19T14:35:00Z") + i * 300_000).toISOString(), spot: empty ? null : spot, source: empty ? null : i < 24 ? "rebuilt" as const : "logged" as const,
+      chain_asof: empty ? null : NOW, oi_stale: false, total_net_gex: empty ? null : 2.1e9, total_naive: empty ? null : 2.1e9, total_flow: empty ? null : i > 49 ? -8e8 : 9e8 };
+  });
+  return {
+    symbol: sym, day: day ?? "2026-11-19", days: ["2026-11-19", "2026-11-18", "2026-11-17"], evaluated_at: NOW, expiries_filter: which, sign_model: model, range: "2",
+    reason: null, strikes, columns,
+    net_gex: columns.map((c, i) => strikes.map((k) => (c.spot === null ? null
+      : Math.round((k >= 232 ? 1 : -1) * (k % 5 === 0 ? 9e8 : 2e8) * Math.exp(-(((k - c.spot) / (4 - i / 25)) ** 2)))))),
   };
 }
 

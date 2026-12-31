@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, Query
 
 from ..analytics.surface import Mode, RowKind
 from ..analytics import gex
-from ..services import (intraday, refresh, signal_log, signal_score, symbol, symbol_company, symbol_earnings,
+from ..services import (gex_heatmap, intraday, refresh, signal_log, signal_score, symbol, symbol_company, symbol_earnings,
                         symbol_gex, symbol_options, symbol_vol, volume_profile)
 from ..services.errors import BadRequest
 from .deps import respond, symbol_param
@@ -126,6 +126,15 @@ async def gex_clock(sym: str = Sym, expiries: str = "near", spot: float | None =
                     sign_model: SignModel = "naive"):
     """GexClock: net GEX on a price (spot ±3%) × time (now → the session's close, 15 min) grid."""
     return await respond(symbol_gex.clock, sym, expiries, spot, sign_model)
+
+
+@router.get("/gex/heatmap")
+async def gex_heatmap_view(sym: str = Sym, day: date | None = None, expiries: str = "near", sign_model: SignModel = "naive",
+                       range: Literal["1", "2", "3"] = "2"):
+    """GexHeatmap: GEX by strike (rows within the day's price range ±1 / 2 / 3%) every 5 minutes of a regular session so
+    far (default the latest), at each time's own price; `day`: one of the answer's `days`."""
+    await gex_heatmap.fill_bars(sym, day)
+    return await respond(gex_heatmap.heatmap, sym, day, expiries, sign_model, range)
 
 
 @router.get("/gex/history")

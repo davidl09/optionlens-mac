@@ -1,5 +1,5 @@
 // Options group: dealer positioning. Gamma exposure (GEX) by strike, the call / put walls with their status, the gamma
-// flip and its transition zone, vanna & charm hedge flows, the next vol event, the gamma clock and the customer
+// flip and its transition zone, vanna & charm hedge flows, the next vol event, the gamma heatmap (the day so far), the gamma clock (the time to come) and the customer
 // cash-out tracker (docs/INTEGRATION.md §5 "Dealer positioning").
 import { Link, useLocation } from "react-router-dom";
 import type { ExpiryInfo, Gex, GexExpiries } from "../../api/types";
@@ -12,6 +12,7 @@ import { fmt, fmtDateTime } from "../../lib/format";
 import { flowCoverageText, GEX_DEFAULTS, GEX_EXPIRY_SETS, GEX_LIMITS, GEX_RANGES, GEX_SIGN_MODELS, GEX_WALLS, gexConvention, gexFilterParts, gexRegimeText, gexSettings,
   type GexSettings } from "../../lib/gex";
 import { GexCashoutPanel, GexClockPanel } from "./GexParts";
+import { GexHeatmapPanel } from "./GexHeatmapPanel";
 import { FlowsPanel, WallStatusChip, WallStatusPanel } from "./GexPanels";
 import { useLiveGex } from "./liveGex";
 import { ExpiryFetchStatus, useExpiryPick, useQueryValue, useSym } from "./shared";
@@ -112,6 +113,7 @@ export function GexTab() {
       )}</Async>
       {st.data && (
         <>
+          <GexHeatmapPanel sym={sym} expiries={sel} signModel={settings.sign_model} />
           <GexClockPanel sym={sym} expiries={sel} signModel={settings.sign_model} />
           <GexCashoutPanel sym={sym} expiries={sel} signModel={settings.sign_model} />
         </>

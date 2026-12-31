@@ -3,6 +3,7 @@ per slot, sessions, backfill labels, judging walls, hold rates, the scorecard on
 switch. Clocks pinned."""
 import asyncio
 import json
+from dataclasses import replace
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 
@@ -17,7 +18,8 @@ from optionlens.repo import bars as bars_repo
 from optionlens.repo import gex_log, market, options, symbols
 from optionlens.repo import intraday as intraday_repo
 from optionlens.repo import user as user_repo
-from optionlens.services import context, signal_log, signal_score, symbol_gex
+from optionlens.services import context, gex_heatmap, signal_log, signal_score, symbol_gex
+from optionlens.services.errors import BadRequest
 from optionlens.sources import cboe
 
 FIX = Path(__file__).resolve().parent / "fixtures"
@@ -307,7 +309,7 @@ def test_retention_prunes_the_log(empty_db):
     write("XYZ", ny(2025, 11, 1, 10, 0), "live", 99.0, call=100)
     write("XYZ", ny(2026, 11, 17, 10, 0), "live", 99.0, call=100)
     gex_log.write_basis(date(2026, 11, 1), "XYZ", {"X": 1.0}, ny(2026, 11, 1, 10))
-    n = gex_log.prune(ny(2025, 12, 9), date(2026, 12, 2), ny(2026, 11, 9))
+    n = gex_log.prune(ny(2025, 12, 9), date(2026, 12, 2), ny(2026, 11, 9), ny(2026, 9, 10))
     assert n == 3 and len(gex_log.levels("XYZ", "naive", "all")) == 1
 
 
@@ -333,3 +335,87 @@ def test_scorecard_daily_resolution_from_backfilled_closes(empty_db):
     assert f["value"] == pytest.approx(2.0, rel=0.01) and f["verdict"] == "useful"     # 2% vs 1% (log returns)
     v = next(s for s in sc["signals"] if s["signal"] == "vanna_iv" and s["symbol"] is None)
     assert v["resolution"] == "1d" and v["n"] == 40                     # every step moved the ATM IV by 2 points
+
+
+# ----------------------------------------------------------------------------- the gamma heatmap
+def test_a_slot_logs_gex_by_strike_that_adds_up_to_its_levels(chain_db):
+    slot = ny(2026, 11, 19, 13, 10)
+    assert signal_log.log_slot("AAPL", slot) == "levels"
+    rows = {f: gex_log.strike_rows("AAPL", f, slot - timedelta(minutes=5), slot) for f in ("near", "week", "all")}
+    assert all(len(r) == 1 for r in rows.values())
+    r = rows["all"][0]
+    lv = gex_log.levels("AAPL", "naive", "all")[0]
+    assert r["totals"][0] == pytest.approx(lv["total_net_gex"])
+    assert r["strikes"] == sorted(r["strikes"]) and min(r["call_gex"] + r["put_gex"]) >= 0
+    i = r["strikes"].index(lv["call_wall"])
+    assert r["call_gex"][i] == pytest.approx(lv["call_wall_gex"], rel=1e-5)
+    j = r["strikes"].index(lv["put_wall"])
+    assert -r["put_gex"][j] == pytest.approx(lv["put_wall_gex"], rel=1e-5)
+    assert all(abs(f) <= g + 1 for f, g in zip(r["call_flow"], r["call_gex"])) and r["totals"][3] != r["totals"][0]     # measured flow re-signs
+
+
+def test_gex_by_strike_without_measured_flow_has_no_flow_total(chain_db):
+    at = ny(2026, 11, 19, 13, 10)
+    ca = symbol_gex.at_spot(context.load_chain_arrays("AAPL", ensure_fresh=False), 348.0, at)
+    none = np.full(len(ca), np.nan)
+    s = gex_heatmap.strike_gex(replace(ca, flow_buy=none, flow_sell=none), at, "all")
+    assert s["totals"][3] is None and s["totals"][0] is not None
+    assert np.array_equal(s["call_flow"], s["call_gex"]) and np.array_equal(s["put_flow"], -s["put_gex"])       # naive
+
+
+def test_heatmap_uses_logged_columns_rebuilds_priced_ones_and_leaves_the_rest_empty(chain_db, monkeypatch):
+    day = date(2026, 11, 19)
+    monkeypatch.setattr(symbol_gex, "now_ny", lambda: ny(2026, 11, 19, 13, 32))
+    monkeypatch.setattr(gex_heatmap, "require_chain", lambda s: context.load_chain_arrays(s, ensure_fresh=False))
+    signal_log.log_slot("AAPL", ny(2026, 11, 19, 13, 10))
+    minute_bars("AAPL", ny(2026, 11, 19, 13, 10), [348.0 + 0.1 * i for i in range(10)])          # 13:15 and 13:20
+    h = gex_heatmap.heatmap("AAPL", None, "week", "naive", "2")
+    assert h["day"] == day and h["days"] == [day, date(2026, 11, 18)] and h["reason"] is None
+    by = {c["at"].strftime("%H:%M"): (c, n) for c, n in zip(h["columns"], h["net_gex"])}
+    assert list(by)[0] == "09:35" and list(by)[-1] == "13:30" and len(by) == 48
+    assert {k: c["source"] for k, (c, _) in by.items() if c["source"]} == {
+        "13:10": "logged", "13:15": "rebuilt", "13:20": "rebuilt"}
+    assert by["13:15"][0]["spot"] == pytest.approx(348.4) and by["13:20"][0]["spot"] == pytest.approx(348.9)
+    assert by["13:25"][0]["spot"] is None and set(by["13:25"][1]) == {None}
+    # logged and rebuilt come from the same chain here: at the logged price and time they are the same figures
+    base = gex_heatmap._day_chain("AAPL", day, context.load_chain_arrays("AAPL", ensure_fresh=False), True)
+    c, net = by["13:10"]
+    again = gex_heatmap.strike_gex(symbol_gex.at_spot(base, c["spot"], c["at"]), c["at"], "week")
+    assert c["total_naive"] == pytest.approx(again["totals"][0], rel=1e-6)
+    k = h["strikes"].index(350.0)
+    a = list(again["strikes"]).index(350.0)
+    assert net[k] == pytest.approx(again["call_gex"][a] - again["put_gex"][a], abs=100, rel=1e-5)
+    # another sign model re-signs the logged column too; a single expiry is always rebuilt
+    otm = gex_heatmap.heatmap("AAPL", day, "week", "otm_customer")
+    assert [x["source"] for x in otm["columns"]].count("logged") == 1 and otm["net_gex"] != h["net_gex"]
+    one = gex_heatmap.heatmap("AAPL", day, "2026-11-20", "naive")
+    assert [x["source"] for x in one["columns"]].count("rebuilt") == 3
+
+
+def test_heatmap_day_without_a_chain_or_price_says_why_and_bad_input_is_refused(chain_db, monkeypatch):
+    monkeypatch.setattr(symbol_gex, "now_ny", lambda: ny(2026, 11, 19, 13, 32))
+    monkeypatch.setattr(gex_heatmap, "require_chain", lambda s: context.load_chain_arrays(s, ensure_fresh=False))
+    h = gex_heatmap.heatmap("AAPL", date(2026, 11, 18))
+    assert h["strikes"] == [] and h["reason"] == "no price of this session is stored" and len(h["columns"]) == 77
+    minute_bars("AAPL", ny(2026, 11, 17, 9, 30), [348.0] * 10)
+    assert gex_heatmap.heatmap("AAPL", date(2026, 11, 17))["reason"] == "no option chain of this day is stored"
+    for kw in ({"day": date(2026, 11, 20)}, {"day": date(2026, 11, 14)}, {"range_": "9"}, {"expiries": "nope"}):
+        with pytest.raises(BadRequest):
+            gex_heatmap.heatmap("AAPL", **kw)
+
+
+def test_heatmap_fetches_bars_only_when_an_older_slot_lacks_a_price(chain_db, monkeypatch):
+    asked = []
+
+    async def ensure(sym, interval, want, now):
+        asked.append((sym, interval, want))
+        return [], None
+    monkeypatch.setattr(gex_heatmap.intraday_svc, "ensure", ensure)
+    monkeypatch.setattr(symbol_gex, "now_ny", lambda: ny(2026, 11, 19, 9, 58))
+    minute_bars("AAPL", ny(2026, 11, 19, 9, 30), [348.0] * 5)
+    asyncio.run(gex_heatmap.fill_bars("AAPL", None))           # 09:35 has its price; later slots are too recent to ask
+    assert asked == []
+    monkeypatch.setattr(symbol_gex, "now_ny", lambda: ny(2026, 11, 19, 10, 5))
+    asyncio.run(gex_heatmap.fill_bars("AAPL", None))
+    asyncio.run(gex_heatmap.fill_bars("AAPL", date(2026, 11, 2)))
+    assert [(s, i) for s, i, _ in asked] == [("AAPL", "1m"), ("AAPL", "5m")]

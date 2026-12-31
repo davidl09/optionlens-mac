@@ -1,4 +1,4 @@
-"""The signal log tables (schema.sql "Signal log"): gex_slots, gex_levels, gex_wall_events, gex_scored, gex_views,
+"""The signal log tables (schema.sql "Signal log"): gex_slots, gex_levels, gex_strikes, gex_wall_events, gex_scored, gex_views,
 gex_basis. Timestamps in and out are aware (stored naive UTC)."""
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ LEVEL_COLS = ("symbol", "ts", "origin", "sign_model", "filter", "total_net_gex",
               "call_wall", "call_wall_gex", "call_wall_strength", "call_wall_status",
               "put_wall", "put_wall_gex", "put_wall_strength", "put_wall_status",
               "vanna_total", "charm_per_hour", "charm_to_close", "vanna_down5", "vanna_up5")
+STRIKE_COLS = ("symbol", "ts", "filter", "strikes", "call_gex", "put_gex", "call_flow", "put_flow", "totals")
 EVENT_COLS = ("symbol", "day", "origin", "sign_model", "filter", "side", "strike", "control", "strength",
               "strength_bucket", "registered_at", "tested_at", "outcome", "resolution")
 
@@ -35,8 +36,8 @@ def has_slot(symbol: str, ts: datetime, origin: str) -> bool:
                        [symbol, utc_naive(ts), origin]))
 
 
-def write_slot(slot: Mapping, levels: Sequence[Mapping]) -> None:
-    """Replace one slot (symbol, ts, origin) and its levels."""
+def write_slot(slot: Mapping, levels: Sequence[Mapping], strikes: Sequence[Mapping] = ()) -> None:
+    """Replace one slot (symbol, ts, origin), its levels and (a live slot) its GEX by strike per expiry set."""
     key = [slot["symbol"], utc_naive(slot["ts"]), slot["origin"]]
     with db.write() as cur:
         cur.execute("DELETE FROM gex_slots WHERE symbol = ? AND ts = ? AND origin = ?", key)
@@ -45,6 +46,17 @@ def write_slot(slot: Mapping, levels: Sequence[Mapping]) -> None:
         if levels:
             insert_arrow(cur, "gex_levels", _cols([{**lv, "symbol": slot["symbol"], "ts": slot["ts"],
                                                     "origin": slot["origin"]} for lv in levels], LEVEL_COLS))
+        if strikes:
+            cur.execute("DELETE FROM gex_strikes WHERE symbol = ? AND ts = ?", key[:2])
+            insert_arrow(cur, "gex_strikes", _cols([{**s, "symbol": slot["symbol"], "ts": slot["ts"]} for s in strikes],
+                                                   STRIKE_COLS))
+
+
+def strike_rows(symbol: str, filter_: str, start: datetime, end: datetime) -> list[dict]:
+    """The logged GEX by strike of one expiry set with start < ts <= end, by ts, with the chain's fetch time."""
+    return query("SELECT k.*, s.spot, s.chain_asof FROM gex_strikes k JOIN gex_slots s ON s.symbol = k.symbol "
+                 "AND s.ts = k.ts AND s.origin = 'live' WHERE k.symbol = ? AND k.filter = ? AND k.ts > ? AND k.ts <= ? "
+                 "ORDER BY k.ts", [symbol, filter_, utc_naive(start), utc_naive(end)])
 
 
 def slot_days(symbol: str, origin: str) -> set[date]:
@@ -178,9 +190,9 @@ def basis(day: date, symbol: str) -> tuple[dict[str, float], datetime | None]:
 
 
 # ----------------------------------------------------------------------------- retention
-def prune(before: datetime, basis_before: date, views_before: datetime) -> int:
-    """Delete slots, levels and judged walls older than `before`, bases before `basis_before` and GEX uses before
-    `views_before`. Returns rows deleted."""
+def prune(before: datetime, basis_before: date, views_before: datetime, strikes_before: datetime) -> int:
+    """Delete slots, levels and judged walls older than `before`, bases before `basis_before`, GEX uses before
+    `views_before` and GEX by strike before `strikes_before`. Returns rows deleted."""
     b = utc_naive(before)
     d = b.date()
     n = 0
@@ -188,6 +200,7 @@ def prune(before: datetime, basis_before: date, views_before: datetime) -> int:
         for sql, arg in (("DELETE FROM gex_slots WHERE ts < ?", b), ("DELETE FROM gex_levels WHERE ts < ?", b),
                          ("DELETE FROM gex_wall_events WHERE day < ?", d), ("DELETE FROM gex_scored WHERE day < ?", d),
                          ("DELETE FROM gex_basis WHERE day < ?", basis_before),
+                         ("DELETE FROM gex_strikes WHERE ts < ?", utc_naive(strikes_before)),
                          ("DELETE FROM gex_views WHERE viewed_at < ?", utc_naive(views_before))):
             n += cur.execute(sql, [arg]).fetchone()[0]
     return n

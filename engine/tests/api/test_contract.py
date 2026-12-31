@@ -26,7 +26,7 @@ GETS = [
     (f"{S}/profile", "Profile"), ("/api/strategy-templates", "StrategyTemplate[]"), ("/api/status", "Status"),
     ("/api/search?q=AA", "SymbolRef[]"), ("/api/compare/volatility?symbols=AAPL,SPY", "CompareVolatility"),
     (f"{S}/gex?expiries=near&sign_model=otm_customer", "Gex"), (f"{S}/gex/cashout?n=5", "GexCashout"),
-    (f"{S}/gex/clock", "GexClock"), (f"{S}/gex/history", "GexHistory"), ("/api/signals/scorecard", "SignalScorecard"),
+    (f"{S}/gex/clock", "GexClock"), (f"{S}/gex/history", "GexHistory"), (f"{S}/gex/heatmap", "GexHeatmap"), ("/api/signals/scorecard", "SignalScorecard"),
     ("/api/market/events?from=2026-01-01&to=2027-12-31", "MacroEvents"),
 ]
 CALC = {"symbol": "AAPL", "legs": [{"kind": "option", "right": "C", "strike": 350, "expiry": "2026-12-18", "qty": 1},

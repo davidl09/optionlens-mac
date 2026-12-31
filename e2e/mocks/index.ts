@@ -115,6 +115,7 @@ export function handle(method: string, url: URL, body: unknown): MockResponse | 
       case "gex":
         if (parts[4] === "cashout") return ok(s.gexCashout(sym, q.get("expiries") ?? "all"));
         if (parts[4] === "clock") return ok(s.gexClock(sym, q.get("expiries") ?? "near"));
+        if (parts[4] === "heatmap") return ok(s.gexHeatmap(sym, q.get("day"), q.get("expiries") ?? "near", (q.get("sign_model") ?? "naive") as GexSignModel));
         if (parts[4] === "history") return ok(s.gexHistory(sym));
         return ok(s.gex(sym, q.get("expiries") ?? "all", (q.get("range") ?? "15") as GexRange, (q.get("walls") ?? "sides") as GexWalls,
           (q.get("sign_model") ?? "naive") as GexSignModel));

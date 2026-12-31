@@ -227,6 +227,27 @@ test("while quotes flow the clock and the cash-out list refresh every minute wit
   expect(live.errors).toEqual([]);
 });
 
+test("the gamma heatmap: strikes by time with the price, its sources, the models' disagreement, another day and range", async ({ page }) => {
+  const errors = await mockEngine(page);
+  const heat = requests(page, "/gex/heatmap");
+  await page.goto("/s/SPY/gex");
+  const c = card(page, "Gamma heatmap");
+  await expect(c.locator(".heatmap-summary")).toHaveText("Gamma heatmap of 2026-11-19: 60 times from 09:35 to 14:30, strikes 226 to 238");
+  await expect(c.getByRole("img", { name: /Gamma heatmap/ })).toBeVisible();
+  await expect(page.getByTestId("heatmap-regime")).toContainText("They disagree: no regime call (disagreed at 10 of 59 times).");
+  await expect(page.getByTestId("heatmap-source")).toContainText("Logged live: 11:35–14:30. Rebuilt afterwards: 09:35–10:30, 10:40–11:30");
+  await expect(page.getByTestId("heatmap-source")).toContainText("No data: 10:35. Strikes and the line are SPY prices.");
+  await expect(page.getByTestId("heatmap-stale")).toHaveCount(0);
+  expect(heat.at(-1)).toBe("?expiries=near&sign_model=naive&range=2");              // the tab's "All" is 0–1 DTE here, as for the clock
+  await c.getByLabel("Heatmap day").selectOption("2026-11-18");
+  await expect.poll(() => heat.at(-1)).toBe("?day=2026-11-18&expiries=near&sign_model=naive&range=2");
+  await c.getByRole("radio", { name: "±1%" }).click();
+  await expect.poll(() => heat.at(-1)).toBe("?day=2026-11-18&expiries=near&sign_model=naive&range=1");
+  await page.getByRole("radiogroup", { name: "Sign model" }).getByRole("radio", { name: "Measured flow" }).click();
+  await expect.poll(() => heat.at(-1)).toContain("sign_model=flow&range=1");
+  expect(errors).toEqual([]);
+});
+
 test("screenshots: the Gamma exposure tab, dark and light", async ({ page }) => {
   const dir = process.env.DEALER_SHOTS;
   test.skip(!dir, "DEALER_SHOTS not set");

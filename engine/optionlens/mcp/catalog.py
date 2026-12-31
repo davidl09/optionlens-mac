@@ -209,6 +209,16 @@ CURATED: dict[str, Curated] = {
         "symbol_gamma_clock", "Gamma clock: net_gex[time][price] in $ per 1% move on prices spot ±3% (0.25% steps) × "
         "times from now to the session's close (15 min), contracts' time to expiry shrinking with the clock; flips[] "
         "per time. expiries (default near), sign_model, spot as symbol_gamma_exposure."),
+    "GET /api/symbol/{sym}/gex/heatmap": Curated(
+        "symbol_gamma_heatmap", "Gamma heatmap: net_gex[time][strike] in $ per 1% move for one regular session so far, "
+        "every 5 minutes, each time at its own price (columns[].at = the slot's end, spot = the underlying symbol's own "
+        "price). day (default the latest; days = the choices), expiries (default near), sign_model as "
+        "symbol_gamma_exposure, range 1|2|3 = strikes within the day's price range ±%. OI is published once a day: a "
+        "change during the day comes from price, time and IV, NOT from new positions. columns[].source: logged (that "
+        "moment's chain) | rebuilt (approximate: the day's chain with IVs held for the day; for 0-1 DTE the walls and "
+        "the sign of the total can be wrong) | null (no price or chain: empty); chain_asof = the chain used; oi_stale = "
+        "its OI is older than the latest published. total_naive / total_flow: opposite signs = no regime call "
+        "(total_flow null: no measured flow)."),
     "GET /api/symbol/{sym}/gex/history": Curated(
         "symbol_gamma_history", "Logged dealer-positioning snapshots of the symbol in [from, to] (ISO date or date-time; "
         "default the last 5 days; at most 366): every 5 minutes in the regular session (origin live) and one per "

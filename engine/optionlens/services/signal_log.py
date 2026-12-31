@@ -10,7 +10,8 @@ the judging of logged walls once their session is over. Writes repo/gex_log.py; 
   slot (spot = the last bar's close, else a stored quote from the slot). Option-derived levels only in the regular
   session (options trade only then) and only from a stored chain fetched within CHAIN_MAX_AGE: per sign model (naive
   and the most recently requested one) and expiry set (near / week / all), services/symbol_gex.snapshot over the
-  chain re-read at the slot's spot and time (`at_spot`). Nothing is fetched. One write per symbol and slot (a slot
+  chain re-read at the slot's spot and time (`at_spot`), and per expiry set the GEX by strike near the spot
+  (services/gex_heatmap.slot_strikes). Nothing is fetched. One write per symbol and slot (a slot
   already logged is skipped).
 - Backfill (`backfill_symbol`): one snapshot per session close from each stored end-of-day archive (option_eod) of the
   last SIGNAL_RETENTION_DAYS, at the archive's underlying price and the close, origin "backfill" (daily resolution;
@@ -41,7 +42,7 @@ from ..repo import quotes as quotes_repo
 from ..repo import user as user_repo
 from . import context as ctx
 from . import intraday as intraday_svc
-from . import symbol_gex
+from . import gex_heatmap, symbol_gex
 
 CORE = ("SPY", "QQQ", "IWM")
 MAX_SYMBOLS = 40
@@ -145,17 +146,19 @@ def log_slot(symbol: str, slot: datetime) -> str:
     row = {"symbol": symbol, "ts": slot, "origin": LIVE, "session": kind, **bar, "logged_at": datetime.now(timezone.utc),
            "chain_asof": None, "oi_age_hours": None, "strike_step": None, "atm_iv": None}
     levels: list[dict] = []
+    strikes: list[dict] = []
     ca0 = ctx.load_chain_arrays(symbol, ensure_fresh=False) if kind == "regular" else None
     if ca0 is not None and slot - CHAIN_MAX_AGE <= ca0.asof:
         ca, priced = symbol_gex.both_at_spot(ca0, bar["spot"], slot)
         levels = _levels(ca, slot, symbol_gex.session_bars(symbol, slot), status=True)
+        strikes = gex_heatmap.slot_strikes(ca, slot)
         row.update(_chain_fields(priced, slot, levels[0]["strike_step"]))
         day = sessions.trade_date(slot - timedelta(seconds=1), market)
         if ca0.asof >= datetime.combine(day, OPEN, NY) and not gex_log.has_basis(day, symbol):
             _store_basis(ctx.all_roots(ca0), day)
     for lv in levels:
         lv.pop("strike_step")
-    gex_log.write_slot(row, levels)
+    gex_log.write_slot(row, levels, strikes)
     return "levels" if levels else "spot"
 
 

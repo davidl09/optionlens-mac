@@ -130,9 +130,11 @@ export function BarChart({ categories, series, yFmt = "num", height = 260, horiz
 /** A badge drawn before an x-axis label (e.g. "E" on the earnings expiry). */
 export interface XMark { index: number; badge: string }
 
-/** A line across the heatmap's rows: `xs[y]` = where it crosses row y, as a fractional x index (null: a gap). A
- * constant `xs` draws a vertical line (e.g. the spot); a varying one a path (e.g. the gamma flip over time). */
-export interface HeatGuide { name: string; xs: (number | null)[]; tone: "accent" | "flip"; dashed?: boolean }
+/** A line over the heatmap. `xs[y]` = where it crosses row y, as a fractional x index (null: a gap): a constant `xs`
+ * draws a vertical line (e.g. the spot), a varying one a path down the rows (e.g. the gamma flip over time). Or
+ * `ys[x]` = where it crosses column x, as a fractional y index: a path along the columns (e.g. the price over time). */
+export type HeatGuide = { name: string; tone: "accent" | "flip" | "ink"; dashed?: boolean }
+  & ({ xs: (number | null)[]; ys?: undefined } | { ys: (number | null)[]; xs?: undefined });
 
 export interface HeatmapProps {
   xLabels: string[];
@@ -153,6 +155,10 @@ export interface HeatmapProps {
   legend?: ReactNode;
   /** Lines drawn over the cells, labelled after their last point. */
   guides?: HeatGuide[];
+  /** Diverging scale: the |value| the colours end at (larger ones get the end colour; default: the largest). */
+  maxAbs?: number;
+  /** No gaps between the cells (many small ones). */
+  dense?: boolean;
   height?: number;
   ariaLabel?: string;
 }
@@ -179,21 +185,48 @@ function guidePoint(api: CoordApi, x: number, y: number): [number, number] {
   return [x0 + (x1 - x0) * (x - i), cy];
 }
 
+/** The runs of points of a guide without its gaps. */
+function guideRuns(at: (number | null)[], point: (v: number, i: number) => [number, number]) {
+  const runs: [number, number][][] = [];
+  let run: [number, number][] = [];
+  at.forEach((v, i) => {
+    if (v === null) { if (run.length) runs.push(run); run = []; return; }
+    run.push(point(v, i));
+  });
+  if (run.length) runs.push(run);
+  return runs;
+}
+
+/** A guide along the columns (`ys`): polylines half a column past the ends of each run, over a halo in the panel's
+ * colour so it reads on any cell; its name beside its last point. */
+function columnGuide(ys: (number | null)[], g: HeatGuide, p: Palette, color: string, api: CoordApi) {
+  const half = api.size([1, 1])[0] / 2;
+  const runs = guideRuns(ys, (y, x) => {
+    const j = Math.floor(y);
+    const [cx, y0] = api.coord([x, j]);
+    return [cx, y0 + (api.coord([x, j + 1])[1] - y0) * (y - j)];
+  });
+  const lines = runs.flatMap((r) => {
+    const last = r[r.length - 1];
+    const shape = { points: [[r[0][0] - half, r[0][1]], ...r, [last[0] + half, last[1]]] };
+    return [{ type: "polyline", shape, style: { stroke: p.panel, lineWidth: 5, fill: "none", opacity: 0.75 } },
+      { type: "polyline", shape, style: { stroke: color, lineWidth: 2, fill: "none", lineDash: g.dashed ? [5, 3] : undefined } }];
+  });
+  const end = runs[runs.length - 1]?.at(-1);
+  const label = end ? [{ type: "text", style: { text: g.name, x: end[0] - 4, y: end[1] - 6, fill: color, fontSize: 10, fontWeight: 600, align: "right", verticalAlign: "bottom", backgroundColor: p.panel, padding: [1, 3] } }] : [];
+  return { type: "group", children: [...lines, ...label] };
+}
+
 /** A heatmap guide: polylines through its rows (half a row past the first and last of each run), its name beside its
  * top end. */
 function guideSeries(g: HeatGuide, p: Palette) {
-  const color = g.tone === "accent" ? p.accent : p.series[6];
+  const color = g.tone === "accent" ? p.accent : g.tone === "ink" ? p.fg : p.series[6];
   return {
     name: g.name, type: "custom", silent: true, z: 5, data: [[0, 0]], encode: { x: 0, y: 1 },
     renderItem: (_: unknown, api: CoordApi) => {
+      if (g.ys) return columnGuide(g.ys, g, p, color, api);
       const half = api.size([1, 1])[1] / 2;
-      const runs: [number, number][][] = [];
-      let run: [number, number][] = [];
-      g.xs.forEach((x, y) => {
-        if (x === null) { if (run.length) runs.push(run); run = []; return; }
-        run.push(guidePoint(api, x, y));
-      });
-      if (run.length) runs.push(run);
+      const runs = guideRuns(g.xs, (x, y) => guidePoint(api, x, y));
       const lines = runs.map((r) => {
         const pts = r.length === 1 ? [[r[0][0], r[0][1] + half], [r[0][0], r[0][1] - half]] : [[r[0][0], r[0][1] + half], ...r, [r[r.length - 1][0], r[r.length - 1][1] - half]];
         return { type: "polyline", shape: { points: pts }, style: { stroke: color, lineWidth: 2, fill: "none", lineDash: g.dashed ? [5, 3] : undefined } };
@@ -206,10 +239,10 @@ function guideSeries(g: HeatGuide, p: Palette) {
 }
 
 /** Heatmap of cells on category axes, coloured on a sequential or diverging scale, values printed where they fit. */
-export function Heatmap({ xLabels, yLabels, cells, scale: kind = "diverging", valueFmt = "pct_signed", cellText, tooltip, onCellClick, xMarks, legend, guides, height = 320, ariaLabel }: HeatmapProps) {
+export function Heatmap({ xLabels, yLabels, cells, scale: kind = "diverging", valueFmt = "pct_signed", cellText, tooltip, onCellClick, xMarks, legend, guides, maxAbs, dense = false, height = 320, ariaLabel }: HeatmapProps) {
   const p = usePalette();
-  const scale = useMemo(() => makeScale(kind, cells.filter((c) => !c.muted).map((c) => c.value),
-    kind === "diverging" ? [p.down, p.heatMid, p.up] : p.heatSeq), [kind, cells, p]);
+  const scale = useMemo(() => makeScale(kind, maxAbs ? [maxAbs] : cells.filter((c) => !c.muted).map((c) => c.value),
+    kind === "diverging" ? [p.down, p.heatMid, p.up] : p.heatSeq), [kind, cells, maxAbs, p]);
   const option = useMemo(() => {
     const text = cellText ?? ((v: number) => fmt(v, valueFmt).replace("%", ""));
     const marks = new Map((xMarks ?? []).map((m) => [m.index, m.badge]));
@@ -228,15 +261,17 @@ export function Heatmap({ xLabels, yLabels, cells, scale: kind = "diverging", va
         axisLabel: { ...axisStyle(p).axisLabel, formatter: label, rich: { badge: { backgroundColor: p.accent, color: "#fff", borderRadius: 3, padding: [1, 3, 1, 3], fontSize: 10, fontWeight: "bold" } } } },
       yAxis: { type: "category", data: yLabels, ...axisStyle(p), splitLine: { show: false } },
       series: [{
-        type: "custom", data: cells.map((c, i) => [c.x, c.y, i]), encode: { x: 0, y: 1, tooltip: 2 },
+        // progressive 0: above 3000 cells ECharts would draw in chunks, which never settles with groups
+        type: "custom", progressive: 0, data: cells.map((c, i) => [c.x, c.y, i]), encode: { x: 0, y: 1, tooltip: 2 },
         cursor: onCellClick ? "pointer" : "default",
         renderItem: (_: unknown, api: { value: (d: number) => number; coord: (v: number[]) => number[]; size: (v: number[]) => number[] }) => {
           const c = cells[api.value(2)];
           const [cx, cy] = api.coord([api.value(0), api.value(1)]);
           const [bw, bh] = api.size([1, 1]);
-          const x = cx - bw / 2 + 1, y = cy - bh / 2 + 1, w = bw - 2, h = bh - 2;
+          const gap = dense ? 0 : 1;
+          const x = cx - bw / 2 + gap, y = cy - bh / 2 + gap, w = bw - 2 * gap, h = bh - 2 * gap;
           const fill = c.muted || c.value === null ? p.heatNa : scaleColor(scale, c.value);
-          const children: object[] = [{ type: "rect", shape: { x, y, width: w, height: h, r: 2 },
+          const children: object[] = [{ type: "rect", shape: { x, y, width: dense ? w + 0.5 : w, height: dense ? h + 0.5 : h, r: dense ? 0 : 2 },
             style: { fill, stroke: c.outlined ? p.fg : "none", lineWidth: c.outlined ? 2 : 0 } }];
           if (c.muted) children.push(...hatch(x, y, w, h, p.muted));
           else if (c.value !== null) {
@@ -249,15 +284,15 @@ export function Heatmap({ xLabels, yLabels, cells, scale: kind = "diverging", va
         },
       }, ...(guides ?? []).map((g) => guideSeries(g, p))],
     };
-  }, [p, xLabels, yLabels, cells, valueFmt, cellText, tooltip, onCellClick, xMarks, scale, guides]);
+  }, [p, xLabels, yLabels, cells, valueFmt, cellText, tooltip, onCellClick, xMarks, scale, guides, dense]);
   return (
     <>
       <EChart option={option} height={height} ariaLabel={ariaLabel}
         onClick={onCellClick ? (e) => { const i = (e.value as number[] | undefined)?.[2]; if (i !== undefined) onCellClick(cells[i]); } : undefined} />
       <div className="heat-legend small muted" data-testid="heat-legend">
-        <span>{fmt(scale.min, valueFmt)}</span>
+        <span>{maxAbs ? "≤ " : ""}{fmt(scale.min, valueFmt)}</span>
         <span className="heat-bar" style={{ background: gradientCss(scale) }} />
-        <span>{fmt(scale.max, valueFmt)}</span>
+        <span>{maxAbs ? "≥ " : ""}{fmt(scale.max, valueFmt)}</span>
         {legend}
       </div>
     </>

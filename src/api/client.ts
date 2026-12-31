@@ -3,7 +3,7 @@
 // mutations invalidate the affected URL prefixes.
 // In the desktop app the engine's base URL and per-launch token come from the preload (memory only,
 // never persisted); in a plain browser requests are same-origin without a token.
-import type { Activity, Alert, AlertKind, BacktestResult, BacktestTrade, Bar, CalcRequest, CalcResult, Chain, CompareVolatility, ContractHistory, Dividends, Earnings, EarningsStrategyResult, Events, Fundamentals, Gex, GexCashout, GexClock, GexHistory, GexRange, GexSignModel, GexWalls, MacroEvents, SignalScorecard, ImpliedMoves, Insiders, IvSurface, IntradayBars, IntradayInterval, IntradayRange, KeyStats, LiveMode, LiveModeSetting, LiveStatusReport, MarketOverview, McpStatus, NewsItem, Notification, OpenInterest, OptionsBacktestRequest, Preset, PresetPayload, Portfolio, PortfolioRisk, PortfolioSettings, PriceAction, Profile, QuestradeStatus, RefreshStatus, ReportDef, ReportResult, Seasonality, Skew, Status, StockBacktestRequest, StraddleInfo, StrategyTemplate, SurfaceMode, SurfaceRows, SymbolRef, SymbolSummary, TradeIdeas, VolSeasonality, Volatility, VolumeProfile, Watchlist } from "./types";
+import type { Activity, Alert, AlertKind, BacktestResult, BacktestTrade, Bar, CalcRequest, CalcResult, Chain, CompareVolatility, ContractHistory, Dividends, Earnings, EarningsStrategyResult, Events, Fundamentals, Gex, GexCashout, GexClock, GexHeatmap, GexHeatmapRange, GexHistory, GexRange, GexSignModel, GexWalls, MacroEvents, SignalScorecard, ImpliedMoves, Insiders, IvSurface, IntradayBars, IntradayInterval, IntradayRange, KeyStats, LiveMode, LiveModeSetting, LiveStatusReport, MarketOverview, McpStatus, NewsItem, Notification, OpenInterest, OptionsBacktestRequest, Preset, PresetPayload, Portfolio, PortfolioRisk, PortfolioSettings, PriceAction, Profile, QuestradeStatus, RefreshStatus, ReportDef, ReportResult, Seasonality, Skew, Status, StockBacktestRequest, StraddleInfo, StrategyTemplate, SurfaceMode, SurfaceRows, SymbolRef, SymbolSummary, TradeIdeas, VolSeasonality, Volatility, VolumeProfile, Watchlist } from "./types";
 import type { CurrentView, DataRequest } from "../state/view";
 
 export class ApiError extends Error {
@@ -239,6 +239,8 @@ export const api = {
   gex: (s: string, expiries: string, range: GexRange, walls: GexWalls, spot?: number | null, signModel?: GexSignModel) => get<Gex>(`${sym(s)}/gex${qs({ expiries, range, walls, spot: spot ?? undefined, sign_model: signModel })}`),
   gexCashout: (s: string, expiries: string, n = 10, spot?: number | null, signModel?: GexSignModel) => get<GexCashout>(`${sym(s)}/gex/cashout${qs({ expiries, n, spot: spot ?? undefined, sign_model: signModel })}`),
   gexClock: (s: string, expiries = "near", spot?: number | null, signModel?: GexSignModel) => get<GexClock>(`${sym(s)}/gex/clock${qs({ expiries, spot: spot ?? undefined, sign_model: signModel })}`),
+  gexHeatmap: (s: string, opts: { day?: string; expiries?: string; signModel?: GexSignModel; range?: GexHeatmapRange } = {}) =>
+    get<GexHeatmap>(`${sym(s)}/gex/heatmap${qs({ day: opts.day, expiries: opts.expiries, sign_model: opts.signModel, range: opts.range })}`),
   gexHistory: (s: string, opts: { from?: string; to?: string; expiries?: "near" | "week" | "all"; signModel?: GexSignModel } = {}) =>
     get<GexHistory>(`${sym(s)}/gex/history${qs({ from: opts.from, to: opts.to, expiries: opts.expiries, sign_model: opts.signModel })}`),
   macroEvents: (from?: string, to?: string) => get<MacroEvents>(`/api/market/events${qs({ from, to })}`),

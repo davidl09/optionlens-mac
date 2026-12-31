@@ -348,7 +348,7 @@ Unchanged from the API contract in optionlens-mac `src/api/types.ts` (same paths
   and `transition_zone` shaded as a mark area (a zone without width is not drawn). A `no_chain` / `no_options` answer
   becomes a one-line note under the chart.
 - **Dealer positioning** (`GET /api/symbol/{sym}/gex` → `Gex`, `/gex/cashout` → `GexCashout`, `/gex/clock` →
-  `GexClock`, `/gex/history` → `GexHistory`; `GET /api/market/events` → `MacroEvents`; `GET /api/signals/scorecard`
+  `GexClock`, `/gex/heatmap` → `GexHeatmap`, `/gex/history` → `GexHistory`; `GET /api/market/events` → `MacroEvents`; `GET /api/signals/scorecard`
   → `SignalScorecard`; services/symbol_gex.py over analytics `gex`, `dealer_flows`, `walls`, `oi_estimate`,
   `cashout`, `macro_events`, `event_vol`). Focused endpoints keep the live `/gex` request (every 5 s while quotes
   flow) small: the cash-out list and the gamma clock are separate requests. All of them take `expiries`
@@ -421,7 +421,23 @@ Unchanged from the API contract in optionlens-mac `src/api/types.ts` (same paths
   - *Gamma clock* (`/gex/clock`): `net_gex[i][j]` = total net GEX at `times[i]` (from now, or the session's open when
     it is ahead, to its close every 15 minutes) if the price were `prices[j]` (spot ± 3% in 0.25% steps), each
     contract's time to expiry shrinking with the clock (expired: no gamma); `flips[i]` per time on the price axis.
-  - *Renderer* (src/pages/symbol/GexTab.tsx, GexPanels.tsx, GexParts.tsx; texts in src/lib/dealer.ts): the tab keeps
+  - *Gamma heatmap* (`/gex/heatmap?day&expiries&sign_model&range` → `GexHeatmap`; services/gex_heatmap.py): the past
+    counterpart of the clock. `net_gex[i][j]` = net GEX of `strikes[j]` at `columns[i]`: a regular session every 5
+    minutes so far (`at` = the slot's end; the slot ending at the close is left out, its expiring contracts are gone),
+    each at that time's own price (the symbol's, never a future's). `day` one of `days` (default the latest), `expiries`
+    (default near) chosen as of each time, `range` 1 | 2 | 3: strikes within the day's price range ±%, at least 8 beyond
+    it on either side. `source` per column: `logged` = the signal log's GEX by strike of that moment (`gex_strikes`:
+    near / week / all, strikes within ±6% of spot, kept 90 days; unsigned call / put GEX, so every sign model can be
+    applied, plus the flow model's); `rebuilt` = the slot's price with the day's end-of-day archive (else the chain
+    fetched in that session, or for the latest session whatever is stored), IVs held for the day (a contract without one
+    at the close: the previous archive's), flow up to the day before; null = no price or no chain, left empty. Missing
+    1-minute bars are fetched first (5-minute ones for sessions older than 8 days). Rebuilt against logged levels,
+    Dec 10-30 2026: totals correlate 0.97-0.99 for SPY and QQQ and 0.86-0.88 for SPX; the same call / put wall in
+    76-97% of SPY / QQQ and 84-100% of SPX slots; the sign of the 0-1 DTE total agreed in 91% (SPY), 100% (QQQ) and only
+    57% (SPX, 37 slots, logged before 0.1.71 counted AM contracts). `total_naive` and `total_flow` of opposite signs = no
+    regime call. `oi_stale`: the column's chain is older than the open interest published by then. OI changes once a
+    day: colours change during a day through price, time and IV, not new positions.
+  - *Renderer* (src/pages/symbol/GexTab.tsx, GexPanels.tsx, GexParts.tsx, GexHeatmapPanel.tsx; texts in src/lib/dealer.ts): the tab keeps
     `/gex` live (above) and asks `/gex/clock` and `/gex/cashout?n=10` with the tab's `expiries` and `sign_model` and
     the live spot, again every 60 s while quotes flow; `sign_model` is the tab's URL query (per ticker). `hold_rate`
     null reads "collecting"; the scorecard page (My → Signal scorecard, `/signals`) shows "Collecting data" ("Collecting

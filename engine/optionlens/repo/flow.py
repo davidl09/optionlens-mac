@@ -49,8 +49,9 @@ def record(cur: Any, symbol: str, prev: dict[str, dict], data: dict[str, list], 
     return n
 
 
-def window(symbol: str, since: date) -> dict[str, tuple[float, float]]:
-    """{osi: (customer buys, sells)} of `symbol` from `since` (trade dates)."""
+def window(symbol: str, since: date, before: date | None = None) -> dict[str, tuple[float, float]]:
+    """{osi: (customer buys, sells)} of `symbol` from `since` (trade dates), up to the day before `before`."""
     return {r["osi"]: (float(r["buy"]), float(r["sell"]))
             for r in query("""SELECT osi, sum(buy) AS buy, sum(sell) AS sell FROM option_flow
-                              WHERE symbol = ? AND trade_date >= ? GROUP BY osi""", [symbol, since])}
+                              WHERE symbol = ? AND trade_date >= ? AND (?::DATE IS NULL OR trade_date < ?)
+                              GROUP BY osi""", [symbol, since, before, before])}
